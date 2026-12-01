@@ -526,13 +526,16 @@ function PainOverview({ records, editingId, onEdit, onDelete, onReassess }: {
   );
 }
 
+/** ผลที่เพิ่งบันทึก ส่งกลับให้หน้าที่เปิดลิ้นชัก (เช่น ฟอร์มสัญญาณชีพเอาคะแนนไปเติม) */
+export interface PainSaved { pain_score: number; assessment_tool: string; record_datetime: string }
+
 /**
  * embedded = เปิดอยู่ในลิ้นชักของหน้าอื่น (เช่น ฟอร์มปรอท) ไม่มี Navbar/หัวหน้า และจัดสองคอลัมน์ตามความกว้างลิ้นชัก ไม่ใช่ความกว้างจอ
  * onSaved = แจ้งหน้าที่เปิดลิ้นชักให้โหลดใหม่หลังบันทึก/ลบ (กราฟความปวดในใบปรอทขึ้นทันที)
  * initialAt = เวลาเริ่มต้นของฟอร์ม (คลิกช่องเวลาในใบปรอท) ไม่ส่ง = เวลาปัจจุบัน · เวรคิดจากเวลานี้ให้ด้วย
  *   ถ้าช่องนั้นมีการประเมินอยู่แล้ว เปิดรายการล่าสุดของช่องมาให้แก้ทันที (ลงใหม่ได้จากปุ่ม "ลงรายการใหม่")
  */
-export default function PainAssessment({ an, embedded = false, onSaved, initialAt }: { an: string; embedded?: boolean; onSaved?: () => void; initialAt?: Dayjs }) {
+export default function PainAssessment({ an, embedded = false, onSaved, initialAt }: { an: string; embedded?: boolean; onSaved?: (saved?: PainSaved) => void; initialAt?: Dayjs }) {
   const startAt = initialAt ?? dayjs();
   const [form] = Form.useForm();
   /** รายการที่กำลังแก้ (null = ลงรายการใหม่) */
@@ -675,7 +678,7 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
       Swal.fire({ icon: 'success', title: 'สำเร็จ', text: editing ? 'แก้ไขการประเมินสำเร็จ' : 'บันทึกการประเมินสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       startNew(values.assessment_tool || 'NRS');
       await fetchRecords();
-      onSaved?.();
+      onSaved?.({ pain_score: Number(payload.pain_score), assessment_tool: String(payload.assessment_tool), record_datetime: String(payload.record_datetime) });
     } catch (error) {
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       // แสดงเหตุผลจริงจาก server เพื่อให้แก้ที่ต้นเหตุได้ ไม่ใช่บอกแค่ว่าผิดพลาด

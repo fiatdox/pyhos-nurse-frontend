@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   Card, Form, Input, InputNumber, Select, DatePicker, Button, Row, Col, Tag,
-  Table, Popconfirm, Tabs, Segmented, Alert, Tooltip, Empty, Divider, TimePicker, Collapse,
+  Table, Popconfirm, Tabs, Segmented, Alert, Tooltip, Empty, Divider, TimePicker, Collapse, Drawer,
 } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
 import type { ColumnsType } from 'antd/es/table';
@@ -11,6 +11,7 @@ import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
 import type { ECharts } from 'echarts';
 import Navbar from '../../../components/Navbar';
+import PainAssessment, { type PainSaved } from './PainAssessment';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
 import { newRequestId } from '../../../lib/requestId';
@@ -861,6 +862,8 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
   };
   const [monitorStep, setMonitorStep] = useState<1 | 5 | 15>(1);
   const [monitorTab, setMonitorTab] = useState<'list' | 'chart'>('list');
+  const [painOpen, setPainOpen] = useState(false);
+  const [painSaved, setPainSaved] = useState<PainSaved | null>(null);
   /* เปิดจากช่องในฟอร์มปรอท: เวลาที่วัดต้องอยู่ในช่อง 4 ชม. นั้น (เช่น ช่อง 6 = 04:00–07:59) */
   const slotStart = initialAt ? initialAt.startOf('day').hour(Math.floor(initialAt.hour() / 4) * 4) : null;
   const slotEnd = slotStart ? slotStart.add(4, 'hour') : null;
@@ -1188,6 +1191,23 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
   return (
     <div className={embedded ? 'font-sans' : 'bg-slate-50 min-h-screen font-sans'}>
       {!embedded && <Navbar />}
+      <Drawer open={painOpen} onClose={() => setPainOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+        title={<span>ประเมินความปวด <span className="font-normal text-gray-500 text-sm">· AN {an}</span></span>}
+        styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
+        <PainAssessment an={an} embedded initialAt={(form.getFieldValue('record_datetime') as Dayjs | undefined) ?? initialAt ?? dayjs()}
+          onSaved={saved => {
+            if (!saved) return;
+            setPainSaved(saved);
+            // คะแนน 0-10 เติมลงฟอร์มนี้ · CPOT (0-8) ไม่เติม เพราะช่องนี้เป็นสเกล 0-10 จะอ่านผิด
+            if (saved.assessment_tool !== 'CPOT') {
+              form.setFieldsValue({
+                pain_score: saved.pain_score,
+                ...(PAIN_SCALES.some(o => o.value === saved.assessment_tool) ? { pain_scale: saved.assessment_tool } : {}),
+              });
+            }
+            setPainOpen(false);
+          }} />
+      </Drawer>
       {/* ทำให้ label ของฟอร์มนี้หนาทุกอัน อ่านเร็วขึ้นตอนกรอกงานเร่ง */}
       <style>{`
         .vital-form .ant-form-item-label > label { font-weight: 600; font-size: 13px; }
@@ -1472,6 +1492,20 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                 {/* ---------- สัญญาณชีพที่ 6 ---------- */}
                 <SectionCard title="สัญญาณชีพที่ 6 และตัวชี้วัดเสริม" accent="#7c3aed">
                   <SubHead color="#7c3aed">ความปวด</SubHead>
+                  {/* ประเมินความปวดแบบเต็ม (เครื่องมือ CPOT ตำแหน่ง การจัดการ ประเมินซ้ำ) ในลิ้นชักเดียวกับที่เปิดจากใบปรอท
+                      บันทึกแล้วเติมคะแนนกลับมาที่ฟอร์มนี้ให้ */}
+                  <button type="button" onClick={() => setPainOpen(true)}
+                    className="w-full mb-2 flex items-center gap-3 rounded-xl border-2 border-violet-300 bg-violet-50 px-3 py-2 text-left cursor-pointer hover:border-violet-500 hover:bg-violet-100 transition-colors">
+                    <PiPencilSimpleBold className="text-2xl text-violet-600 shrink-0" />
+                    <span className="leading-tight flex-1 min-w-0">
+                      <span className="block font-bold text-sm text-violet-800">ประเมินความปวดแบบละเอียด</span>
+                      <span className="block text-[11px] text-violet-600">
+                        {painSaved
+                          ? `บันทึกแล้ว ${dayjs(painSaved.record_datetime).format('HH:mm')} น. · ${painSaved.assessment_tool} ${painSaved.pain_score}/${painSaved.assessment_tool === 'CPOT' ? 8 : 10}`
+                          : 'เปิดแบบประเมินความปวด: เครื่องมือ (รวม CPOT) ตำแหน่ง การจัดการ และประเมินซ้ำ'}
+                      </span>
+                    </span>
+                  </button>
                   <Row gutter={8}>
                     <Col span={16}>
                       <Form.Item label="เครื่องมือประเมิน (เลือกตามกลุ่มผู้ป่วย)" name="pain_scale">

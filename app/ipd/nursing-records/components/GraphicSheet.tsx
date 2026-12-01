@@ -49,15 +49,32 @@ interface ShiftRow {
   intake_other1_label: string | null; intake_other1_ml: number | null; intake_other2_label: string | null; intake_other2_ml: number | null;
   urine_ml: number | null; drainage_ml: number | null;
   output_other1_label: string | null; output_other1_ml: number | null; output_other2_label: string | null; output_other2_ml: number | null;
+  /** เลือด/ส่วนประกอบของเลือด (intake) และเสียเลือด (output) — มีเมื่อรัน sql/2026-12-01_graphic_blood.sql แล้ว */
+  blood_ml?: number | null; blood_items?: BloodItem[] | null; blood_loss_ml?: number | null;
   updated_by_name?: string | null; updated_at?: string | null;
 }
+interface BloodItem { product: string; units: number; ml: number }
+/** เลือดและส่วนประกอบของเลือด · ml = ปริมาตรโดยประมาณต่อ 1 ยูนิต (แก้ตามถุงจริงได้) */
+const BLOOD_PRODUCTS: { value: string; label: string; ml: number }[] = [
+  { value: 'PRC', label: 'PRC — Packed red cells', ml: 250 },
+  { value: 'LPRC', label: 'LPRC — Leukocyte-poor red cells', ml: 220 },
+  { value: 'LDPRC', label: 'LDPRC — Leukocyte-depleted red cells', ml: 200 },
+  { value: 'FFP', label: 'FFP — Fresh frozen plasma', ml: 200 },
+  { value: 'PC', label: 'PC — Platelet concentrate', ml: 50 },
+  { value: 'LPPC', label: 'LPPC — Leukocyte-poor pooled platelets', ml: 250 },
+  { value: 'SDP', label: 'SDP — Single donor platelets', ml: 250 },
+  { value: 'CRYO', label: 'Cryoprecipitate', ml: 20 },
+  { value: 'CRP', label: 'CRP — Cryo-removed plasma', ml: 200 },
+  { value: 'WB', label: 'Whole blood', ml: 450 },
+];
+const bloodText = (items?: BloodItem[] | null) => (items ?? []).map(x => `${x.product} ${x.units} unit ${x.ml} ml`).join(', ');
 interface DailyRow {
   record_date: string; stool_count: number | null; urine_count: number | null; patient_type: string | null;
   weight_kg: number | null; height_cm: number | null; diet: string | null; is_operation_day: boolean; note: string | null;
   updated_by_name?: string | null; updated_at?: string | null;
 }
 export interface Sheet {
-  from: string; vitals: Vital[]; meds: Med[]; antibiotics?: Abx[]; monitor?: MonitorPoint[]; pains?: PainRec[]; falls?: FallRec[]; shifts: ShiftRow[]; daily: DailyRow[]; op_dates: string[]; storage_ready: boolean;
+  from: string; vitals: Vital[]; meds: Med[]; antibiotics?: Abx[]; monitor?: MonitorPoint[]; pains?: PainRec[]; falls?: FallRec[]; shifts: ShiftRow[]; daily: DailyRow[]; op_dates: string[]; storage_ready: boolean; blood_ready?: boolean;
 }
 export interface Patient {
   hn?: string; ptname?: string; name?: string; patient_name?: string; bedno?: string; bed?: string;
@@ -313,8 +330,11 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   /* ยาปฏิชีวนะ: ชื่อย่อ + วันที่ของ course (D1 = วันเริ่ม) ให้แพทย์ดูว่าเริ่มวันไหน ใช้มากี่วัน */
   const yAbx = y; y += RH;
   /* I/O: 4 แถวรายการ + Total รายเวร + Total 24 ชม. (รวมทั้งวัน) */
-  const yIn = y; y += RH * 6;
-  const yOut = y; y += RH * 6;
+  /* Intake 9 แถว: Oral · Parenteral · PRC · FFP · เลือดอื่น · อื่น ๆ 2 · Total รายเวร · Total 24 ชม.
+     Output 7 แถว: Urine · Drainage · Blood loss · อื่น ๆ 2 · Total รายเวร · Total 24 ชม. */
+  const IN_N = 9, OUT_N = 7;
+  const yIn = y; y += RH * IN_N;
+  const yOut = y; y += RH * OUT_N;
   const yStool = y; y += RH;
   const yUrine = y; y += RH;
   const yType = y; y += RH;
@@ -616,66 +636,92 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
       {hline(yIn, X0, XR, 1.4)}
       {hline(yOut, X0, XR, 1.4)}
       {hline(yStool, X0, XR, 1.4)}
-      {Array.from({ length: 5 }, (_, i) => <React.Fragment key={`ih${i}`}>{hline(yIn + RH * (i + 1), X0 + 26, XR, 0.5)}</React.Fragment>)}
-      {Array.from({ length: 5 }, (_, i) => <React.Fragment key={`oh${i}`}>{hline(yOut + RH * (i + 1), X0 + 26, XR, 0.5)}</React.Fragment>)}
+      {Array.from({ length: IN_N - 1 }, (_, i) => <React.Fragment key={`ih${i}`}>{hline(yIn + RH * (i + 1), X0 + 26, XR, 0.5)}</React.Fragment>)}
+      {Array.from({ length: OUT_N - 1 }, (_, i) => <React.Fragment key={`oh${i}`}>{hline(yOut + RH * (i + 1), X0 + 26, XR, 0.5)}</React.Fragment>)}
       <line x1={X0 + 26} x2={X0 + 26} y1={yIn} y2={yStool} stroke={BLUE} strokeWidth={0.8} />
-      <g transform={`translate(${X0 + 13}, ${yIn + RH * 3}) rotate(-90)`}>
+      <g transform={`translate(${X0 + 13}, ${yIn + RH * IN_N / 2}) rotate(-90)`}>
         <text x={0} y={0} fontSize={11} textAnchor="middle" fill={BLUE} dominantBaseline="middle">Fluid intake</text>
       </g>
-      <g transform={`translate(${X0 + 13}, ${yOut + RH * 3}) rotate(-90)`}>
+      <g transform={`translate(${X0 + 13}, ${yOut + RH * OUT_N / 2}) rotate(-90)`}>
         <text x={0} y={0} fontSize={11} textAnchor="middle" fill={BLUE} dominantBaseline="middle">Fluid output</text>
       </g>
-      {[['Oral fluid', 0], ['Parenteral', 1], ['Total', 4], ['Total 24 hr', 5]].map(([t, i]) => (
+      {[['Oral fluid', 0], ['Parenteral', 1], ['PRC', 2], ['FFP', 3], ['Total', 7], ['Total 24 hr', 8]].map(([t, i]) => (
         <T key={`il${t}`} x={X0 + 26 + (LBL - 26) / 2} y={yIn + RH * Number(i) + RH / 2} size={9.5}>{t}</T>
       ))}
-      {[['Urine', 0], ['Drainage', 1], ['Total', 4], ['Total 24 hr', 5]].map(([t, i]) => (
+      {[['Urine', 0], ['Drainage', 1], ['Blood loss', 2], ['Total', 5], ['Total 24 hr', 6]].map(([t, i]) => (
         <T key={`ol${t}`} x={X0 + 26 + (LBL - 26) / 2} y={yOut + RH * Number(i) + RH / 2} size={9.5}>{t}</T>
       ))}
       {/* เส้นแบ่งเวร ไม่ลากผ่านแถว Total 24 ชม. (ช่องเดียวทั้งวัน) */}
-      {days.map((_, di) => [1, 2].map(si => [yIn, yOut].map(y0 => (
+      {days.map((_, di) => [1, 2].map(si => ([[yIn, IN_N], [yOut, OUT_N]] as const).map(([y0, n]) => (
         <line key={`sh${di}-${si}-${y0}`} x1={XD + di * DAY_W + si * SHIFT_W} x2={XD + di * DAY_W + si * SHIFT_W}
-          y1={y0} y2={y0 + RH * 5} stroke={LIGHT} strokeWidth={0.6} />
+          y1={y0} y2={y0 + RH * (n - 1)} stroke={LIGHT} strokeWidth={0.6} />
       ))))}
+      {/* แถวเลือดชนิดอื่น: ชื่อแถวเป็นรหัสที่ให้จริงในใบนี้ (เช่น SDP, CRYO) */}
+      {(() => {
+        const codes = [...new Set(sheet.shifts.flatMap(r => (r.blood_items ?? []).map(x => x.product)).filter(c => !QUICK_BLOOD.includes(c)))];
+        const t = codes.length ? codes.join(', ') : 'Blood อื่น ๆ';
+        return <T x={X0 + 26 + (LBL - 26) / 2} y={yIn + RH * 4.5} size={codes.length ? 8.5 : 9} color={codes.length ? INK : '#9ca3af'}>{t.slice(0, 18)}</T>;
+      })()}
       {/* รวมทั้งวัน (ดึก + เช้า + บ่าย) — มีบางเวรก็รวมเท่าที่มี ไม่มีเลยเว้นว่าง */}
       {days.map((d, di) => {
         const rows = SHIFTS.map(s => shiftOf(d, s)).filter((r): r is NonNullable<typeof r> => !!r);
-        const dayIn = sum(...rows.map(r => sum(r.oral_ml, r.parenteral_ml, r.intake_other1_ml, r.intake_other2_ml)));
-        const dayOut = sum(...rows.map(r => sum(r.urine_ml, r.drainage_ml, r.output_other1_ml, r.output_other2_ml)));
+        const dayIn = sum(...rows.map(r => sum(r.oral_ml, r.parenteral_ml, r.blood_ml, r.intake_other1_ml, r.intake_other2_ml)));
+        const dayOut = sum(...rows.map(r => sum(r.urine_ml, r.drainage_ml, r.blood_loss_ml, r.output_other1_ml, r.output_other2_ml)));
+        const dayBlood = rows.map(r => bloodText(r.blood_items)).filter(Boolean).join(', ');
         const x = XD + di * DAY_W + DAY_W / 2;
         const tip = `${beShort(d)} รวม 24 ชม. (บันทึก ${rows.length}/3 เวร)`;
         return (
           <g key={`io24-${di}`}>
             {dayIn !== null && <g><title>{`${tip}
-Intake ${dayIn} ml`}</title><T x={x} y={yIn + RH * 5.5} size={8.5} weight={700}>{dayIn}</T></g>}
+Intake ${dayIn} ml${dayBlood ? `\nเลือด: ${dayBlood}` : ''}`}</title><T x={x} y={yIn + RH * (IN_N - 0.5)} size={8.5} weight={700}>{dayIn}</T></g>}
             {dayOut !== null && <g><title>{`${tip}
-Output ${dayOut} ml`}</title><T x={x} y={yOut + RH * 5.5} size={8.5} weight={700}>{dayOut}</T></g>}
+Output ${dayOut} ml`}</title><T x={x} y={yOut + RH * (OUT_N - 0.5)} size={8.5} weight={700}>{dayOut}</T></g>}
           </g>
         );
       })}
       {days.map((d, di) => SHIFTS.map((s, si) => {
         const r = shiftOf(d, s);
         if (!r) return null;
-        const inTotal = sum(r.oral_ml, r.parenteral_ml, r.intake_other1_ml, r.intake_other2_ml);
-        const outTotal = sum(r.urine_ml, r.drainage_ml, r.output_other1_ml, r.output_other2_ml);
+        const inTotal = sum(r.oral_ml, r.parenteral_ml, r.blood_ml, r.intake_other1_ml, r.intake_other2_ml);
+        const outTotal = sum(r.urine_ml, r.drainage_ml, r.blood_loss_ml, r.output_other1_ml, r.output_other2_ml);
+        /* เลือด: แยกแถว PRC / FFP / ชนิดอื่น · ตัวเลข ml สีแดง ชี้ดูจำนวนยูนิต */
+        const its = r.blood_items ?? [];
+        const bloodCell = (row: number, list: BloodItem[]) => {
+          if (!list.length) return null;
+          const mlSum = list.reduce((a, x) => a + x.ml, 0);
+          return (
+            <g key={`b${row}`}><title>{bloodText(list)}</title>
+              <T x={XD + di * DAY_W + si * SHIFT_W + SHIFT_W / 2} y={yIn + RH * row + RH / 2} size={8} weight={700} color={RED}>{mlSum}</T></g>
+          );
+        };
+        // ข้อมูลเก่าที่มีแต่ยอดรวม (ไม่มีรายการถุง) แสดงในแถวเลือดอื่น
+        const legacy = !its.length && r.blood_ml !== null && r.blood_ml !== undefined;
         return (
           <g key={`io${di}-${si}`}>
             {shiftCell(yIn, di, si, r.oral_ml)}
             {shiftCell(yIn + RH, di, si, r.parenteral_ml)}
-            {shiftCell(yIn + RH * 2, di, si, r.intake_other1_ml)}
-            {shiftCell(yIn + RH * 3, di, si, r.intake_other2_ml)}
-            {shiftCell(yIn + RH * 4, di, si, inTotal)}
+            {bloodCell(2, its.filter(x => x.product === 'PRC'))}
+            {bloodCell(3, its.filter(x => x.product === 'FFP'))}
+            {bloodCell(4, its.filter(x => !QUICK_BLOOD.includes(x.product)))}
+            {legacy && <T x={XD + di * DAY_W + si * SHIFT_W + SHIFT_W / 2} y={yIn + RH * 4.5} size={8} weight={700} color={RED}>{r.blood_ml}</T>}
+            {shiftCell(yIn + RH * 5, di, si, r.intake_other1_ml)}
+            {shiftCell(yIn + RH * 6, di, si, r.intake_other2_ml)}
+            {shiftCell(yIn + RH * 7, di, si, inTotal)}
             {shiftCell(yOut, di, si, r.urine_ml)}
             {shiftCell(yOut + RH, di, si, r.drainage_ml)}
-            {shiftCell(yOut + RH * 2, di, si, r.output_other1_ml)}
-            {shiftCell(yOut + RH * 3, di, si, r.output_other2_ml)}
-            {shiftCell(yOut + RH * 4, di, si, outTotal)}
+            {r.blood_loss_ml !== null && r.blood_loss_ml !== undefined && (
+              <T x={XD + di * DAY_W + si * SHIFT_W + SHIFT_W / 2} y={yOut + RH * 2 + RH / 2} size={8} weight={700} color={RED}>{r.blood_loss_ml}</T>
+            )}
+            {shiftCell(yOut + RH * 3, di, si, r.output_other1_ml)}
+            {shiftCell(yOut + RH * 4, di, si, r.output_other2_ml)}
+            {shiftCell(yOut + RH * 5, di, si, outTotal)}
           </g>
         );
       }))}
       {/* ชื่อช่อง "อื่น ๆ" ที่หอตั้งเอง — ใช้ชื่อแรกที่พบในใบนี้ */}
       {(['intake_other1_label', 'intake_other2_label', 'output_other1_label', 'output_other2_label'] as const).map((k, i) => {
         const lbl = sheet.shifts.find(r => r[k])?.[k];
-        const yy = (i < 2 ? yIn : yOut) + RH * (2 + (i % 2)) + RH / 2;
+        const yy = (i < 2 ? yIn + RH * (5 + i) : yOut + RH * (3 + (i % 2))) + RH / 2;
         return lbl ? <T key={k} x={X0 + 26 + (LBL - 26) / 2} y={yy} size={8.5}>{lbl.slice(0, 18)}</T> : null;
       })}
 
@@ -1050,6 +1096,120 @@ function PainHandover({ sheet }: { sheet: Sheet }) {
  * ว่าง (null) = ยังไม่ได้บันทึก ต่างจาก 0 ml ที่บันทึกแล้วว่าไม่มี ปุ่ม "ล้าง" ทำให้กลับเป็นว่าง
  * เกิน 2,000 แถบจะยืดตามค่าให้เอง (ทีละ 500)
  */
+/** ปุ่มเปิด/พับส่วนเสริมของ I/O — พับอยู่ก็เห็นสรุปค่าที่ลงไว้ */
+function MoreToggle({ open, onToggle, label, summary }: { open: boolean; onToggle: () => void; label: string; summary: string }) {
+  return (
+    <button type="button" onClick={onToggle} aria-expanded={open}
+      className={`w-full mb-2 flex items-center gap-2 rounded-lg border border-dashed px-2.5 py-1.5 text-left text-xs cursor-pointer transition-colors ${
+        open ? 'border-gray-300 bg-gray-50 text-gray-600' : summary ? 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100' : 'border-gray-300 text-gray-500 hover:bg-gray-50'}`}>
+      {open ? <PiMinusBold className="shrink-0" /> : <PiPlusBold className="shrink-0" />}
+      <span className="font-semibold shrink-0">{open ? `ซ่อน ${label}` : label}</span>
+      {!open && summary && <span className="truncate">· {summary}</span>}
+    </button>
+  );
+}
+
+/**
+ * เลือดและส่วนประกอบของเลือดที่ให้ในเวร: ทีละถุง/ชนิด (ชนิด จำนวนยูนิต ml)
+ * เลือกชนิดแล้วเติม ml ตามปริมาตรมาตรฐานต่อยูนิต × จำนวนยูนิต — แก้ตามที่ให้จริงได้ · ml รวมนับเข้า Intake
+ */
+/** เลือดที่ใช้บ่อย แสดงบนฟอร์มหลักเลย ไม่ต้องกดเปิด */
+const QUICK_BLOOD = ['PRC', 'FFP'];
+
+/**
+ * PRC / FFP บนฟอร์มหลัก: ใส่จำนวนยูนิตแล้ว ml เติมให้ (แก้ได้) · 0 / ว่าง = ไม่ได้ให้
+ * เก็บใน blood_items รายการเดียวกับเลือดชนิดอื่น (หนึ่งชนิดหนึ่งแถว)
+ */
+function QuickBlood() {
+  const form = Form.useFormInstance();
+  const items = (Form.useWatch('blood_items', { form, preserve: true }) ?? []) as Partial<BloodItem>[];
+  const write = (next: Partial<BloodItem>[]) => form.setFieldValue('blood_items', next);
+  const row = (product: string) => {
+    const idx = items.findIndex(x => x?.product === product);
+    const it = idx >= 0 ? items[idx] : null;
+    const per = BLOOD_PRODUCTS.find(p => p.value === product)!.ml;
+    const setUnits = (n: number | null) => {
+      if (!n) { if (idx >= 0) write(items.filter((_, i) => i !== idx)); return; }
+      if (idx < 0) write([...items, { product, units: n, ml: per * n }]);
+      else write(items.map((x, i) => (i === idx ? { ...x, units: n, ml: per * n } : x)));
+    };
+    const setMl = (v: number | null) => {
+      if (!v) { if (idx >= 0) write(items.filter((_, i) => i !== idx)); return; }
+      if (idx < 0) write([...items, { product, units: 1, ml: v }]);
+      else write(items.map((x, i) => (i === idx ? { ...x, ml: v } : x)));
+    };
+    const u = Number(it?.units) || 0;
+    const name = BLOOD_PRODUCTS.find(p => p.value === product)!.label.split(' — ')[1] ?? product;
+    return (
+      <div key={product} className="grid grid-cols-[64px_1fr_96px] gap-1.5 items-center mb-1.5">
+        <span className="leading-tight">
+          <span className="block font-bold text-sm text-red-700">{product}</span>
+          <span className="block text-[10px] text-gray-500 truncate" title={name}>{name}</span>
+        </span>
+        <span className="flex items-center gap-1">
+          <Button size="small" icon={<PiMinusBold />} aria-label={`ลด ${product} 1 ยูนิต`} disabled={!u} onClick={() => setUnits(u - 1)} />
+          <InputNumber size="small" min={0} max={20} value={u || null} placeholder="0" suffix="U" className="w-18!"
+            onChange={v => setUnits(v === null ? null : Number(v))} />
+          <Button size="small" icon={<PiPlusBold />} aria-label={`เพิ่ม ${product} 1 ยูนิต`} onClick={() => setUnits(u + 1)} />
+        </span>
+        <InputNumber size="small" min={0} max={5000} value={it?.ml ?? null} placeholder="ml" suffix="ml" className="w-full!"
+          onChange={v => setMl(v === null ? null : Number(v))} />
+      </div>
+    );
+  };
+  return (
+    <div className="mb-3 rounded-lg border border-red-200 bg-red-50/60 p-2">
+      <div className="text-sm font-semibold text-red-700 mb-1.5">Blood</div>
+      {QUICK_BLOOD.map(row)}
+    </div>
+  );
+}
+
+function BloodItems({ ready }: { ready: boolean }) {
+  const form = Form.useFormInstance();
+  const items = (Form.useWatch('blood_items', { form, preserve: true }) ?? []) as Partial<BloodItem>[];
+  const total = items.filter(x => !QUICK_BLOOD.includes(String(x?.product ?? ''))).reduce((a, x) => a + (Number(x?.ml) || 0), 0);
+  const fillMl = (i: number) => {
+    const it = form.getFieldValue(['blood_items', i]) as Partial<BloodItem> | undefined;
+    const per = BLOOD_PRODUCTS.find(p => p.value === it?.product)?.ml;
+    if (per) form.setFieldValue(['blood_items', i, 'ml'], per * (Number(it?.units) || 1));
+  };
+  if (!ready) {
+    return <Alert type="info" showIcon className="mb-3!" title="ยังบันทึกเลือดไม่ได้" description="ต้องรัน SQL เพิ่มคอลัมน์เลือดก่อน (sql/2026-12-01_graphic_blood.sql)" />;
+  }
+  return (
+    <div className="mb-3 rounded-lg border border-red-200 bg-red-50/60 p-2">
+      <div className="flex items-center justify-between mb-1">
+        <span className="font-semibold text-sm text-red-700">เลือดชนิดอื่น (Platelet / Cryo / LPRC …)</span>
+        <span className="text-xs font-bold text-red-700">{total ? `รวม ${total} ml` : ''}</span>
+      </div>
+      <Form.List name="blood_items">
+        {(fields, { add, remove }) => (
+          <>
+            {fields.filter(f => !QUICK_BLOOD.includes(String(items[f.name]?.product ?? ''))).map(f => (
+              <div key={f.key} className="grid grid-cols-[1fr_64px_84px_28px] gap-1 items-start">
+                <Form.Item name={[f.name, 'product']} className="mb-1!" rules={[{ required: true, message: 'เลือกชนิด' }]}>
+                  <Select placeholder="ชนิด" options={BLOOD_PRODUCTS.filter(p => !QUICK_BLOOD.includes(p.value)).map(p => ({ value: p.value, label: p.label }))}
+                    optionLabelProp="value" popupMatchSelectWidth={280} onChange={() => fillMl(f.name)} />
+                </Form.Item>
+                <Form.Item name={[f.name, 'units']} className="mb-1!" initialValue={1} rules={[{ required: true, message: 'ยูนิต' }]}>
+                  <InputNumber min={1} max={20} suffix="U" className="w-full!" onChange={() => fillMl(f.name)} />
+                </Form.Item>
+                <Form.Item name={[f.name, 'ml']} className="mb-1!" rules={[{ required: true, message: 'ml' }]}>
+                  <InputNumber min={1} max={5000} suffix="ml" className="w-full!" />
+                </Form.Item>
+                <Button type="text" danger icon={<PiMinusBold />} aria-label="ลบรายการเลือด" onClick={() => remove(f.name)} />
+              </div>
+            ))}
+            <Button block size="small" type="dashed" icon={<PiPlusBold />} onClick={() => add({ units: 1 })}
+              className="border-red-300! text-red-700!">เพิ่มเลือดชนิดอื่น</Button>
+          </>
+        )}
+      </Form.List>
+    </div>
+  );
+}
+
 function VolumeInput({ value, onChange }: { value?: number | null; onChange?: (v: number | null) => void }) {
   const v = value ?? null;
   const max = Math.max(2000, Math.ceil(((v ?? 0) + 1) / 500) * 500);
@@ -1093,11 +1253,34 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
   const hasBody = (d: string) => sheet.daily.some(x => x.record_date === d && (x.weight_kg !== null || x.height_cm !== null || !!x.diet));
   const bodyDone = weekDays.filter(hasBody);
 
+  /* ส่วนที่พับไว้ (Blood / อื่น ๆ) — เปิดเองเมื่อเวรนั้นมีค่าลงไว้แล้ว ไม่ให้ค่าซ่อนอยู่โดยไม่เห็น */
+  const slotKey = `${key}|${shift}`;
+  const cur = sheet.shifts.find(x => x.record_date === key && x.shift === shift);
+  const has = (...v: unknown[]) => v.some(x => x !== null && x !== undefined && x !== '' && !(Array.isArray(x) && !x.length));
+  const defIn = !!cur && has((cur.blood_items ?? []).filter(x => !QUICK_BLOOD.includes(x.product)), cur.intake_other1_ml, cur.intake_other2_ml);
+  const defOut = !!cur && has(cur.blood_loss_ml, cur.output_other1_ml, cur.output_other2_ml);
+  // ผู้ใช้กดเปิด/พับเอง จำไว้เฉพาะวัน+เวรนั้น เปลี่ยนเวรแล้วกลับไปใช้ค่าตั้งต้น
+  const [moreSet, setMoreSet] = useState<{ k: string; in?: boolean; out?: boolean }>({ k: '' });
+  const moreIn = moreSet.k === slotKey && moreSet.in !== undefined ? moreSet.in : defIn;
+  const moreOut = moreSet.k === slotKey && moreSet.out !== undefined ? moreSet.out : defOut;
+  const setMoreIn = (f: (o: boolean) => boolean) => setMoreSet(m => ({ ...(m.k === slotKey ? m : { k: slotKey }), in: f(moreIn) }));
+  const setMoreOut = (f: (o: boolean) => boolean) => setMoreSet(m => ({ ...(m.k === slotKey ? m : { k: slotKey }), out: f(moreOut) }));
+  const io = (Form.useWatch([], { form: ioForm, preserve: true }) ?? {}) as Partial<ShiftRow>;
+  const part = (lbl: string | null | undefined, v: number | null | undefined, def: string) => (v !== null && v !== undefined ? `${lbl || def} ${v}` : null);
+  const ioBlood = ((io.blood_items ?? []) as Partial<BloodItem>[]).filter(x => x?.product && !QUICK_BLOOD.includes(x.product));
+  const inSummary = [
+    ioBlood.length ? `Blood ${ioBlood.map(x => `${x.product}×${x.units ?? 1}`).join(' ')} (${ioBlood.reduce((a, x) => a + (Number(x.ml) || 0), 0)} ml)` : null,
+    part(io.intake_other1_label, io.intake_other1_ml, 'อื่น ๆ'), part(io.intake_other2_label, io.intake_other2_ml, 'อื่น ๆ'),
+  ].filter(Boolean).join(' · ');
+  const outSummary = [
+    part('Blood loss', io.blood_loss_ml, ''), part(io.output_other1_label, io.output_other1_ml, 'อื่น ๆ'), part(io.output_other2_label, io.output_other2_ml, 'อื่น ๆ'),
+  ].filter(Boolean).join(' · ');
+
   /* เปลี่ยนวันหรือเวร = ดึงค่าที่บันทึกไว้แล้วมาให้แก้ ไม่ใช่เริ่มว่างแล้วบันทึกทับ */
   useEffect(() => {
     const r = sheet.shifts.find(x => x.record_date === key && x.shift === shift);
     ioForm.resetFields();
-    if (r) ioForm.setFieldsValue(r);
+    if (r) ioForm.setFieldsValue({ ...r, blood_items: r.blood_items ?? [] });
   }, [key, shift, sheet, ioForm]);
   useEffect(() => {
     const r = sheet.daily.find(x => x.record_date === key);
@@ -1114,8 +1297,13 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
     setSaving(true);
     try {
       if (tab === 'io') {
-        const v = await ioForm.validateFields();
-        await axios.put('/api/v1/nursing-records/graphic/shift', { an, record_date: key, shift, ...ward, ...v }, { headers: authHeaders() });
+        const v = await ioForm.validateFields() as Record<string, unknown> & { blood_items?: Partial<BloodItem>[] };
+        // อ่านจาก store ทั้งรายการ: แถว PRC/FFP บนฟอร์มหลักไม่ได้ผูก Form.Item รายช่อง
+        const items = ((ioForm.getFieldValue('blood_items') ?? []) as Partial<BloodItem>[]).filter(x => x?.product);
+        const body = sheet.blood_ready === false
+          ? { ...v, blood_items: undefined, blood_loss_ml: undefined }
+          : { ...v, blood_items: items };
+        await axios.put('/api/v1/nursing-records/graphic/shift', { an, record_date: key, shift, ...ward, ...body }, { headers: authHeaders() });
       } else {
         /* สองฟอร์มเขียนแถวรายวันแถวเดียวกัน (backend บันทึกทับทั้งแถว) — ส่งค่าเดิมของอีกฟอร์มไปด้วย ไม่ให้หาย */
         const r = sheet.daily.find(x => x.record_date === key);
@@ -1226,20 +1414,31 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
       {/* ทั้งสองฟอร์มอยู่ในหน้าเสมอ (ซ่อนอันที่ไม่ได้เลือก) ฟอร์มที่ถูกถอดออกจะเติมค่าเดิมกลับไม่ได้ */}
       <div hidden={tab !== 'io'}>
         <Form form={ioForm} layout="vertical" size="middle">
+          {/* แสดงรายการหลักก่อน (Oral/Parenteral · Urine/Drainage) — Blood และ "อื่น ๆ" พับไว้ กดเปิดเมื่อต้องลง
+              ช่องที่พับยังอยู่ในฟอร์ม (แค่ซ่อน) ค่าเดิมจึงไม่หายตอนบันทึก */}
           <div className="font-semibold text-sm mb-1">สารน้ำเข้า (Intake)</div>
           {ml('oral_ml', 'Oral fluid')}
           {ml('parenteral_ml', 'Parenteral')}
-          <Form.Item name="intake_other1_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} placeholder="เช่น NG feed" /></Form.Item>
-          {ml('intake_other1_ml', '')}
-          <Form.Item name="intake_other2_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} /></Form.Item>
-          {ml('intake_other2_ml', '')}
-          <div className="font-semibold text-sm mt-2 mb-1">สารน้ำออก (Output)</div>
+          {sheet.blood_ready !== false && <QuickBlood />}
+          <MoreToggle open={moreIn} onToggle={() => setMoreIn(o => !o)} label="เลือดชนิดอื่น / อื่น ๆ (Intake)" summary={inSummary} />
+          <div hidden={!moreIn}>
+            <BloodItems ready={sheet.blood_ready !== false} />
+            <Form.Item name="intake_other1_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} placeholder="เช่น NG feed" /></Form.Item>
+            {ml('intake_other1_ml', '')}
+            <Form.Item name="intake_other2_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} /></Form.Item>
+            {ml('intake_other2_ml', '')}
+          </div>
+          <div className="font-semibold text-sm mt-3 mb-1">สารน้ำออก (Output)</div>
           {ml('urine_ml', 'Urine')}
           {ml('drainage_ml', 'Drainage')}
-          <Form.Item name="output_other1_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} placeholder="เช่น Vomit" /></Form.Item>
-          {ml('output_other1_ml', '')}
-          <Form.Item name="output_other2_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} /></Form.Item>
-          {ml('output_other2_ml', '')}
+          <MoreToggle open={moreOut} onToggle={() => setMoreOut(o => !o)} label="Blood loss / อื่น ๆ (Output)" summary={outSummary} />
+          <div hidden={!moreOut}>
+            {sheet.blood_ready !== false && ml('blood_loss_ml', 'Blood loss (เสียเลือด)')}
+            <Form.Item name="output_other1_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} placeholder="เช่น Vomit" /></Form.Item>
+            {ml('output_other1_ml', '')}
+            <Form.Item name="output_other2_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} /></Form.Item>
+            {ml('output_other2_ml', '')}
+          </div>
         </Form>
       </div>
       <div hidden={tab !== 'daily'}>
