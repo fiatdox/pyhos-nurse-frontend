@@ -20,6 +20,7 @@ const RestraintRecord = dynamic(() => import('../../components/RestraintRecord')
 const GCSAssessment = dynamic(() => import('../../components/GCSAssessment'), { ssr: false });
 const MentalHealthAssessment = dynamic(() => import('../../components/MentalHealthAssessment'), { ssr: false });
 const GraphicSheet = dynamic(() => import('../../components/GraphicSheet'), { ssr: false });
+const ChartExport = dynamic(() => import('../../components/ChartExport'), { ssr: false });
 
 const moduleComponents: Record<string, React.ComponentType<{ an: string }>> = {
   admit: AdmitRecord,
@@ -41,6 +42,8 @@ const moduleComponents: Record<string, React.ComponentType<{ an: string }>> = {
   gcs: GCSAssessment,
   'mental-health': MentalHealthAssessment,
   graphic: GraphicSheet,
+  // เวชระเบียนทั้งชุดสำหรับพิมพ์/PDF
+  chart: ChartExport,
 };
 
 const moduleNames: Record<string, string> = {
@@ -62,6 +65,7 @@ const moduleNames: Record<string, string> = {
   gcs: 'แบบประเมินระดับความรู้สึกตัว (GCS)',
   'mental-health': 'แบบประเมินสุขภาพจิต/ความวิตกกังวล',
   graphic: 'ฟอร์มปรอท (Graphic sheet)',
+  chart: 'พิมพ์เวชระเบียนทั้งชุด (PDF)',
 };
 
 export default function NursingRecordPage({ params }: { params: Promise<{ module: string; an: string }> }) {

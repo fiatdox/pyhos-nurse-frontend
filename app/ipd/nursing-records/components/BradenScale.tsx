@@ -10,6 +10,7 @@ import dayjs from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
+import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash } from 'react-icons/vsc';
 import { PiShieldWarningBold, PiListBulletsBold, PiChartLineUpBold } from 'react-icons/pi';
 
@@ -32,7 +33,7 @@ interface PatientInfo {
   wardName?: string;
 }
 
-interface BradenRecord {
+interface BradenRecord extends SignatureMeta {
   id: number;
   an: string;
   record_datetime: string;
@@ -158,32 +159,6 @@ const riskBgMap: Record<string, string> = {
   very_high: '#fca5a5', high: '#fdba74', moderate: '#fcd34d', mild: '#fde68a', no_risk: '#86efac',
 };
 
-const mockRecords: BradenRecord[] = [
-  {
-    id: 1, an: '', record_datetime: dayjs().subtract(3, 'day').hour(9).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', sensory_perception: 2, moisture: 2, activity: 1, mobility: 2, nutrition: 2, friction_shear: 1,
-    total_score: 10, risk_level: 'high',
-    interventions: 'พลิกตัวทุก 2 ชม. ใช้ที่นอนลม ทาครีมบำรุงผิว', nurse_name: 'พย.สมหญิง',
-  },
-  {
-    id: 2, an: '', record_datetime: dayjs().subtract(2, 'day').hour(9).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', sensory_perception: 3, moisture: 2, activity: 1, mobility: 2, nutrition: 3, friction_shear: 1,
-    total_score: 12, risk_level: 'high',
-    interventions: 'คงมาตรการเดิม ผิวหนังบริเวณก้นกบเริ่มแดง ทา barrier cream', nurse_name: 'พย.วิภา',
-  },
-  {
-    id: 3, an: '', record_datetime: dayjs().subtract(1, 'day').hour(9).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', sensory_perception: 3, moisture: 3, activity: 2, mobility: 2, nutrition: 3, friction_shear: 2,
-    total_score: 15, risk_level: 'mild',
-    interventions: 'นั่งเก้าอี้ได้ โภชนาการดีขึ้น ผิวหนังไม่แดง', nurse_name: 'พย.สมหญิง',
-  },
-  {
-    id: 4, an: '', record_datetime: dayjs().hour(8).minute(30).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', sensory_perception: 4, moisture: 3, activity: 3, mobility: 3, nutrition: 3, friction_shear: 3,
-    total_score: 19, risk_level: 'no_risk',
-    interventions: 'เดินได้ดี ผิวหนังปกติ ลด risk level', nurse_name: 'พย.วิภา',
-  },
-];
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
 
@@ -192,7 +167,7 @@ export default function BradenScale({ an }: { an: string }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
-  const [records, setRecords] = useState<BradenRecord[]>(mockRecords);
+  const [records, setRecords] = useState<BradenRecord[]>([]);
   const [rightTab, setRightTab] = useState('trend');
   const [liveScore, setLiveScore] = useState(23);
 
@@ -206,8 +181,9 @@ export default function BradenScale({ an }: { an: string }) {
       const headers = getHeaders();
       const res = await axios.get(`/api/v1/nursing-records/braden/${an}`, { headers });
       if (res.data?.success) setRecords(res.data.data || []);
-    } catch {
-      setRecords(mockRecords.map(r => ({ ...r, an })));
+    } catch (error) {
+      setRecords([]);
+      Swal.fire({ icon: 'error', title: 'โหลดบันทึกไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   }, [an, getHeaders]);
 
@@ -284,7 +260,7 @@ export default function BradenScale({ an }: { an: string }) {
       await fetchRecords();
     } catch (error: any) {
       const status = error?.response?.status;
-      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาด', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาด'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
     }
@@ -292,12 +268,12 @@ export default function BradenScale({ an }: { an: string }) {
 
   const handleDelete = async (id: number) => {
     try {
-      const headers = getHeaders();
-      await axios.delete(`/api/v1/nursing-records/braden/${id}`, { headers });
+      const res = await deleteWithReason(`/api/v1/nursing-records/braden/${id}`);
+      if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       await fetchRecords();
-    } catch {
-      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+    } catch (error) {
+      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   };
 
@@ -443,8 +419,8 @@ export default function BradenScale({ an }: { an: string }) {
                   <TextArea rows={3} placeholder="ระบุมาตรการที่ดำเนินการจริง..." />
                 </Form.Item>
 
-                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name">
-                  <Input placeholder="ระบุชื่อ" />
+                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                  <Input disabled />
                 </Form.Item>
 
                 {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
@@ -548,7 +524,7 @@ export default function BradenScale({ an }: { an: string }) {
                               )}
 
                               <div className="mt-2 pt-2 border-t border-gray-50 flex justify-end">
-                                <span className="text-xs text-gray-400">ประเมินโดย: <span className="font-semibold text-gray-600">{rec.nurse_name || '-'}</span></span>
+                                <SignatureLine rec={rec} table="assessments" id={rec.id} label="ประเมินโดย" />
                               </div>
                             </div>
                           );

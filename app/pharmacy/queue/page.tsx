@@ -1357,11 +1357,7 @@ export default function PharmacyQueuePage() {
                                         ? <PurgedTag />
                                         : <Tag className="m-0! text-[11px]">{r.file_count} ไฟล์</Tag>}
                                     {!r.his_verified && <Tag color="red" className="m-0! text-[11px]">ยังไม่ยืนยัน HIS</Tag>}
-                                    {HN_SOURCE[r.hn_source] && (
-                                        <Tag color={HN_SOURCE[r.hn_source].color} className="m-0! text-[11px]">
-                                            {HN_SOURCE[r.hn_source].label}
-                                        </Tag>
-                                    )}
+                                    {/* ไม่แสดงที่มาของ HN (OCR/บาร์โค้ด/พิมพ์เอง) บนการ์ดกระดาน ให้การ์ดสั้นลง — ยังดูได้ในตาราง */}
                                 </div>
 
                                 {/* เวลารอขึ้นเฉพาะใบที่ยังไม่จบ ใบที่จบแล้วตัวเลขนี้ไม่มีความหมาย */}

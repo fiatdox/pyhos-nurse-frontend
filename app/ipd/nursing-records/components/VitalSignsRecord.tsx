@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   Card, Form, Input, InputNumber, Select, DatePicker, Button, Row, Col, Tag,
-  Table, Popconfirm, Tabs, Segmented, Alert, Tooltip, Empty, Divider,
+  Table, Popconfirm, Tabs, Segmented, Alert, Tooltip, Empty, Divider, TimePicker, Collapse,
 } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
 import type { ColumnsType } from 'antd/es/table';
@@ -114,7 +114,54 @@ import {
   labelOf,
 } from '../../../lib/vitalOptions';
 
+const PULSE_RHYTHMS = [
+  { value: 'regular', label: 'สม่ำเสมอ' },
+  { value: 'irregular', label: 'ไม่สม่ำเสมอ' },
+];
+
+/** Enter ในช่องตัวเลขสัญญาณชีพ = ไปช่องถัดไป (ช่องสุดท้ายไปปุ่มบันทึก) แทนการส่งฟอร์มทันที */
+function quickEnter(e: React.KeyboardEvent<HTMLDivElement>) {
+  if (e.key !== 'Enter' || e.nativeEvent.isComposing) return;
+  const t = e.target as HTMLElement;
+  if (t.tagName !== 'INPUT') return;
+  e.preventDefault();
+  const ins = Array.from(e.currentTarget.querySelectorAll<HTMLInputElement>('input:not([disabled])'));
+  const i = ins.indexOf(t as HTMLInputElement);
+  if (i >= 0 && i < ins.length - 1) { ins[i + 1].focus(); ins[i + 1].select(); }
+  else t.closest('form')?.querySelector<HTMLButtonElement>('button[type=submit]')?.focus();
+}
+
 // ---------- ชิ้นส่วน UI ----------
+
+/**
+ * ที่มาของค่า (วัดเอง / จาก central monitor) — ปุ่มใหญ่สองปุ่ม เลือกแล้วเป็นพื้นสีเต็ม
+ * เดิมเป็น Segmented เล็ก ๆ สีจาง ผู้ใช้ไม่ทันสังเกตว่าค่าที่จะบันทึกมาจากไหน
+ */
+function EntryMethodPicker({ value, onChange }: { value?: string; onChange?: (v: string) => void }) {
+  const opts = [
+    { v: 'manual', title: 'วัดเอง', sub: 'พยาบาลวัด/นับเอง', icon: <PiUserBold />, on: 'bg-emerald-600 border-emerald-600 text-white shadow-md', ring: 'hover:border-emerald-400' },
+    { v: 'monitor_import', title: 'จาก central monitor', sub: 'ค่าจากเครื่องติดตามข้างเตียง', icon: <PiHeartbeatBold />, on: 'bg-sky-600 border-sky-600 text-white shadow-md', ring: 'hover:border-sky-400' },
+  ];
+  return (
+    <div role="radiogroup" aria-label="ที่มาของค่า" className="grid grid-cols-2 gap-2">
+      {opts.map(o => {
+        const sel = value === o.v;
+        return (
+          <button key={o.v} type="button" role="radio" aria-checked={sel} onClick={() => onChange?.(o.v)}
+            className={`relative flex items-center gap-2 rounded-xl border-2 px-3 py-2 text-left transition-colors cursor-pointer ${
+              sel ? o.on : `bg-white border-gray-200 text-gray-500 ${o.ring}`}`}>
+            <span className={`text-2xl shrink-0 ${sel ? '' : 'opacity-60'}`}>{o.icon}</span>
+            <span className="leading-tight min-w-0">
+              <span className="block font-bold text-sm">{o.title}</span>
+              <span className={`block text-[11px] truncate ${sel ? 'text-white/85' : 'text-gray-400'}`}>{o.sub}</span>
+            </span>
+            {sel && <VscCheck className="absolute top-1.5 right-1.5 text-base" />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 const VERDICT_STYLE: Record<RangeVerdict, { color: string; mark: string }> = {
   normal: { color: '#16a34a', mark: '' },
@@ -122,6 +169,27 @@ const VERDICT_STYLE: Record<RangeVerdict, { color: string; mark: string }> = {
   high: { color: '#dc2626', mark: '▲ สูงกว่าเกณฑ์' },
   unknown: { color: '#9ca3af', mark: '' },
 };
+
+/** สีพื้นของค่าในตาราง monitor ที่ออกนอกเกณฑ์ (ปกติไม่ใส่สี ให้ค่าผิดปกติเด่นขึ้นมา) */
+const MON_TONE: Partial<Record<RangeVerdict, string>> = {
+  high: 'bg-red-100 text-red-700',
+  low: 'bg-blue-100 text-blue-700',
+};
+
+/** ค่าหนึ่งช่องในตาราง monitor: นอกเกณฑ์ = พื้นสี + ตัวหนา + ลูกศร */
+function MonCell({ v, range, digits }: { v: number | null; range?: [number, number]; digits?: number }) {
+  if (v === null || v === undefined) return <span className="text-gray-300">-</span>;
+  const vd = range ? checkRange(v, range) : 'unknown';
+  const tone = MON_TONE[vd];
+  const txt = digits !== undefined ? v.toFixed(digits) : String(v);
+  if (!tone) return <>{txt}</>;
+  return (
+    <span className={`inline-block rounded px-1 font-bold whitespace-nowrap ${tone}`}
+      title={`${VERDICT_STYLE[vd].mark} (ปกติ ${range![0]}–${range![1]})`}>
+      {txt}{vd === 'high' ? '▲' : '▼'}
+    </span>
+  );
+}
 
 /** บอกช่วงปกติใต้ช่องกรอก และเปลี่ยนสีทันทีที่ค่าออกนอกเกณฑ์ */
 function RangeHint({ verdict, range, unit }: { verdict: RangeVerdict; range?: [number, number]; unit?: string }) {
@@ -275,6 +343,123 @@ function News2Panel({ result, applicable, ageKnown, ageYears }: {
 }
 
 // ---------- กราฟแนวโน้ม ----------
+
+/**
+ * กราฟค่าจาก central monitor ทั้งช่อง 4 ชั่วโมง (ทุกนาที) ให้เห็นทั้งซีรีส์ก่อนเลือกนาทีที่จะบันทึก
+ * แยกเป็นแผงเล็กเรียงกันใช้แกนเวลาร่วม (ไม่ใช้สองแกน y ในกราฟเดียว เพราะหน่วยต่างกันจะอ่านผิด)
+ * แถบเขียวจาง = ช่วงปกติ · เส้นตั้งสีฟ้า = นาทีที่เลือก · คลิกบนกราฟ = เลือกนาทีนั้น
+ */
+function MonitorChart({ rows, from, to, selected, savedMinutes, pulseRange, respRange, sbpRange, spo2Range, tempRange, onPick }: {
+  rows: MonitorRow[]; from: Dayjs; to: Dayjs; selected: Dayjs | null; savedMinutes: Set<string>;
+  pulseRange?: [number, number]; respRange?: [number, number]; sbpRange?: [number, number];
+  spo2Range?: [number, number]; tempRange?: [number, number];
+  onPick: (at: Dayjs) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const inst = useRef<ECharts | null>(null);
+  const pickRef = useRef(onPick);
+  useEffect(() => { pickRef.current = onPick; }, [onPick]);
+  const { resolved } = useThemeMode();
+  const isDark = resolved === 'dark';
+  const axisText = isDark ? '#a6a6a6' : '#666666';
+  const axisLine = isDark ? '#434343' : '#e5e7eb';
+
+  useEffect(() => {
+    if (!ref.current || rows.length === 0) return;
+    let cancelled = false;
+    let onResize: (() => void) | null = null;
+    import('echarts').then((echarts) => {
+      if (cancelled || !ref.current) return;
+      registerNurseDark(echarts);
+      const themeName = chartThemeName(isDark);
+      if (inst.current && ref.current.dataset.chartTheme !== (themeName ?? 'light')) { inst.current.dispose(); inst.current = null; }
+      if (!inst.current) {
+        inst.current = echarts.init(ref.current, themeName);
+        ref.current.dataset.chartTheme = themeName ?? 'light';
+        const c = inst.current;
+        // คลิกตรงไหนในแผงก็ได้ (ไม่ต้องโดนจุด) → แปลงตำแหน่งเป็นเวลา แล้วปัดเป็นนาที
+        c.getZr().on('click', (e: { offsetX: number; offsetY: number }) => {
+          for (let gi = 0; gi < 5; gi++) {
+            if (!c.containPixel({ gridIndex: gi }, [e.offsetX, e.offsetY])) continue;
+            const [t] = c.convertFromPixel({ gridIndex: gi }, [e.offsetX, e.offsetY]) as number[];
+            pickRef.current(dayjs(Math.round(t / 60000) * 60000));
+            return;
+          }
+        });
+      }
+      const chart = inst.current;
+      const ts = (r: MonitorRow) => dayjs(r.at).valueOf();
+      const pts = (f: (r: MonitorRow) => number | null) => rows.map(r => [ts(r), f(r)] as [number, number | null]);
+      const bpS = rows.filter(r => (r.abp_s ?? r.nbp_s) !== null).map(r => [ts(r), r.abp_s ?? r.nbp_s] as [number, number]);
+      const bpD = rows.filter(r => (r.abp_d ?? r.nbp_d) !== null).map(r => [ts(r), r.abp_d ?? r.nbp_d] as [number, number]);
+      const saved = rows.filter(r => savedMinutes.has(dayjs(r.at).format('YYYY-MM-DD HH:mm'))).map(ts);
+
+      const panels = [
+        { name: 'HR / P', unit: '/min', range: pulseRange },
+        { name: 'BP', unit: 'mmHg', range: sbpRange },
+        { name: 'SpO₂', unit: '%', range: spo2Range },
+        { name: 'RR', unit: '/min', range: respRange },
+        { name: 'T', unit: '°C', range: tempRange },
+      ];
+      const TOP = 8, GAP = 14, H = 62;
+      const band = (r?: [number, number]) => (r ? { silent: true, itemStyle: { color: 'rgba(16,185,129,0.09)' }, data: [[{ yAxis: r[0] }, { yAxis: r[1] }]] } : undefined);
+      const mark = () => ({
+        silent: true, symbol: 'none', animation: false,
+        data: [
+          ...(selected ? [{ xAxis: selected.valueOf(), lineStyle: { color: '#0284c7', width: 2 }, label: { show: false } }] : []),
+          ...saved.map(x => ({ xAxis: x, lineStyle: { color: '#10b981', width: 1, type: 'dashed' as const }, label: { show: false } })),
+        ],
+      });
+      const line = (gi: number, name: string, data: [number, number | null][], color: string, extra: Record<string, unknown> = {}) => ({
+        name, type: 'line', xAxisIndex: gi, yAxisIndex: gi, data, showSymbol: false, connectNulls: false,
+        lineStyle: { width: 1.5, color }, itemStyle: { color }, ...extra,
+      });
+
+      chart.setOption({
+        animation: false,
+        axisPointer: { link: [{ xAxisIndex: 'all' }] },
+        tooltip: {
+          trigger: 'axis', axisPointer: { type: 'line' },
+          formatter: (ps: { seriesName: string; value: [number, number | null]; color: string }[]) => {
+            if (!ps.length) return '';
+            const head = dayjs(ps[0].value[0]).format('HH:mm');
+            return `<b>${head} น.</b><br/>` + ps.filter(p => p.value[1] !== null && p.value[1] !== undefined)
+              .map(p => `<span style="display:inline-block;width:8px;height:8px;border-radius:4px;background:${p.color};margin-right:4px"></span>${p.seriesName} <b>${p.value[1]}</b>`).join('<br/>')
+              + '<br/><span style="color:#64748b">คลิกเพื่อเลือกนาทีนี้</span>';
+          },
+        },
+        grid: panels.map((_, i) => ({ left: 64, right: 14, top: TOP + i * (H + GAP), height: H })),
+        xAxis: panels.map((_, i) => ({
+          type: 'time', gridIndex: i, min: from.valueOf(), max: to.valueOf(),
+          axisLabel: { show: i === panels.length - 1, color: axisText, fontSize: 10, formatter: (v: number) => dayjs(v).format('HH:mm') },
+          axisTick: { show: i === panels.length - 1 }, axisLine: { lineStyle: { color: axisLine } },
+          splitLine: { show: true, lineStyle: { color: axisLine } }, splitNumber: 8,
+        })),
+        yAxis: panels.map((p, i) => ({
+          type: 'value', gridIndex: i, scale: true, splitNumber: 2,
+          name: `${p.name}\n${p.unit}`, nameLocation: 'middle', nameGap: 38, nameRotate: 0,
+          nameTextStyle: { color: axisText, fontSize: 10, fontWeight: 600, align: 'center' },
+          axisLabel: { color: axisText, fontSize: 9 }, splitLine: { lineStyle: { color: axisLine } },
+        })),
+        series: [
+          line(0, 'HR', pts(r => r.hr), '#dc2626', { markArea: band(pulseRange), markLine: mark() }),
+          line(0, 'P', pts(r => r.pulse), '#f97316', { lineStyle: { width: 1, color: '#f97316', type: 'dashed' } }),
+          line(1, 'BP บน', bpS, '#2563eb', { showSymbol: true, symbolSize: 5, connectNulls: true, markArea: band(sbpRange), markLine: mark() }),
+          line(1, 'BP ล่าง', bpD, '#93c5fd', { showSymbol: true, symbolSize: 4, connectNulls: true }),
+          line(2, 'SpO₂', pts(r => r.spo2), '#059669', { markArea: band(spo2Range), markLine: mark() }),
+          line(3, 'RR', pts(r => r.rr), '#7c3aed', { markArea: band(respRange), markLine: mark() }),
+          line(4, 'T', pts(r => r.temp), '#b45309', { markArea: band(tempRange), markLine: mark() }),
+        ],
+      }, true);
+      onResize = () => chart.resize();
+      window.addEventListener('resize', onResize);
+    });
+    return () => { cancelled = true; if (onResize) window.removeEventListener('resize', onResize); };
+  }, [rows, from, to, selected, savedMinutes, pulseRange, respRange, sbpRange, spo2Range, tempRange, isDark, axisText, axisLine]);
+
+  useEffect(() => () => { inst.current?.dispose(); inst.current = null; }, []);
+  return <div ref={ref} className="w-full cursor-crosshair" style={{ height: 8 + 5 * (62 + 14) + 14 }} />;
+}
 
 function VitalChart({ records, refRange }: {
   records: VitalRecord[];
@@ -456,6 +641,46 @@ interface FormValues {
   late_entry_reason?: string;
 }
 
+/** ค่ารายนาทีจาก central monitor (GET /nursing-records/monitor/:an) */
+interface MonitorRow {
+  at: string; hr: number | null; pulse: number | null; spo2: number | null; rr: number | null;
+  nbp_s: number | null; nbp_d: number | null; abp_s: number | null; abp_d: number | null; temp: number | null;
+  rhythm: string | null; ward_code: string | null; bed: string | null; location: string | null;
+}
+/** ค่าของนาทีที่เลือก: ใช้แถวของนาทีนั้น (หรือใกล้สุดไม่เกิน 2 นาที)
+ *  BP: เครื่องวัด NBP เป็นรอบ (เช่น ทุก 15 นาที) จึงใช้ครั้งล่าสุดก่อน/ตรงเวลานั้น ไม่มีค่อยใช้ครั้งถัดไป — ABP ถ้ามีใช้ก่อน */
+const pickMonitor = (rows: MonitorRow[], at: Dayjs) => {
+  if (!rows.length) return null;
+  const t = at.valueOf();
+  let best: MonitorRow | null = null, gap = Infinity;
+  for (const r of rows) {
+    const g = Math.abs(dayjs(r.at).valueOf() - t);
+    if (g < gap) { gap = g; best = r; }
+  }
+  if (!best || gap > 2 * 60_000) return null;
+  const bpRows = rows.filter(r => r.abp_s !== null || r.nbp_s !== null);
+  const before = bpRows.filter(r => dayjs(r.at).valueOf() <= t).at(-1);
+  const bp = before ?? bpRows.find(r => dayjs(r.at).valueOf() > t) ?? null;
+  return {
+    row: best,
+    bpAt: bp ? dayjs(bp.at) : null,
+    values: {
+      vital_t: best.temp ?? undefined,
+      vital_p: best.pulse ?? best.hr ?? undefined,
+      vital_r: best.rr ?? undefined,
+      vital_o2sat: best.spo2 ?? undefined,
+      vital_bp_s: bp ? (bp.abp_s ?? bp.nbp_s ?? undefined) : undefined,
+      vital_bp_d: bp ? (bp.abp_d ?? bp.nbp_d ?? undefined) : undefined,
+      entry_method: 'monitor_import',
+      device_id: [best.ward_code, best.bed].filter(Boolean).join('/') || undefined,
+    } satisfies FormValues,
+  };
+};
+
+/** ค่าที่นำเข้าจาก monitor เป็นค่าที่เครื่องวัด ณ เวลานั้นจริง — ถ้าลงช้าเกิน 24 ชม. (ต้องมีเหตุผล) เติมที่มาให้ แก้เองได้ */
+const monitorLateReason = (at: Dayjs, device?: string) =>
+  dayjs().diff(at, 'hour', true) > 24 ? { late_entry_reason: `นำเข้าค่าจาก central monitor${device ? ` (${device})` : ''} ที่เครื่องวัดเวลา ${at.format('DD/MM/YYYY HH:mm')} น.` } : {};
+
 /** ช่องเวลาของฟอร์มปรอท (ช่องละ 4 ชม.) — ใช้หารายการที่อยู่ช่องเดียวกับที่คลิก */
 const sameSlot = (a: Dayjs, b: Dayjs) => a.isSame(b, 'day') && Math.floor(a.hour() / 4) === Math.floor(b.hour() / 4);
 const numOrUndef = (v: unknown) => (v === null || v === undefined || v === '' ? undefined : Number(v));
@@ -515,6 +740,11 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
   // Scale 2 ใช้กับผู้ป่วยที่มีเป้าหมาย SpO₂ 88–92% เป็นการตัดสินใจทางคลินิกต่อผู้ป่วย
   // ไม่ใช่ค่าที่วัด จึงแยกจากฟอร์มแต่ส่งไปกับ payload
   const [news2Scale, setNews2Scale] = useState<1 | 2>(1);
+  /* ค่าจาก central monitor ของช่องที่คลิกมา (เปิดจากฟอร์มปรอทเท่านั้น) · monitorAt = นาทีที่เลือก เริ่มที่เวลาของช่อง เช่น 06:00 */
+  const [monitorRows, setMonitorRows] = useState<MonitorRow[]>([]);
+  const [monitorAt, setMonitorAt] = useState<Dayjs | null>(initialAt ? initialAt.second(0).millisecond(0) : null);
+  /* ค่าที่เติมให้ตอนเปิดฟอร์ม (ต้องพร้อมก่อนฟอร์มขึ้น เพราะ initialValues ใช้ครั้งเดียวตอน mount) */
+  const [monitorPrefill, setMonitorPrefill] = useState<FormValues>({});
   // อ่านจาก sessionStorage ครั้งเดียว ใช้แค่แสดงผล ฝั่ง server ยึดตาม token เสมอ
   const profile = useMemo(() => getUserProfile(), []);
   // กุญแจกันส่งซ้ำ หนึ่งใบต่อการกรอกหนึ่งครั้ง เปลี่ยนใหม่เมื่อบันทึกสำเร็จ
@@ -564,6 +794,22 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
             setEditing(hit);
             setNews2Scale(hit.news2_scale === 2 ? 2 : 1);
           }
+          // ค่าจาก monitor ทั้งช่อง (4 ชม.) — โหลดไม่ได้ก็แค่ไม่มีค่าให้เลือก ลงเองได้ตามปกติ
+          try {
+            const slotStart = initialAt.startOf('day').hour(Math.floor(initialAt.hour() / 4) * 4);
+            const m = await axios.get(`/api/v1/nursing-records/monitor/${encodeURIComponent(an)}`, {
+              headers: getHeaders(),
+              params: { from: slotStart.format('YYYY-MM-DDTHH:mm'), to: slotStart.add(4, 'hour').format('YYYY-MM-DDTHH:mm') },
+            });
+            const mrows: MonitorRow[] = m.data?.data ?? [];
+            setMonitorRows(mrows);
+            // ช่องที่ยังไม่มีบันทึก: เติมค่าของเวลาช่อง (เช่น 06:00) ให้ก่อน พยาบาลตรวจแล้วกดบันทึก
+            const pick = hit ? null : pickMonitor(mrows, initialAt.second(0).millisecond(0));
+            const at0 = initialAt.second(0).millisecond(0);
+            if (pick) setMonitorPrefill({ ...pick.values, record_datetime: at0, ...monitorLateReason(at0, pick.values.device_id) });
+          } catch {
+            setMonitorRows([]);
+          }
         }
       } catch (error) {
         console.error('โหลดข้อมูลผู้ป่วยไม่สำเร็จ:', error);
@@ -587,8 +833,60 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
     setEditing(null);
     requestId.current = newRequestId();
     form.resetFields();
-    form.setFieldsValue(toFormValues(null, initialAt ?? dayjs()));
+    const pick = monitorAt ? pickMonitor(monitorRows, monitorAt) : null;
+    form.setFieldsValue({ ...toFormValues(null, initialAt ?? dayjs()), ...(pick ? { ...pick.values, record_datetime: monitorAt!, ...monitorLateReason(monitorAt!, pick.values.device_id) } : {}) });
   };
+  /** เลือกนาทีใหม่ในช่อง → เติมค่าของนาทีนั้น (ลงใหม่: เติมทันที · แก้รายการเดิม: กดปุ่ม "ใช้ค่านี้" เอง) */
+  const applyMonitor = (at: Dayjs) => {
+    const pick = pickMonitor(monitorRows, at);
+    if (!pick) return null;
+    // เหตุผลที่ระบบเติมเอง (ขึ้นต้นด้วย "นำเข้าค่าจาก central monitor") เปลี่ยนตามเวลาที่เลือก · ที่พยาบาลพิมพ์เองไม่แตะ
+    const cur = String(form.getFieldValue('late_entry_reason') ?? '');
+    const auto = !cur || cur.startsWith('นำเข้าค่าจาก central monitor');
+    form.setFieldsValue({ ...pick.values, record_datetime: at, ...(auto ? { late_entry_reason: undefined, ...monitorLateReason(at, pick.values.device_id) } : {}) });
+    return pick;
+  };
+  /** รายการจาก monitor: กด "บันทึก" = ลงค่านาทีนั้นเป็นรายการใหม่ทันที (ใช้ค่าอื่นในฟอร์ม เช่น AVPU/O₂ ตามที่ตั้งไว้) */
+  const quickSave = async (row: MonitorRow) => {
+    const at = dayjs(row.at);
+    setMonitorAt(at);
+    if (!applyMonitor(at)) return;
+    try {
+      const v = await form.validateFields();
+      await onFinish(v, true);
+    } catch {
+      formTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      Swal.fire({ icon: 'warning', title: 'ยังบันทึกไม่ได้', text: 'มีช่องที่ต้องกรอกเพิ่มในฟอร์มด้านซ้าย', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+    }
+  };
+  const [monitorStep, setMonitorStep] = useState<1 | 5 | 15>(1);
+  const [monitorTab, setMonitorTab] = useState<'list' | 'chart'>('list');
+  /* เปิดจากช่องในฟอร์มปรอท: เวลาที่วัดต้องอยู่ในช่อง 4 ชม. นั้น (เช่น ช่อง 6 = 04:00–07:59) */
+  const slotStart = initialAt ? initialAt.startOf('day').hour(Math.floor(initialAt.hour() / 4) * 4) : null;
+  const slotEnd = slotStart ? slotStart.add(4, 'hour') : null;
+  const inSlot = (d: Dayjs) => !slotStart || !slotEnd || (!d.isBefore(slotStart) && d.isBefore(slotEnd));
+  const nowInSlot = inSlot(dayjs());
+  const monitorBox = useRef<HTMLDivElement>(null);
+  /* เปิดมา/เปลี่ยนเวลา → เลื่อนรายการไปที่นาทีที่เลือก */
+  useEffect(() => {
+    if (!monitorAt || !monitorRows.length) return;
+    const t = setTimeout(() => {
+      const key = monitorRows.filter(r => dayjs(r.at).minute() % monitorStep === 0)
+        .reduce<string | null>((k, r) => (dayjs(r.at).isAfter(monitorAt) ? k : r.at), null);
+      // เลื่อนเฉพาะในตาราง (scrollIntoView จะพาลิ้นชักทั้งอันเลื่อนตาม)
+      const body = monitorBox.current?.querySelector<HTMLElement>('.ant-table-body');
+      const tr = key ? body?.querySelector<HTMLElement>(`tr[data-row-key="${key}"]`) : null;
+      if (body && tr) body.scrollTop = Math.max(0, tr.offsetTop - 4);
+    }, 50);
+    return () => clearTimeout(t);
+  }, [monitorAt, monitorRows, monitorStep]);
+  const savedMinutes = useMemo(() => new Set(records.map(r => dayjs(r.record_datetime).format('YYYY-MM-DD HH:mm'))), [records]);
+  const monitorList = useMemo(
+    () => monitorRows.filter(r => dayjs(r.at).minute() % monitorStep === 0)
+      .map(r => ({ ...r, bp: pickMonitor(monitorRows, dayjs(r.at)) })),
+    [monitorRows, monitorStep]
+  );
+  const monitorPick = monitorAt ? pickMonitor(monitorRows, monitorAt) : null;
   const slotRecords = initialAt
     ? records.filter(r => sameSlot(dayjs(r.record_datetime), initialAt))
       .sort((a, b) => dayjs(a.record_datetime).valueOf() - dayjs(b.record_datetime).valueOf())
@@ -639,9 +937,10 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
 
   // ---------- บันทึก ----------
 
-  const onFinish = async (values: FormValues) => {
+  const onFinish = async (values: FormValues, forceNew = false) => {
     if (saving || cooldown > 0) return;   // กันกดซ้ำก่อนที่ปุ่มจะเข้าสถานะ loading
     setSaving(true);
+    const isEdit = !!editing && !forceNew;
     try {
       // ไม่ส่ง nurse_name / staff_id — server ดึงจาก token เอง
       const payload = {
@@ -653,7 +952,7 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
         request_id: requestId.current,
         record_datetime: dayjs(values.record_datetime ?? dayjs()).format('YYYY-MM-DD HH:mm:ss'),
       };
-      const res = editing
+      const res = isEdit && editing
         ? await axios.put(`/api/v1/nursing-records/vital/${editing.id}`, payload, { headers: getHeaders() })
         : await axios.post('/api/v1/nursing-records/vital', payload, { headers: getHeaders() });
 
@@ -678,7 +977,7 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
         const needsAttention = saved?.risk === 'high' || saved?.risk === 'medium' || saved?.hasSingleThree;
         await Swal.fire({
           icon: needsAttention ? 'warning' : 'success',
-          title: editing ? 'แก้ไขสัญญาณชีพสำเร็จ' : 'บันทึกสัญญาณชีพสำเร็จ',
+          title: isEdit ? 'แก้ไขสัญญาณชีพสำเร็จ' : 'บันทึกสัญญาณชีพสำเร็จ',
           html: saved?.score !== null && saved?.score !== undefined
             ? `<div style="font-size:14px">NEWS2 = <b style="color:${risk?.color}">${saved.score}</b> (${risk?.label})<br/>
                <span style="color:var(--color-slate-500)">วัดซ้ำ ${saved.monitorFreq}</span></div>`
@@ -907,6 +1206,10 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
 
         /* ช่วงค่าปกติใต้ช่องกรอก จองที่ไว้เท่ากันทุกช่องให้ก้นแถวตรงกัน */
         .vital-form .vs-line .ant-form-item-extra { min-height: 18px; }
+        .vital-form .vs-quick .ant-form-item { margin-bottom: 8px; }
+        .vital-form .vs-quick .ant-form-item-label { padding-bottom: 2px; }
+        .vital-form .vs-detail .ant-collapse-header { padding: 4px 12px !important; align-items: center !important; }
+        .vital-form .vs-detail .ant-form-item { margin-bottom: 8px; }
       `}</style>
 
       <div className={embedded ? '' : 'p-4 max-w-400 mx-auto'}>
@@ -966,216 +1269,204 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                   description={<span className="text-xs text-gray-600">ผู้วัด {editing.nurse_name || '-'} (คงเดิม) · ชื่อคุณจะถูกบันทึกเป็นผู้แก้ไข · วัดครั้งใหม่ให้กด ลงรายการใหม่</span>}
                   action={<Button size="small" icon={<PiPlusBold />} onClick={startNew}>ลงรายการใหม่</Button>} />
               )}
+              {initialAt && (
+                <div className="mb-3 rounded-lg border border-sky-200 bg-sky-50 p-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-sky-800">
+                      ค่าจาก central monitor{monitorRows[0]?.location ? ` · ${monitorRows[0].location}` : ''}
+                    </span>
+                    {monitorRows.length > 0 && (
+                      <>
+                        <TimePicker size="small" format="HH:mm" allowClear={false} needConfirm={false} showNow={false}
+                          value={monitorAt}
+                          disabledTime={() => {
+                            const from = Math.floor(initialAt.hour() / 4) * 4;
+                            const now = dayjs();
+                            return {
+                              disabledHours: () => Array.from({ length: 24 }, (_, h) => h).filter(h => h < from || h > from + 3
+                                || initialAt.hour(h).minute(0).isAfter(now)),
+                              disabledMinutes: (h: number) => Array.from({ length: 60 }, (_, mi) => mi)
+                                .filter(mi => initialAt.hour(h).minute(mi).isAfter(now)),
+                            };
+                          }}
+                          // เปลี่ยนค่าทันทีที่เลือกชั่วโมง/นาทีในแผง ไม่ต้องรอปิด picker
+                          onCalendarChange={v => {
+                            const one = Array.isArray(v) ? v[0] : v;
+                            if (!one) return;
+                            const at = initialAt.hour(one.hour()).minute(one.minute()).second(0).millisecond(0);
+                            if (monitorAt && at.isSame(monitorAt, 'minute')) return;
+                            setMonitorAt(at);
+                            if (!editing) applyMonitor(at);
+                          }} />
+                        {editing && monitorPick && (
+                          <Button size="small" onClick={() => monitorAt && applyMonitor(monitorAt)}>ใช้ค่านี้</Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                  {monitorRows.length === 0 ? (
+                    <div className="text-xs text-gray-500 mt-1">ไม่มีข้อมูลจาก monitor ในช่วงเวลานี้ — ลงค่าเอง</div>
+                  ) : monitorPick ? (
+                    <div className="text-xs text-gray-700 mt-1">
+                      {monitorAt?.format('HH:mm')} น. · HR {monitorPick.row.hr ?? '-'} · P {monitorPick.row.pulse ?? '-'} · RR {monitorPick.row.rr ?? '-'}
+                      {' '}· SpO₂ {monitorPick.row.spo2 ?? '-'}% · T {monitorPick.row.temp ?? '-'}
+                      {' '}· BP {monitorPick.values.vital_bp_s ?? '-'}/{monitorPick.values.vital_bp_d ?? '-'}
+                      {monitorPick.bpAt ? ` (วัด ${monitorPick.bpAt.format('HH:mm')})` : ''}
+                      {monitorPick.row.rhythm ? ` · ${monitorPick.row.rhythm}` : ''}
+                      <div className="text-[11px] text-gray-500">
+                        {editing ? 'กำลังแก้รายการเดิม — กด "ใช้ค่านี้" ถ้าต้องการแทนด้วยค่าจาก monitor' : 'เติมลงฟอร์มแล้ว ตรวจค่าก่อนกดบันทึก · เปลี่ยนเวลาเพื่อเลือกนาทีอื่นในช่องนี้'}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-gray-500 mt-1">ไม่มีค่าจาก monitor ที่นาที {monitorAt?.format('HH:mm')} — เลือกเวลาอื่น</div>
+                  )}
+                </div>
+              )}
               <Form
                 form={form}
                 layout="vertical"
                 size="large"
                 className="vital-form"
-                onFinish={onFinish}
-                initialValues={toFormValues(editing, initialAt ?? dayjs())}
+                onFinish={v => onFinish(v)}
+                initialValues={{ ...toFormValues(editing, initialAt ?? dayjs()), ...(editing ? {} : monitorPrefill) }}
               >
-                <SectionCard title="เวลาและวิธีบันทึก" accent="#64748b">
-                  <Row gutter={8}>
-                    <Col span={16}>
-                      <Form.Item label="เวลาที่วัดจริง" name="record_datetime"
-                        rules={[{ required: true, message: 'กรุณาระบุเวลาที่วัด' }]}
-                        extra={isLateEntry ? (
-                          <span className="text-[11px] text-amber-600">
-                            ลงย้อนหลัง {backdatedHours < 24 ? `${Math.round(backdatedHours)} ชม.` : `${Math.round(backdatedHours / 24)} วัน`}
-                            {' '}— ระบบจะบันทึกเวลาที่กรอกเข้าระบบแยกไว้
-                          </span>
-                        ) : undefined}
-                      >
-                        <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full"
-                          disabledDate={d => d.isAfter(dayjs(), 'day')} />
-                      </Form.Item>
-                    </Col>
-                    <Col span={8}>
-                      {/* label ว่างไว้จองความสูง ให้ปุ่มอยู่ระนาบเดียวกับช่องวันที่ */}
-                      <Form.Item label=" " colon={false}>
-                        <Button block onClick={() => form.setFieldValue('record_datetime', dayjs())}>
-                          ตอนนี้
-                        </Button>
-                      </Form.Item>
-                    </Col>
-                  </Row>
-
+                {/* ---------- เวลา: แถวเดียว ผู้บันทึก/วิธีได้ค่าย่อเป็นบรรทัดเล็ก ---------- */}
+                <SectionCard title="เวลาที่วัด" accent="#64748b"
+                  extra={
+                    <span className="flex items-center gap-1 text-[11px] text-slate-500 max-w-55 truncate">
+                      <PiUserBold className="shrink-0" />
+                      <span className="truncate">{profile?.name || 'ไม่พบบัญชีผู้ใช้'}</span>
+                    </span>
+                  }>
+                  <div className="flex gap-2 items-start">
+                    <Form.Item name="record_datetime" className="flex-1 mb-2!"
+                      rules={[
+                        { required: true, message: 'กรุณาระบุเวลาที่วัด' },
+                        {
+                          validator: (_, v?: Dayjs) => (!v || inSlot(v) ? Promise.resolve()
+                            : Promise.reject(new Error(`ต้องอยู่ในช่อง ${slotStart?.format('HH:mm')}–${slotEnd?.subtract(1, 'minute').format('HH:mm')} น. ของวันที่ ${slotStart?.format('DD/MM/YYYY')}`))),
+                        },
+                      ]}
+                    >
+                      <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false}
+                        disabledDate={d => d.isAfter(dayjs(), 'day') || (!!slotStart && !d.isSame(slotStart, 'day'))}
+                        disabledTime={() => (slotStart ? {
+                          disabledHours: () => Array.from({ length: 24 }, (_, h) => h)
+                            .filter(h => h < slotStart.hour() || h > slotStart.hour() + 3 || slotStart.hour(h).isAfter(dayjs())),
+                          disabledMinutes: (h: number) => Array.from({ length: 60 }, (_, mi) => mi)
+                            .filter(mi => slotStart.hour(h).minute(mi).isAfter(dayjs())),
+                        } : {})} />
+                    </Form.Item>
+                    <Tooltip title={nowInSlot ? undefined : `เวลาปัจจุบันอยู่นอกช่อง ${slotStart?.format('HH:mm')}–${slotEnd?.subtract(1, 'minute').format('HH:mm')} น.`}>
+                      <Button disabled={!nowInSlot} onClick={() => form.setFieldValue('record_datetime', dayjs())}>ตอนนี้</Button>
+                    </Tooltip>
+                  </div>
+                  {isLateEntry && (
+                    <div className="text-[11px] text-amber-600 -mt-1 mb-2">
+                      ลงย้อนหลัง {backdatedHours < 24 ? `${Math.round(backdatedHours)} ชม.` : `${Math.round(backdatedHours / 24)} วัน`}
+                      {' '}— ระบบเก็บเวลาที่กรอกเข้าระบบแยกไว้
+                    </div>
+                  )}
                   {reasonRequired && (
-                    <Form.Item label="เหตุผลที่บันทึกย้อนหลัง" name="late_entry_reason"
+                    <Form.Item label="เหตุผลที่บันทึกย้อนหลัง" name="late_entry_reason" className="mb-2!"
                       rules={[{ required: true, min: 5, message: 'ระบุเหตุผลอย่างน้อย 5 ตัวอักษร' }]}>
-                      <Input.TextArea rows={2} placeholder="เช่น เครื่องขัดข้อง ลงย้อนหลังจากใบวัดกระดาษ" />
+                      <Input.TextArea autoSize={{ minRows: 1, maxRows: 3 }} placeholder="เช่น เครื่องขัดข้อง ลงย้อนหลังจากใบวัดกระดาษ" />
                     </Form.Item>
                   )}
-
-                  {/* มือถือ: ผู้บันทึกกับวิธีได้ค่าอยู่คนละแถว เดิมครึ่งจอชื่อถูกตัดเหลือ "พยาบ..." */}
-                  <Row gutter={8}>
-                    <Col xs={24} sm={12}>
-                      {/* ผู้บันทึกมาจากบัญชีที่เข้าสู่ระบบ แก้ไม่ได้ ฝั่ง server ก็ใช้ค่าจาก token
-                          ไม่ใช่ค่าที่ส่งมาจากหน้าจอ */}
-                      <Form.Item label="พยาบาลผู้บันทึก" colon={false}>
-                        <div className="h-10 px-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center gap-1.5 overflow-hidden">
-                          <PiUserBold className="text-slate-400 shrink-0" />
-                          <span className="text-xs font-semibold text-slate-700 truncate">
-                            {profile?.name || 'ไม่พบบัญชีผู้ใช้'}
-                          </span>
-                          {profile?.position_name && (
-                            <span className="text-[10px] text-slate-400 shrink-0">· {profile.position_name}</span>
-                          )}
-                        </div>
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} sm={12}>
-                      <Form.Item label="วิธีได้มาซึ่งค่า" name="entry_method">
-                        <Segmented block options={[
-                          { value: 'manual', label: 'วัดเอง' },
-                          { value: 'monitor_import', label: 'จาก monitor' },
-                        ]} />
-                      </Form.Item>
-                    </Col>
-                  </Row>
+                  <Form.Item name="entry_method" noStyle>
+                    <EntryMethodPicker />
+                  </Form.Item>
                   {w.entry_method === 'monitor_import' && (
-                    <Form.Item label="รหัสเครื่อง / เตียง monitor" name="device_id">
-                      <Input placeholder="เช่น MON-ICU-03" maxLength={50} />
+                    <Form.Item name="device_id" noStyle>
+                      <Input className="mt-2" prefix={<span className="text-xs text-sky-700 font-semibold">เครื่อง/เตียง</span>}
+                        placeholder="เช่น ICU1/ICU01" maxLength={50} />
                     </Form.Item>
                   )}
                 </SectionCard>
 
-                {/* ---------- Core Five ---------- */}
-                <SectionCard title="สัญญาณชีพหลัก (Core Five)" accent="#dc2626">
-                  <SubHead>อุณหภูมิ</SubHead>
-                  <Row gutter={8} className="vs-line">
-                    <Col span={8}>
-                      <Form.Item label="T (°C)" name="vital_t"
-                        extra={<RangeHint verdict={checkRange(w.vital_t, tempRange)} range={tempRange} unit="°C" />}>
-                        <InputNumber min={30} max={45} step={0.1} placeholder="36.5" inputMode="decimal" />
-                      </Form.Item>
-                    </Col>
-                    <Col span={16}>
-                      <Form.Item label="วัดทาง (มีผลต่อค่าปกติ)" name="temp_route">
-                        <Select options={TEMP_ROUTES} />
-                      </Form.Item>
-                    </Col>
-                  </Row>
+                {/* ---------- Core Five: ค่าตัวเลขรวมในตารางเดียว กด Enter ไปช่องถัดไป ---------- */}
+                <SectionCard title="สัญญาณชีพ" accent="#dc2626"
+                  extra={<span className="text-[11px] text-gray-400">Enter = ช่องถัดไป</span>}>
+                  <div className="vs-line vs-quick grid grid-cols-3 gap-x-2" onKeyDown={quickEnter}>
+                    <Form.Item label="T (°C)" name="vital_t"
+                      extra={<RangeHint verdict={checkRange(w.vital_t, tempRange)} range={tempRange} />}>
+                      <InputNumber min={30} max={45} step={0.1} placeholder="36.5" inputMode="decimal" />
+                    </Form.Item>
+                    <Form.Item label="P (/นาที)" name="vital_p"
+                      extra={<RangeHint verdict={checkRange(w.vital_p, refRange.pulse)} range={refRange.pulse} />}>
+                      <InputNumber min={20} max={300} precision={0} placeholder="80" inputMode="numeric" />
+                    </Form.Item>
+                    <Form.Item label="RR (/นาที)" name="vital_r"
+                      extra={<RangeHint verdict={checkRange(w.vital_r, refRange.resp)} range={refRange.resp} />}>
+                      <InputNumber min={5} max={60} precision={0} placeholder="18" inputMode="numeric" />
+                    </Form.Item>
+                    <Form.Item label="BP บน" name="vital_bp_s"
+                      extra={<RangeHint verdict={checkRange(w.vital_bp_s, refRange.sbp)} range={refRange.sbp} />}>
+                      <InputNumber min={50} max={300} precision={0} placeholder="120" inputMode="numeric" />
+                    </Form.Item>
+                    <Form.Item label="BP ล่าง" name="vital_bp_d"
+                      dependencies={['vital_bp_s']}
+                      extra={<div className="text-[11px] leading-tight mt-0.5 text-blue-600">MAP {map ?? '–'} · PP {pulsePressure ?? '–'}</div>}
+                      rules={[({ getFieldValue }) => ({
+                        validator: (_, v) =>
+                          v == null || getFieldValue('vital_bp_s') == null || v < getFieldValue('vital_bp_s')
+                            ? Promise.resolve()
+                            : Promise.reject(new Error('ต้องน้อยกว่าตัวบน')),
+                      })]}>
+                      <InputNumber min={20} max={200} precision={0} placeholder="80" inputMode="numeric" />
+                    </Form.Item>
+                    <Form.Item label="SpO₂ (%)" name="vital_o2sat"
+                      extra={<RangeHint verdict={checkRange(w.vital_o2sat, refRange.spo2)} range={refRange.spo2} />}>
+                      <InputNumber min={0} max={100} precision={0} placeholder="98" inputMode="numeric" />
+                    </Form.Item>
+                  </div>
 
-                  <Divider className="my-2!" />
-                  <SubHead>ชีพจร</SubHead>
-                  <Row gutter={8} className="vs-line">
-                    <Col span={8}>
-                      <Form.Item label="P (ครั้ง/นาที)" name="vital_p"
-                        extra={<RangeHint verdict={checkRange(w.vital_p, refRange.pulse)} range={refRange.pulse} />}>
-                        <InputNumber min={20} max={300} precision={0} placeholder="80" inputMode="numeric" />
-                      </Form.Item>
-                    </Col>
-                    <Col span={8}>
-                      <Form.Item label="จังหวะ" name="pulse_rhythm">
-                        <Select options={[
-                          { value: 'regular', label: 'สม่ำเสมอ' },
-                          { value: 'irregular', label: 'ไม่สม่ำเสมอ' },
-                        ]} />
-                      </Form.Item>
-                    </Col>
-                    <Col span={8}>
-                      <Form.Item label="ตำแหน่งที่คลำ" name="pulse_site">
-                        <Select options={PULSE_SITES} />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-
-                  <Divider className="my-2!" />
-                  <SubHead>การหายใจ</SubHead>
-                  <Row gutter={8} className="vs-line">
-                    <Col span={8}>
-                      <Form.Item label="RR (ครั้ง/นาที)" name="vital_r"
-                        extra={<RangeHint verdict={checkRange(w.vital_r, refRange.resp)} range={refRange.resp} />}>
-                        <InputNumber min={5} max={60} precision={0} placeholder="18" inputMode="numeric" />
-                      </Form.Item>
-                    </Col>
-                    <Col span={16}>
-                      <Form.Item label="ลักษณะการหายใจ" name="resp_pattern">
-                        <Select options={RESP_PATTERNS} />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-
-                  <Divider className="my-2!" />
-                  <SubHead>ความดันโลหิต</SubHead>
-                  <Row gutter={8} className="vs-line">
-                    <Col span={8}>
-                      <Form.Item label="Systolic" name="vital_bp_s"
-                        extra={<RangeHint verdict={checkRange(w.vital_bp_s, refRange.sbp)} range={refRange.sbp} />}>
-                        <InputNumber min={50} max={300} precision={0} placeholder="120" inputMode="numeric" />
-                      </Form.Item>
-                    </Col>
-                    <Col span={8}>
-                      <Form.Item label="Diastolic" name="vital_bp_d"
-                        dependencies={['vital_bp_s']}
-                        rules={[({ getFieldValue }) => ({
-                          validator: (_, v) =>
-                            v == null || getFieldValue('vital_bp_s') == null || v < getFieldValue('vital_bp_s')
-                              ? Promise.resolve()
-                              : Promise.reject(new Error('ต้องน้อยกว่าตัวบน')),
-                        })]}>
-                        <InputNumber min={20} max={200} precision={0} placeholder="80" inputMode="numeric" />
-                      </Form.Item>
-                    </Col>
-                    <Col span={8}>
-                      {/* คำนวณให้อัตโนมัติ พยาบาลไม่ต้องคิดเอง */}
-                      <Form.Item label="คำนวณอัตโนมัติ" colon={false}>
-                        <div className="h-10 bg-blue-50 border border-blue-100 rounded-lg flex flex-col items-center justify-center leading-tight">
-                          <div className="text-sm font-bold text-blue-700">MAP {map ?? '–'}</div>
-                          <div className="text-[11px] text-blue-500">PP {pulsePressure ?? '–'}</div>
-                        </div>
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                  <Row gutter={8}>
-                    <Col span={8}><Form.Item label="ท่า" name="bp_position"><Select options={BP_POSITIONS} /></Form.Item></Col>
-                    <Col span={8}><Form.Item label="ตำแหน่ง" name="bp_site"><Select options={BP_SITES} /></Form.Item></Col>
-                    <Col span={8}><Form.Item label="ขนาด cuff" name="bp_cuff_size"><Select options={BP_CUFFS} /></Form.Item></Col>
-                  </Row>
-                  <Form.Item label="วิธีวัด" name="bp_method">
-                    <Segmented block options={BP_METHODS} />
+                  {/* ออกซิเจนขณะวัด มีผลกับ NEWS2 จึงให้เห็นตลอด */}
+                  <Form.Item label="ขณะวัด SpO₂" name="o2_therapy" className="mb-2!">
+                    <Segmented block options={[
+                      { value: 'room_air', label: 'Room air' },
+                      { value: 'on_oxygen', label: 'ได้รับ O₂' },
+                    ]} />
                   </Form.Item>
-
-                  <Divider className="my-2!" />
-                  <SubHead>ความอิ่มตัวออกซิเจน</SubHead>
-                  <Row gutter={8} className="vs-line">
-                    <Col span={8}>
-                      <Form.Item label="SpO₂ (%)" name="vital_o2sat"
-                        extra={<RangeHint verdict={checkRange(w.vital_o2sat, refRange.spo2)} range={refRange.spo2} unit="%" />}>
-                        <InputNumber min={0} max={100} precision={0} placeholder="98" inputMode="numeric" />
-                      </Form.Item>
-                    </Col>
-                    <Col span={16}>
-                      <Form.Item label="ขณะวัด" name="o2_therapy"
-                        extra={<span className="text-[11px] text-gray-400">ไม่ระบุ = ตีความค่าผิดได้ทันที</span>}>
-                        <Segmented block options={[
-                          { value: 'room_air', label: 'Room air' },
-                          { value: 'on_oxygen', label: 'ได้รับ O₂' },
-                        ]} />
-                      </Form.Item>
-                    </Col>
-                  </Row>
                   {onOxygen && (
-                    <Row gutter={8}>
-                      <Col span={8}>
-                        <Form.Item label="อุปกรณ์" name="o2_device"
-                          rules={[{ required: true, message: 'กรุณาเลือกอุปกรณ์' }]}>
-                          <Select options={O2_DEVICES} placeholder="เลือก" />
-                        </Form.Item>
-                      </Col>
-                      <Col span={8}>
-                        <Form.Item label="Flow (LPM)" name="o2_flow">
-                          <InputNumber min={0} max={80} step={0.5} placeholder="3" inputMode="decimal" />
-                        </Form.Item>
-                      </Col>
-                      <Col span={8}>
-                        <Form.Item label="FiO₂ (%)" name="fio2">
-                          <InputNumber min={21} max={100} precision={0} placeholder="40" inputMode="numeric" />
-                        </Form.Item>
-                      </Col>
-                    </Row>
+                    <div className="grid grid-cols-3 gap-x-2">
+                      <Form.Item label="อุปกรณ์" name="o2_device"
+                        rules={[{ required: true, message: 'กรุณาเลือกอุปกรณ์' }]}>
+                        <Select options={O2_DEVICES} placeholder="เลือก" />
+                      </Form.Item>
+                      <Form.Item label="Flow (LPM)" name="o2_flow">
+                        <InputNumber min={0} max={80} step={0.5} placeholder="3" inputMode="decimal" />
+                      </Form.Item>
+                      <Form.Item label="FiO₂ (%)" name="fio2">
+                        <InputNumber min={21} max={100} precision={0} placeholder="40" inputMode="numeric" />
+                      </Form.Item>
+                    </div>
                   )}
+
+                  {/* วิธีวัดมีค่าเริ่มต้นอยู่แล้ว พับไว้ แสดงค่าปัจจุบันเป็นบรรทัดสรุป กดเปิดเมื่อต้องเปลี่ยน */}
+                  <Collapse size="small" ghost className="vs-detail -mx-3!" items={[{
+                    key: 'd', forceRender: true,
+                    label: (
+                      <span className="text-xs text-gray-500">
+                        <b className="text-gray-700">วิธีวัด</b> · T {labelOf(TEMP_ROUTES, w.temp_route)}
+                        {' '}· P {labelOf(PULSE_RHYTHMS, w.pulse_rhythm)} {labelOf(PULSE_SITES, w.pulse_site)}
+                        {' '}· RR {labelOf(RESP_PATTERNS, w.resp_pattern)}
+                        {' '}· BP {labelOf(BP_POSITIONS, w.bp_position)} {labelOf(BP_SITES, w.bp_site)} {labelOf(BP_CUFFS, w.bp_cuff_size)} {labelOf(BP_METHODS, w.bp_method)}
+                      </span>
+                    ),
+                    children: (
+                      <div className="grid grid-cols-2 gap-x-2">
+                        <Form.Item label="T วัดทาง" name="temp_route"><Select options={TEMP_ROUTES} /></Form.Item>
+                        <Form.Item label="ลักษณะการหายใจ" name="resp_pattern"><Select options={RESP_PATTERNS} /></Form.Item>
+                        <Form.Item label="จังหวะชีพจร" name="pulse_rhythm"><Select options={PULSE_RHYTHMS} /></Form.Item>
+                        <Form.Item label="ตำแหน่งที่คลำ" name="pulse_site"><Select options={PULSE_SITES} /></Form.Item>
+                        <Form.Item label="BP ท่า" name="bp_position"><Select options={BP_POSITIONS} /></Form.Item>
+                        <Form.Item label="BP ตำแหน่ง" name="bp_site"><Select options={BP_SITES} /></Form.Item>
+                        <Form.Item label="ขนาด cuff" name="bp_cuff_size"><Select options={BP_CUFFS} /></Form.Item>
+                        <Form.Item label="BP วิธีวัด" name="bp_method"><Select options={BP_METHODS} /></Form.Item>
+                      </div>
+                    ),
+                  }]} />
                 </SectionCard>
 
                 {/* ---------- สัญญาณชีพที่ 6 ---------- */}
@@ -1243,6 +1534,7 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                   </Row>
                 </SectionCard>
 
+                <div className="vs-save sticky bottom-0 z-10 -mx-1 px-1 pt-2 bg-linear-to-t from-slate-50 via-slate-50 to-transparent">
                 <Button
                   type="primary"
                   htmlType="submit"
@@ -1260,6 +1552,7 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                 </Button>
                 <div className="text-[11px] text-gray-400 text-center mb-4 h-4">
                   {cooldown > 0 && 'ข้อมูลเข้าระบบแล้ว ไม่ต้องกดซ้ำ'}
+                </div>
                 </div>
               </Form>
             </Col>
@@ -1315,6 +1608,103 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                 </Card>
               )}
 
+              {embedded && initialAt && monitorRows.length > 0 && (
+                <Card size="small" className="shadow-sm rounded-xl border border-sky-200"
+                  title={<span className="text-xs font-bold text-sky-800">
+                    รายการจาก central monitor {String(Math.floor(initialAt.hour() / 4) * 4).padStart(2, '0')}:00–{String(Math.floor(initialAt.hour() / 4) * 4 + 3).padStart(2, '0')}:59 น.
+                    {monitorRows[0]?.location ? ` · ${monitorRows[0].location}` : ''}
+                  </span>}
+                  /* แท็บแรกรายการ (ใช้หยิบค่าเป็นหลัก) แท็บสองกราฟทั้งคาบ 4 ชม. ดูแนวโน้ม */
+                  tabList={[{ key: 'list', label: 'รายการ' }, { key: 'chart', label: 'กราฟ' }]}
+                  activeTabKey={monitorTab} onTabChange={k => setMonitorTab(k as 'list' | 'chart')}
+                  tabProps={{ size: 'small' }}
+                  extra={monitorTab === 'list' ? <Segmented size="small" value={monitorStep} onChange={v => setMonitorStep(v as 1 | 5 | 15)}
+                    options={[{ value: 1, label: 'ทุกนาที' }, { value: 5, label: '5 นาที' }, { value: 15, label: '15 นาที' }]} /> : undefined}>
+                  {monitorTab === 'chart' ? (
+                  <>
+                  <MonitorChart rows={monitorRows}
+                    from={initialAt.hour(slotFrom).minute(0).second(0).millisecond(0)}
+                    to={initialAt.hour(slotFrom).minute(0).second(0).millisecond(0).add(4, 'hour')}
+                    selected={monitorAt} savedMinutes={savedMinutes}
+                    pulseRange={refRange.pulse} respRange={refRange.resp} sbpRange={refRange.sbp} spo2Range={refRange.spo2} tempRange={tempRange}
+                    onPick={at => {
+                      if (!inSlot(at) || at.isAfter(dayjs())) return;
+                      setMonitorAt(at); applyMonitor(at);
+                    }} />
+                  <div className="text-[11px] text-gray-500 mt-1">
+                    คลิกบนกราฟ = เลือกนาทีนั้นเติมลงฟอร์ม · เส้นตั้งสีฟ้า = นาทีที่เลือก · เส้นประเขียว = นาทีที่บันทึกแล้ว
+                    · แถบเขียวจาง = ช่วงปกติ (จุดที่หลุดแถบ = นอกเกณฑ์) · BP เป็นจุดตามรอบที่เครื่องวัด
+                  </div>
+                  </>
+                  ) : (
+                  <>
+                  <div ref={monitorBox}>
+                  <Table
+                    dataSource={monitorList}
+                    rowKey="at"
+                    size="small"
+                    pagination={false}
+                    tableLayout="fixed"
+                    scroll={{ y: 520 }}
+                    rowClassName={r => (monitorAt && dayjs(r.at).isSame(monitorAt, 'minute') ? 'bg-sky-50' : '')}
+                    columns={[
+                      {
+                        title: 'เวลา', dataIndex: 'at', width: 70,
+                        render: (v: string) => {
+                          const done = savedMinutes.has(dayjs(v).format('YYYY-MM-DD HH:mm'));
+                          return (
+                            <span className="font-semibold whitespace-nowrap" title={done ? 'บันทึกเวลานี้แล้ว' : undefined}>
+                              {dayjs(v).format('HH:mm')}{done && <VscCheck className="inline text-emerald-600 ml-0.5" />}
+                            </span>
+                          );
+                        },
+                      },
+                      { title: 'HR', dataIndex: 'hr', align: 'center', render: (v: number | null) => <MonCell v={v} range={refRange.pulse} /> },
+                      { title: 'P', dataIndex: 'pulse', align: 'center', render: (v: number | null) => <MonCell v={v} range={refRange.pulse} /> },
+                      { title: 'RR', dataIndex: 'rr', align: 'center', render: (v: number | null) => <MonCell v={v} range={refRange.resp} /> },
+                      { title: 'SpO₂', dataIndex: 'spo2', align: 'center', render: (v: number | null) => <MonCell v={v} range={refRange.spo2} /> },
+                      { title: 'T', dataIndex: 'temp', align: 'center', render: (v: number | null) => <MonCell v={v} range={tempRange} digits={1} /> },
+                      {
+                        title: 'BP', key: 'bp', width: 76, align: 'center',
+                        render: (_: unknown, r: MonitorRow & { bp: ReturnType<typeof pickMonitor> }) => {
+                          const b = r.bp;
+                          if (!b?.values.vital_bp_s) return '-';
+                          const own = b.bpAt && b.bpAt.isSame(dayjs(r.at), 'minute');
+                          // สีตาม systolic (ตัวที่ใช้ให้คะแนน NEWS2) ค่าที่ยกมาจากนาทีก่อนหน้าแสดงจางลง
+                          const vd = checkRange(b.values.vital_bp_s, refRange.sbp);
+                          const tone = MON_TONE[vd];
+                          return (
+                            <span className={`whitespace-nowrap rounded px-1 ${own ? 'font-semibold' : 'opacity-60'} ${tone ?? (own ? '' : 'text-gray-400')}`}
+                              title={`${own ? 'วัดนาทีนี้' : `ค่าที่เครื่องวัดล่าสุด ${b.bpAt?.format('HH:mm')} น.`}${tone ? ` · ${VERDICT_STYLE[vd].mark}` : ''}`}>
+                              {b.values.vital_bp_s}/{b.values.vital_bp_d}
+                            </span>
+                          );
+                        },
+                      },
+                      {
+                        title: '', key: 'act', width: 124, align: 'center',
+                        render: (_: unknown, r: MonitorRow) => (
+                          <span className="inline-flex gap-1 whitespace-nowrap">
+                            <Button size="small" onClick={() => { const at = dayjs(r.at); setMonitorAt(at); applyMonitor(at); formTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}>เลือก</Button>
+                            <Button size="small" type="primary" loading={saving} disabled={cooldown > 0} onClick={() => void quickSave(r)}>บันทึก</Button>
+                          </span>
+                        ),
+                      },
+                    ]}
+                    className="[&_.ant-table-thead_.ant-table-cell]:bg-sky-50! [&_.ant-table-thead_.ant-table-cell]:text-sky-800! [&_.ant-table-thead_.ant-table-cell]:text-xs! [&_.ant-table-cell]:py-1!"
+                  />
+                  </div>
+                  <div className="text-[11px] text-gray-500 mt-2">
+                    บันทึก = ลงค่านาทีนั้นเป็นรายการใหม่ทันที (AVPU / O₂ ใช้ตามที่ตั้งในฟอร์ม) · เลือก = เติมลงฟอร์มเพื่อตรวจ/แก้ก่อนบันทึก
+                    · BP ตัวหนา = วัดนาทีนั้น สีจาง = ค่าที่เครื่องวัดล่าสุดก่อนหน้า (ชี้เพื่อดูเวลา)
+                    · <span className="rounded px-1 bg-red-100 text-red-700 font-semibold">แดง</span> = สูงกว่าเกณฑ์
+                    {' '}<span className="rounded px-1 bg-blue-100 text-blue-700 font-semibold">น้ำเงิน</span> = ต่ำกว่าเกณฑ์
+                  </div>
+                  </>
+                  )}
+                </Card>
+              )}
+              {!embedded && (
               <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
                 styles={{ body: { padding: 0 } }}>
                 <Tabs
@@ -1363,6 +1753,7 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                   ]}
                 />
               </Card>
+              )}
             </Col>
           </Row>
         )}

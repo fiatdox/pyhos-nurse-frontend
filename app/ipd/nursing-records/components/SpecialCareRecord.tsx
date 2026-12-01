@@ -9,6 +9,7 @@ import dayjs from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
+import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash, VscEdit } from 'react-icons/vsc';
 import { PiShieldCheckBold, PiListBulletsBold, PiNotePencilBold } from 'react-icons/pi';
 
@@ -31,7 +32,7 @@ interface PatientInfo {
   wardName?: string;
 }
 
-interface SpecialCare {
+interface SpecialCare extends SignatureMeta {
   id: number;
   an: string;
   record_datetime: string;
@@ -70,42 +71,6 @@ const careTypeColor: Record<string, string> = {
   isolation: 'gold', cpr: 'red', other: 'default',
 };
 
-const mockSpecialCares: SpecialCare[] = [
-  {
-    id: 1, an: '', record_datetime: dayjs().subtract(2, 'day').hour(9).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', care_type: 'suction', care_detail: 'ดูดเสมหะทาง oral & nasal',
-    procedure_done: 'Suction oral & nasal ด้วย catheter No.12 ใช้ pressure -100 mmHg ได้เสมหะสีขาวข้น ปริมาณปานกลาง',
-    patient_response: 'ผู้ป่วยไอได้ดีขึ้น SpO2 เพิ่มจาก 94% เป็น 98% หายใจสะดวกขึ้น',
-    equipment_used: 'Suction catheter No.12, Suction machine', next_plan: 'Suction prn ทุก 4-6 ชม. หรือเมื่อมี secretion',
-    nurse_name: 'พย.สมหญิง',
-  },
-  {
-    id: 2, an: '', record_datetime: dayjs().subtract(2, 'day').hour(10).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', care_type: 'o2therapy', care_detail: 'ให้ O2 cannula 3 LPM',
-    procedure_done: 'ให้ O2 cannula 3 LPM ตามแผนการรักษา monitor SpO2 ทุก 2 ชม.',
-    patient_response: 'SpO2 97-99% หายใจปกติ ไม่เหนื่อย RR 18/min',
-    equipment_used: 'O2 cannula, Flow meter, Pulse oximeter',
-    next_plan: 'คง O2 3 LPM ประเมิน SpO2 ทุก shift ถ้า SpO2 > 95% off room air พิจารณาลด O2',
-    nurse_name: 'พย.สมหญิง',
-  },
-  {
-    id: 3, an: '', record_datetime: dayjs().subtract(1, 'day').hour(14).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', care_type: 'blood_transfusion', care_detail: 'ให้ PRC 1 unit',
-    procedure_done: 'เริ่มให้ PRC 1 unit (unit No.BT2024-5678) ตรวจสอบ crossmatch ถูกต้อง เริ่ม rate 20 ml/hr x 15 นาที แล้วเพิ่มเป็น 60 ml/hr',
-    patient_response: 'ไม่มีอาการแพ้เลือด T 36.8°C ไม่มีผื่น ไม่หนาวสั่น monitor V/S ทุก 15 นาที x 1 ชม. แล้วทุก 30 นาที',
-    complications: 'ไม่มี', equipment_used: 'Blood set, PRC 1 unit',
-    next_plan: 'F/U CBC หลังให้เลือดครบ เฝ้าระวังอาการแพ้เลือดต่อ 24 ชม.',
-    nurse_name: 'พย.วิภา',
-  },
-  {
-    id: 4, an: '', record_datetime: dayjs().hour(8).minute(30).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', care_type: 'foley', care_detail: 'ดูแล Foley catheter ประจำวัน',
-    procedure_done: 'ดูแลทำความสะอาด perineal area ตรวจสอบ catheter fixation ไม่มี kink ตรวจปริมาณ urine สีเหลืองใส',
-    patient_response: 'ไม่มีอาการปวดแสบ ไม่มี discharge ผิดปกติ Urine output 50-60 ml/hr',
-    equipment_used: 'NSS, sterile gauze', next_plan: 'ดูแลต่อเนื่อง ประเมินความจำเป็นในการคา catheter ทุกวัน พิจารณาถอดเมื่อ off bed rest',
-    nurse_name: 'พย.สมหญิง',
-  },
-];
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
 
@@ -114,7 +79,7 @@ export default function SpecialCareRecord({ an }: { an: string }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
-  const [records, setRecords] = useState<SpecialCare[]>(mockSpecialCares);
+  const [records, setRecords] = useState<SpecialCare[]>([]);
   const [editingRecord, setEditingRecord] = useState<SpecialCare | null>(null);
   const [rightTab, setRightTab] = useState('cards');
 
@@ -128,8 +93,9 @@ export default function SpecialCareRecord({ an }: { an: string }) {
       const headers = getHeaders();
       const res = await axios.get(`/api/v1/nursing-records/special/${an}`, { headers });
       if (res.data?.success) setRecords(res.data.data || []);
-    } catch {
-      setRecords(mockSpecialCares.map(r => ({ ...r, an })));
+    } catch (error) {
+      setRecords([]);
+      Swal.fire({ icon: 'error', title: 'โหลดบันทึกไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   }, [an, getHeaders]);
 
@@ -175,7 +141,8 @@ export default function SpecialCareRecord({ an }: { an: string }) {
         next_plan: values.next_plan || null, nurse_name: values.nurse_name || null,
       };
       if (editingRecord?.id) {
-        await axios.put(`/api/v1/nursing-records/special/${editingRecord.id}`, payload, { headers });
+        const res = await withAmendReason(reason => axios.put(`/api/v1/nursing-records/special/${editingRecord.id}`, { ...payload, amend_reason: reason }, { headers }));
+        if (!res) return;
       } else {
         await axios.post('/api/v1/nursing-records/special', payload, { headers });
       }
@@ -184,7 +151,7 @@ export default function SpecialCareRecord({ an }: { an: string }) {
       await fetchRecords();
     } catch (error: any) {
       const status = error?.response?.status;
-      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาด', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาด'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
     }
@@ -198,12 +165,12 @@ export default function SpecialCareRecord({ an }: { an: string }) {
 
   const handleDelete = async (id: number) => {
     try {
-      const headers = getHeaders();
-      await axios.delete(`/api/v1/nursing-records/special/${id}`, { headers });
+      const res = await deleteWithReason(`/api/v1/nursing-records/special/${id}`);
+      if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       await fetchRecords();
-    } catch {
-      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+    } catch (error) {
+      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   };
 
@@ -314,8 +281,8 @@ export default function SpecialCareRecord({ an }: { an: string }) {
                 <Form.Item label="แผนต่อไป" name="next_plan">
                   <TextArea rows={2} placeholder="แผนการดูแลต่อเนื่อง..." />
                 </Form.Item>
-                <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name">
-                  <Input placeholder="ระบุชื่อ" />
+                <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                  <Input disabled />
                 </Form.Item>
 
                 <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving}
@@ -369,7 +336,7 @@ export default function SpecialCareRecord({ an }: { an: string }) {
                               )}
                             </div>
                             <div className="mt-2 pt-2 border-t border-gray-50 flex justify-end">
-                              <span className="text-xs text-gray-400">บันทึกโดย: <span className="font-semibold text-gray-600">{rec.nurse_name || '-'}</span></span>
+                              <SignatureLine rec={rec} table="forms" id={rec.id} label="บันทึกโดย" />
                             </div>
                           </div>
                         ))}

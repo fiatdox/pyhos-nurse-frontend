@@ -76,10 +76,14 @@ export default function DischargePage() {
         date_from: dateRange[0] ? dateRange[0].format('YYYY-MM-DD') : null,
         date_to: dateRange[1] ? dateRange[1].format('YYYY-MM-DD') : null,
       };
-      const res = await axios.post('/api/v1/patients/discharged-list', body, { headers });
+      // backend: POST /patients/patient-discharge-by-ward (ward, date_from, date_to) — จำหน่าย (2) และย้ายออก (3)
+      const res = await axios.post('/api/v1/patients/patient-discharge-by-ward', body, { headers });
       setRecords(res.data.data || []);
-    } catch {
+    } catch (error) {
       setRecords([]);
+      // ไม่ปล่อยตารางว่างเงียบ ๆ — ผู้ใช้จะเข้าใจผิดว่าไม่มีผู้ป่วยจำหน่าย
+      const res = axios.isAxiosError(error) ? error.response : undefined;
+      Swal.fire({ icon: 'error', title: 'โหลดรายชื่อผู้ป่วยจำหน่ายไม่สำเร็จ', text: res?.data?.message || `(${res?.status ?? 'Network Error'})`, confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setLoading(false);
     }
@@ -115,9 +119,9 @@ export default function DischargePage() {
 
   const filtered = records.filter(r => {
     const matchSearch = !searchText ||
-      r.patient_name.includes(searchText) ||
-      r.hn.includes(searchText) ||
-      r.an.includes(searchText);
+      (r.patient_name ?? '').includes(searchText) ||
+      (r.hn ?? '').includes(searchText) ||
+      (r.an ?? '').includes(searchText);
 
     const matchDate = (() => {
       if (!dateRange[0] || !dateRange[1]) return true;
@@ -136,7 +140,7 @@ export default function DischargePage() {
     { title: 'AN', dataIndex: 'an', key: 'an', width: 100 },
     {
       title: 'ชื่อ-สกุล', dataIndex: 'patient_name', key: 'patient_name',
-      render: t => <span className="font-semibold text-[var(--brand-text)]">{t}</span>,
+      render: t => <span className="font-semibold text-[var(--brand-text)]">{t || '-'}</span>,
     },
     { title: 'เตียง', dataIndex: 'bedno', key: 'bedno', width: 80, align: 'center' },
     // {
@@ -153,7 +157,7 @@ export default function DischargePage() {
     },
     {
       title: 'วันนอน (LOS)', dataIndex: 'los', key: 'los', width: 110, align: 'center',
-      render: v => <span className="font-bold text-[var(--brand-text)]">{v} วัน</span>,
+      render: v => <span className="font-bold text-[var(--brand-text)]">{v ?? '-'} วัน</span>,
     },
 
     // { title: 'สถานะ', dataIndex: 'status_name', key: 'status_name', width: 150, render: t => t || '-' },

@@ -9,6 +9,7 @@ import dayjs from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
+import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash, VscEdit } from 'react-icons/vsc';
 import { PiArrowsLeftRightBold, PiListBulletsBold, PiNotePencilBold } from 'react-icons/pi';
 
@@ -31,7 +32,7 @@ interface PatientInfo {
   wardName?: string;
 }
 
-interface HandoverRecord {
+interface HandoverRecord extends SignatureMeta {
   id: number;
   an: string;
   handover_datetime: string;
@@ -54,44 +55,6 @@ interface HandoverRecord {
   family_issues?: string;
 }
 
-const mockHandovers: HandoverRecord[] = [
-  {
-    id: 1, an: '', handover_datetime: dayjs().subtract(1, 'day').hour(8).format('YYYY-MM-DD HH:mm:ss'),
-    shift_from: 'ดึก', shift_to: 'เช้า', nurse_from: 'พย.นิดา', nurse_to: 'พย.สมหญิง',
-    situation: 'ผู้ป่วยชาย อายุ 55 ปี post appendectomy day 2 อาการทั่วไปดี V/S stable T 36.8°C',
-    background: 'ผ่าตัด Appendectomy เมื่อ 2 วันก่อน มี DM, HT รับยา Metformin, Amlodipine ประจำ แพ้ยา Penicillin',
-    assessment: 'แผลผ่าตัดแห้งดี ไม่มี discharge pain score 2/10 ทานอาหารได้ ถ่ายอุจจาระแล้ว Bowel sound active',
-    recommendation: '1. ทำแผล OD\n2. Ceftriaxone 2g IV OD เหลืออีก 3 วัน\n3. F/U DTX ac เช้า\n4. เตรียมสอน wound care ก่อนจำหน่าย',
-    pending_orders: 'CBC, BUN, Cr ที่สั่งเมื่อวาน ยังไม่ได้ผล',
-    iv_fluid_status: '5%DN/2 1000ml IV rate 80 ml/hr เหลือ ~300 ml (เปลี่ยนขวดเวลา ~10:00)',
-    diet: 'Soft diet สำหรับ DM',
-    activity: 'Ambulate ได้ ไป toilet เอง',
-    safety_concerns: 'Fall Risk: Moderate (Morse 45) - ยกไม้กั้นเตียง',
-  },
-  {
-    id: 2, an: '', handover_datetime: dayjs().subtract(1, 'day').hour(16).format('YYYY-MM-DD HH:mm:ss'),
-    shift_from: 'เช้า', shift_to: 'บ่าย', nurse_from: 'พย.สมหญิง', nurse_to: 'พย.วิภา',
-    situation: 'ผู้ป่วย post appendectomy day 2 อาการดีขึ้น V/S stable ทำแผลแล้ว แผลแห้งดี DTX ac เช้า 135 mg/dl',
-    background: 'ได้ Ceftriaxone 2g IV OD ครบ dose แล้ววันนี้ (เช้า) แพ้ Penicillin',
-    assessment: 'Pain score 1/10 ทานอาหารได้ดี ambulate ได้ดี ไม่มี complication\nCBC ผลปกติ BUN/Cr ปกติ',
-    recommendation: '1. Monitor V/S routine\n2. สอนผู้ป่วยเรื่อง wound care ที่บ้าน (พย.นิดาจะสอนเวรดึก)\n3. พิจารณา off IV เช้าพรุ่งนี้\n4. DTX ac เย็น',
-    pending_labs: 'ไม่มี', iv_fluid_status: '5%DN/2 ขวดใหม่ เริ่ม 10:30 rate 80 ml/hr',
-    diet: 'Soft diet สำหรับ DM ทานได้ดี',
-    activity: 'Ambulate ได้ดี ไป toilet เอง เดินรอบ ward ได้',
-    safety_concerns: 'Fall Risk: Low (ประเมินซ้ำ Morse 30)',
-  },
-  {
-    id: 3, an: '', handover_datetime: dayjs().hour(0).format('YYYY-MM-DD HH:mm:ss'),
-    shift_from: 'บ่าย', shift_to: 'ดึก', nurse_from: 'พย.วิภา', nurse_to: 'พย.นิดา',
-    situation: 'ผู้ป่วย post appendectomy day 2 เข้าเวรบ่ายอาการดี V/S stable ตลอดเวร DTX ac เย็น 142 mg/dl นอนหลับได้ดี',
-    background: 'เตรียมจำหน่ายพรุ่งนี้ ถ้าอาการดี แพทย์จะ round เช้า',
-    assessment: 'สภาพทั่วไปดี ไม่มีไข้ แผลดี pain free ทานได้ถ่ายได้ ambulate ดี',
-    recommendation: '1. Monitor V/S ทุก shift\n2. ดูแลต่อตามแผน\n3. DTX ac เช้า\n4. เตรียม discharge summary ถ้าแพทย์ allow D/C',
-    iv_fluid_status: '5%DN/2 เหลือ ~500 ml rate 80 ml/hr',
-    diet: 'Soft diet ทานได้ดี',
-    family_issues: 'บุตรสาวจะมารับพรุ่งนี้เช้า สอน wound care แล้ว เข้าใจดี',
-  },
-];
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
 
@@ -100,7 +63,7 @@ export default function NursingHandover({ an }: { an: string }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
-  const [records, setRecords] = useState<HandoverRecord[]>(mockHandovers);
+  const [records, setRecords] = useState<HandoverRecord[]>([]);
   const [editingRecord, setEditingRecord] = useState<HandoverRecord | null>(null);
   const [rightTab, setRightTab] = useState('cards');
 
@@ -114,8 +77,9 @@ export default function NursingHandover({ an }: { an: string }) {
       const headers = getHeaders();
       const res = await axios.get(`/api/v1/nursing-records/handover/${an}`, { headers });
       if (res.data?.success) setRecords(res.data.data || []);
-    } catch {
-      setRecords(mockHandovers.map(r => ({ ...r, an })));
+    } catch (error) {
+      setRecords([]);
+      Swal.fire({ icon: 'error', title: 'โหลดบันทึกไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   }, [an, getHeaders]);
 
@@ -142,7 +106,7 @@ export default function NursingHandover({ an }: { an: string }) {
   const resetForm = () => {
     setEditingRecord(null);
     form.resetFields();
-    form.setFieldsValue({ handover_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' });
+    form.setFieldsValue({ handover_datetime: dayjs(), nurse_from: (getUserProfile()?.fullname || getUserProfile()?.name) || '' });
   };
 
   const onFinish = async (values: any) => {
@@ -165,7 +129,8 @@ export default function NursingHandover({ an }: { an: string }) {
         family_issues: values.family_issues || null,
       };
       if (editingRecord?.id) {
-        await axios.put(`/api/v1/nursing-records/handover/${editingRecord.id}`, payload, { headers });
+        const res = await withAmendReason(reason => axios.put(`/api/v1/nursing-records/handover/${editingRecord.id}`, { ...payload, amend_reason: reason }, { headers }));
+        if (!res) return;
       } else {
         await axios.post('/api/v1/nursing-records/handover', payload, { headers });
       }
@@ -174,7 +139,7 @@ export default function NursingHandover({ an }: { an: string }) {
       await fetchRecords();
     } catch (error: any) {
       const status = error?.response?.status;
-      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาด', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาด'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
     }
@@ -188,12 +153,12 @@ export default function NursingHandover({ an }: { an: string }) {
 
   const handleDelete = async (id: number) => {
     try {
-      const headers = getHeaders();
-      await axios.delete(`/api/v1/nursing-records/handover/${id}`, { headers });
+      const res = await deleteWithReason(`/api/v1/nursing-records/handover/${id}`);
+      if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       await fetchRecords();
-    } catch {
-      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+    } catch (error) {
+      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   };
 
@@ -265,7 +230,7 @@ export default function NursingHandover({ an }: { an: string }) {
                 </div>
               }>
               <Form form={form} layout="vertical" onFinish={onFinish} size="small"
-                initialValues={{ handover_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' }}
+                initialValues={{ handover_datetime: dayjs(), nurse_from: (getUserProfile()?.fullname || getUserProfile()?.name) || '' }}
                 className="[&_.ant-form-item]:mb-2 [&_.ant-form-item-label]:pb-0 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600"
               >
                 <Form.Item label="วันที่/เวลา" name="handover_datetime" rules={[{ required: true, message: 'กรุณาระบุ' }]}>
@@ -295,8 +260,8 @@ export default function NursingHandover({ an }: { an: string }) {
 
                 <Row gutter={8}>
                   <Col span={12}>
-                    <Form.Item label="พยาบาลผู้ส่ง" name="nurse_from" rules={[{ required: true, message: 'กรุณาระบุ' }]}>
-                      <Input placeholder="ชื่อผู้ส่งเวร" />
+                    <Form.Item label="พยาบาลผู้ส่ง" name="nurse_from" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                      <Input disabled />
                     </Form.Item>
                   </Col>
                   <Col span={12}>
@@ -400,6 +365,8 @@ export default function NursingHandover({ an }: { an: string }) {
                                 </Popconfirm>
                               </div>
                             </div>
+
+                            <div className="mb-2"><SignatureLine rec={rec} table="forms" id={rec.id} label="ผู้ส่งเวรลงนาม" /></div>
 
                             {/* SBAR Content */}
                             <div className="space-y-2 text-sm">

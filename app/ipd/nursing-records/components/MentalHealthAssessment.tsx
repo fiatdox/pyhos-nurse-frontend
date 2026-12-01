@@ -10,6 +10,7 @@ import dayjs from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
+import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash } from 'react-icons/vsc';
 import { PiSmileySadBold, PiListBulletsBold, PiChartLineUpBold } from 'react-icons/pi';
 
@@ -32,7 +33,7 @@ interface PatientInfo {
   wardName?: string;
 }
 
-interface MentalHealthRecord {
+interface MentalHealthRecord extends SignatureMeta {
   id: number;
   an: string;
   record_datetime: string;
@@ -125,38 +126,6 @@ const riskConfig: Record<string, { label: string; color: string; bgColor: string
 
 const moodOptions = ['สงบ ปกติ', 'วิตกกังวล', 'เศร้า หดหู่', 'โกรธ หงุดหงิด', 'กลัว', 'สับสน', 'เฉยเมย ไม่สนใจ', 'อื่นๆ'];
 
-const mockRecords: MentalHealthRecord[] = [
-  {
-    id: 1, an: '', record_datetime: dayjs().subtract(2, 'day').hour(10).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', assessment_tool: 'ST-5',
-    q1_score: 1, q2_score: 1, q3_score: 1, q4_score: 0, q5_score: 0,
-    total_score: 3, risk_level: 'moderate',
-    mood: 'เศร้า หดหู่', sleep_pattern: 'นอนไม่หลับ ตื่นกลางดึกบ่อย',
-    appetite: 'เบื่ออาหาร รับประทานได้น้อย',
-    interventions: 'รับฟัง ให้กำลังใจ ประเมินซ้ำ เฝ้าระวังใกล้ชิด',
-    nurse_name: 'พย.สมหญิง',
-  },
-  {
-    id: 2, an: '', record_datetime: dayjs().subtract(1, 'day').hour(10).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', assessment_tool: 'ST-5',
-    q1_score: 1, q2_score: 1, q3_score: 0, q4_score: 0, q5_score: 0,
-    total_score: 2, risk_level: 'low',
-    mood: 'วิตกกังวล', sleep_pattern: 'หลับได้บ้าง 4-5 ชม.',
-    appetite: 'รับประทานได้ดีขึ้น',
-    interventions: 'คุยเรื่องแผนการรักษา ลดความวิตกกังวล ญาติมาเยี่ยม',
-    nurse_name: 'พย.วิภา',
-  },
-  {
-    id: 3, an: '', record_datetime: dayjs().hour(9).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', assessment_tool: 'ST-5',
-    q1_score: 0, q2_score: 0, q3_score: 0, q4_score: 0, q5_score: 0,
-    total_score: 0, risk_level: 'no_risk',
-    mood: 'สงบ ปกติ', sleep_pattern: 'หลับได้ดี 6-7 ชม.',
-    appetite: 'รับประทานได้ปกติ', social_interaction: 'คุยกับเพื่อนร่วมห้อง ยิ้มแย้ม',
-    interventions: 'ชมเชยให้กำลังใจ สอนวิธีจัดการความเครียด',
-    nurse_name: 'พย.สมหญิง',
-  },
-];
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
 
@@ -165,7 +134,7 @@ export default function MentalHealthAssessment({ an }: { an: string }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
-  const [records, setRecords] = useState<MentalHealthRecord[]>(mockRecords);
+  const [records, setRecords] = useState<MentalHealthRecord[]>([]);
   const [rightTab, setRightTab] = useState('trend');
   const [liveScore, setLiveScore] = useState(0);
   const [selectedTool, setSelectedTool] = useState('ST-5');
@@ -180,8 +149,9 @@ export default function MentalHealthAssessment({ an }: { an: string }) {
       const headers = getHeaders();
       const res = await axios.get(`/api/v1/nursing-records/mental-health/${an}`, { headers });
       if (res.data?.success) setRecords(res.data.data || []);
-    } catch {
-      setRecords(mockRecords.map(r => ({ ...r, an })));
+    } catch (error) {
+      setRecords([]);
+      Swal.fire({ icon: 'error', title: 'โหลดบันทึกไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   }, [an, getHeaders]);
 
@@ -265,7 +235,7 @@ export default function MentalHealthAssessment({ an }: { an: string }) {
       await fetchRecords();
     } catch (error: any) {
       const status = error?.response?.status;
-      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาด', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาด'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
     }
@@ -273,12 +243,12 @@ export default function MentalHealthAssessment({ an }: { an: string }) {
 
   const handleDelete = async (id: number) => {
     try {
-      const headers = getHeaders();
-      await axios.delete(`/api/v1/nursing-records/mental-health/${id}`, { headers });
+      const res = await deleteWithReason(`/api/v1/nursing-records/mental-health/${id}`);
+      if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       await fetchRecords();
-    } catch {
-      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+    } catch (error) {
+      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   };
 
@@ -459,8 +429,8 @@ export default function MentalHealthAssessment({ an }: { an: string }) {
                   <Input placeholder="เช่น ส่งต่อจิตแพทย์ นักจิตวิทยา" />
                 </Form.Item>
 
-                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name">
-                  <Input placeholder="ระบุชื่อ" />
+                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                  <Input disabled />
                 </Form.Item>
 
                 {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
@@ -546,7 +516,7 @@ export default function MentalHealthAssessment({ an }: { an: string }) {
                               )}
 
                               <div className="mt-2 pt-2 border-t border-gray-50 flex justify-end">
-                                <span className="text-xs text-gray-400">ประเมินโดย: <span className="font-semibold text-gray-600">{rec.nurse_name || '-'}</span></span>
+                                <SignatureLine rec={rec} table="assessments" id={rec.id} label="ประเมินโดย" />
                               </div>
                             </div>
                           );

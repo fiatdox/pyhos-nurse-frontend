@@ -8,6 +8,7 @@ import dayjs from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
+import { SignatureLine, withAmendReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave } from 'react-icons/vsc';
 import { PiSignOutBold, PiCheckCircleBold, PiHeartbeatBold, PiBookOpenBold, PiUserBold } from 'react-icons/pi';
 
@@ -32,7 +33,7 @@ interface PatientInfo {
   wardName?: string;
 }
 
-interface DischargeData {
+interface DischargeData extends SignatureMeta {
   id?: number;
   an: string;
   admission_list_id?: number;
@@ -110,6 +111,8 @@ export default function DischargeRecord({ an }: { an: string }) {
           const p = Array.isArray(patientRes.data.data) ? patientRes.data.data[0] : patientRes.data.data;
           setPatient(p);
         }
+        /* ยังไม่มีใบจำหน่าย (server ตอบ data: null) → ค่าเริ่มต้นของใบใหม่ */
+        const blank = () => form.setFieldsValue({ discharge_datetime: dayjs(), record_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' });
         try {
           const recordRes = await axios.get(`/api/v1/nursing-records/discharge/${an}`, { headers });
           if (recordRes.data?.success && recordRes.data.data) {
@@ -120,9 +123,10 @@ export default function DischargeRecord({ an }: { an: string }) {
               discharge_datetime: record.discharge_datetime ? dayjs(record.discharge_datetime) : dayjs(),
               record_datetime: record.record_datetime ? dayjs(record.record_datetime) : dayjs(),
             });
-          }
-        } catch {
-          form.setFieldsValue({ discharge_datetime: dayjs(), record_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' });
+          } else blank();
+        } catch (error) {
+          blank();
+          Swal.fire({ icon: 'error', title: 'โหลดบันทึกการจำหน่ายไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
         }
       } catch (error) {
         console.error('Error fetching data:', error);
@@ -147,15 +151,21 @@ export default function DischargeRecord({ an }: { an: string }) {
         discharge_datetime: values.discharge_datetime ? dayjs(values.discharge_datetime).format('YYYY-MM-DD HH:mm:ss') : dayjs().format('YYYY-MM-DD HH:mm:ss'),
         record_datetime: values.record_datetime ? dayjs(values.record_datetime).format('YYYY-MM-DD HH:mm:ss') : dayjs().format('YYYY-MM-DD HH:mm:ss'),
       };
+      let saved;
       if (existingRecord?.id) {
-        await axios.put(`/api/v1/nursing-records/discharge/${existingRecord.id}`, payload, { headers });
+        const id = existingRecord.id;
+        saved = await withAmendReason(reason =>
+          axios.put(`/api/v1/nursing-records/discharge/${id}`, { ...payload, amend_reason: reason }, { headers }));
+        if (!saved) return;
       } else {
-        await axios.post('/api/v1/nursing-records/discharge', payload, { headers });
+        saved = await axios.post('/api/v1/nursing-records/discharge', payload, { headers });
       }
+      // เก็บแถวที่ server ตอบกลับ (id, การลงนาม, ฉบับที่) ครั้งต่อไปจะเป็นการแก้ใบเดิม ไม่สร้างใบซ้ำ
+      if (saved?.data?.data) setExistingRecord(saved.data.data);
       Swal.fire({ icon: 'success', title: 'สำเร็จ', text: 'บันทึกข้อมูลการจำหน่ายสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } catch (error: any) {
       const status = error?.response?.status;
-      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาดในการบันทึก', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาดในการบันทึก'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
     }
@@ -330,8 +340,8 @@ export default function DischargeRecord({ an }: { an: string }) {
                   </Form.Item>
                   <Row gutter={12} align="bottom">
                     <Col span={8}>
-                      <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name">
-                        <Input placeholder="ระบุชื่อ" />
+                      <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                        <Input disabled />
                       </Form.Item>
                     </Col>
                     <Col span={8}>
@@ -346,6 +356,11 @@ export default function DischargeRecord({ an }: { an: string }) {
                       </Button>
                     </Col>
                   </Row>
+                  {existingRecord?.id && (
+                    <div className="pt-2 border-t border-gray-100">
+                      <SignatureLine rec={existingRecord} table="forms" id={existingRecord.id} label="บันทึกโดย" />
+                    </div>
+                  )}
                 </Card>
               </div>
             </div>

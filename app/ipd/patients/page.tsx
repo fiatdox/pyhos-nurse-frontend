@@ -6,7 +6,7 @@ import { tableLoading } from '@/app/components/Skeletons';
 import axios from 'axios';
 import type { ColumnsType } from 'antd/es/table';
 import { VscSearch, VscRefresh, VscSave } from "react-icons/vsc";
-import { PiUserBold, PiHouseBold, PiCalendarCheckBold, PiArrowRightBold, PiFolderOpenBold, PiClipboardTextBold, PiHeartbeatBold, PiChartLineBold, PiNotePencilBold, PiListChecksBold, PiPillBold, PiStarBold, PiBookOpenBold, PiArrowsLeftRightBold, PiSignOutBold, PiPersonSimpleBold, PiShieldWarningBold, PiThermometerBold, PiScissorsBold, PiLinkBold, PiBrainBold, PiSmileyNervousBold } from 'react-icons/pi';
+import { PiPrinterBold, PiUserBold, PiHouseBold, PiCalendarCheckBold, PiArrowRightBold, PiFolderOpenBold, PiClipboardTextBold, PiHeartbeatBold, PiChartLineBold, PiNotePencilBold, PiListChecksBold, PiPillBold, PiStarBold, PiBookOpenBold, PiArrowsLeftRightBold, PiSignOutBold, PiPersonSimpleBold, PiShieldWarningBold, PiThermometerBold, PiScissorsBold, PiLinkBold, PiBrainBold, PiSmileyNervousBold } from 'react-icons/pi';
 import dayjs from 'dayjs';
 import Navbar from '../../components/Navbar';
 import Swal from 'sweetalert2';
@@ -427,6 +427,8 @@ export default function PatientList() {
                 { key: 'education', icon: <PiBookOpenBold className="text-indigo-500 text-base" />, label: 'การให้ความรู้ (Patient Education)' },
                 { key: 'handover', icon: <PiArrowsLeftRightBold className="text-orange-500 text-base" />, label: 'การส่งเวร (Handover / SBAR)' },
                 { key: 'discharge', icon: <PiSignOutBold className="text-rose-600 text-base" />, label: 'การจำหน่าย (Discharge)' },
+                { type: 'divider' },
+                { key: 'chart', icon: <PiPrinterBold className="text-slate-600 text-base" />, label: 'พิมพ์เวชระเบียนทั้งชุด (PDF)' },
               ],
               onClick: ({ key }) => window.open(`/ipd/nursing-records/${key}/${record.an}`, '_blank'),
               className: '[&_.ant-dropdown-menu]:rounded-xl [&_.ant-dropdown-menu]:shadow-2xl [&_.ant-dropdown-menu]:border [&_.ant-dropdown-menu]:border-gray-100 [&_.ant-dropdown-menu-item]:rounded-lg [&_.ant-dropdown-menu-item]:mx-1 [&_.ant-dropdown-menu-item:hover]:bg-teal-50',

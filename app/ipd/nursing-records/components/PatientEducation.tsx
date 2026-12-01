@@ -9,6 +9,7 @@ import dayjs from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
+import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash, VscEdit } from 'react-icons/vsc';
 import { PiBookOpenBold, PiListBulletsBold, PiNotePencilBold } from 'react-icons/pi';
 
@@ -31,7 +32,7 @@ interface PatientInfo {
   wardName?: string;
 }
 
-interface EducationRecord {
+interface EducationRecord extends SignatureMeta {
   id: number;
   an: string;
   record_datetime: string;
@@ -81,42 +82,6 @@ const teachingMethods = [
   { value: 'other', label: 'อื่นๆ' },
 ];
 
-const mockEducations: EducationRecord[] = [
-  {
-    id: 1, an: '', record_datetime: dayjs().subtract(2, 'day').hour(10).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', topic: 'การดูแลแผลผ่าตัดที่บ้าน', category: 'wound_care', target_audience: 'ผู้ป่วยและบุตรสาว',
-    teaching_method: 'demonstration', content_taught: '1. วิธีทำแผลด้วย clean technique\n2. สังเกตอาการผิดปกติ: บวม แดง มีหนอง มีไข้\n3. ระยะเวลาหายของแผล\n4. กิจกรรมที่ควรหลีกเลี่ยง',
-    materials_used: 'ชุดทำแผล, แผ่นพับการดูแลแผลที่บ้าน',
-    learner_response: 'ผู้ป่วยและบุตรสาวตั้งใจฟัง ถามคำถามเพิ่มเติม สาธิตการทำแผลได้ถูกต้อง',
-    understanding_level: 'good', follow_up_plan: 'ให้สาธิตซ้ำก่อนจำหน่าย',
-    nurse_name: 'พย.สมหญิง',
-  },
-  {
-    id: 2, an: '', record_datetime: dayjs().subtract(1, 'day').hour(9).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', topic: 'การใช้ยาหลังจำหน่าย', category: 'medication', target_audience: 'ผู้ป่วย',
-    teaching_method: 'verbal', content_taught: '1. ชื่อยา ขนาด วิธีรับประทาน เวลา\n2. อาการข้างเคียงที่ต้องเฝ้าระวัง\n3. ยาที่ต้องระวัง (anticoagulant)\n4. การเก็บรักษายา',
-    materials_used: 'ตารางยา, สติกเกอร์สีติดซองยา',
-    learner_response: 'ผู้ป่วยสามารถบอกชื่อยา เวลารับประทานได้ถูกต้อง',
-    understanding_level: 'good', nurse_name: 'พย.นิดา',
-  },
-  {
-    id: 3, an: '', record_datetime: dayjs().subtract(1, 'day').hour(14).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', topic: 'อาหารที่เหมาะสมหลังผ่าตัด', category: 'diet', target_audience: 'ผู้ป่วยและภรรยา',
-    teaching_method: 'verbal', content_taught: '1. อาหารอ่อน ย่อยง่าย ในช่วง 1-2 สัปดาห์แรก\n2. อาหารที่ควรหลีกเลี่ยง: ของทอด ของหมักดอง เผ็ดจัด\n3. โปรตีนสูงเพื่อช่วยการหายของแผล\n4. ดื่มน้ำให้เพียงพอ',
-    materials_used: 'แผ่นพับโภชนาการ',
-    learner_response: 'ภรรยาจดบันทึกไว้ สามารถบอกเมนูอาหารที่จะทำได้',
-    understanding_level: 'excellent', nurse_name: 'พย.วิภา',
-  },
-  {
-    id: 4, an: '', record_datetime: dayjs().hour(9).minute(30).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', topic: 'อาการผิดปกติที่ต้องมาพบแพทย์', category: 'discharge', target_audience: 'ผู้ป่วยและญาติ',
-    teaching_method: 'verbal',
-    content_taught: '1. ไข้สูง > 38.5°C ไม่ลดลงหลังรับประทานยา\n2. แผลบวม แดง มีหนอง มีกลิ่น\n3. ปวดมากขึ้นจนทนไม่ได้\n4. คลื่นไส้ อาเจียนมาก รับประทานอาหารไม่ได้\n5. หายใจลำบาก',
-    learner_response: 'ผู้ป่วยและญาติเข้าใจ สามารถทบทวนอาการที่ต้องมาพบแพทย์ได้',
-    understanding_level: 'good', follow_up_plan: 'นัด F/U 1 สัปดาห์ ที่ OPD ศัลยกรรม',
-    nurse_name: 'พย.สมหญิง',
-  },
-];
 
 const catColor: Record<string, string> = {
   disease: 'blue', medication: 'purple', diet: 'green', wound_care: 'volcano',
@@ -130,7 +95,7 @@ export default function PatientEducation({ an }: { an: string }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
-  const [records, setRecords] = useState<EducationRecord[]>(mockEducations);
+  const [records, setRecords] = useState<EducationRecord[]>([]);
   const [editingRecord, setEditingRecord] = useState<EducationRecord | null>(null);
   const [rightTab, setRightTab] = useState('cards');
 
@@ -144,8 +109,9 @@ export default function PatientEducation({ an }: { an: string }) {
       const headers = getHeaders();
       const res = await axios.get(`/api/v1/nursing-records/education/${an}`, { headers });
       if (res.data?.success) setRecords(res.data.data || []);
-    } catch {
-      setRecords(mockEducations.map(r => ({ ...r, an })));
+    } catch (error) {
+      setRecords([]);
+      Swal.fire({ icon: 'error', title: 'โหลดบันทึกไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   }, [an, getHeaders]);
 
@@ -193,7 +159,8 @@ export default function PatientEducation({ an }: { an: string }) {
         nurse_name: values.nurse_name || null,
       };
       if (editingRecord?.id) {
-        await axios.put(`/api/v1/nursing-records/education/${editingRecord.id}`, payload, { headers });
+        const res = await withAmendReason(reason => axios.put(`/api/v1/nursing-records/education/${editingRecord.id}`, { ...payload, amend_reason: reason }, { headers }));
+        if (!res) return;
       } else {
         await axios.post('/api/v1/nursing-records/education', payload, { headers });
       }
@@ -202,7 +169,7 @@ export default function PatientEducation({ an }: { an: string }) {
       await fetchRecords();
     } catch (error: any) {
       const status = error?.response?.status;
-      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาด', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาด'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
     }
@@ -216,12 +183,12 @@ export default function PatientEducation({ an }: { an: string }) {
 
   const handleDelete = async (id: number) => {
     try {
-      const headers = getHeaders();
-      await axios.delete(`/api/v1/nursing-records/education/${id}`, { headers });
+      const res = await deleteWithReason(`/api/v1/nursing-records/education/${id}`);
+      if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       await fetchRecords();
-    } catch {
-      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+    } catch (error) {
+      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   };
 
@@ -352,8 +319,8 @@ export default function PatientEducation({ an }: { an: string }) {
                 <Form.Item label="แผนติดตาม" name="follow_up_plan">
                   <Input placeholder="เช่น ให้สาธิตซ้ำก่อนจำหน่าย" />
                 </Form.Item>
-                <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name">
-                  <Input placeholder="ระบุชื่อ" />
+                <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                  <Input disabled />
                 </Form.Item>
 
                 <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving}
@@ -417,7 +384,7 @@ export default function PatientEducation({ an }: { an: string }) {
                               )}
                             </div>
                             <div className="mt-2 pt-2 border-t border-gray-50 flex justify-end">
-                              <span className="text-xs text-gray-400">บันทึกโดย: <span className="font-semibold text-gray-600">{rec.nurse_name || '-'}</span></span>
+                              <SignatureLine rec={rec} table="forms" id={rec.id} label="บันทึกโดย" />
                             </div>
                           </div>
                         ))}

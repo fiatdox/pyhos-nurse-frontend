@@ -10,6 +10,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
+import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash } from 'react-icons/vsc';
 import { PiWarningBold, PiListBulletsBold, PiChartLineUpBold, PiPencilSimpleBold } from 'react-icons/pi';
 
@@ -32,7 +33,7 @@ interface PatientInfo {
   wardName?: string;
 }
 
-interface FallRiskRecord {
+interface FallRiskRecord extends SignatureMeta {
   id: number;
   an: string;
   record_datetime: string;
@@ -275,8 +276,12 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
         nurse_name: values.nurse_name || null,
       };
       if (!payload.ward_code && editing?.ward_code) payload.ward_code = editing.ward_code;
-      if (editing) await axios.put(`/api/v1/nursing-records/fall-risk/${editing.id}`, payload, { headers });
-      else await axios.post('/api/v1/nursing-records/fall-risk', payload, { headers });
+      if (editing) {
+        // บันทึกที่ล็อกแล้ว (ผู้อื่นลงนาม/พ้น 24 ชม.) ต้องระบุเหตุผล — ยกเลิกแล้วไม่บันทึก
+        const res = await withAmendReason(reason =>
+          axios.put(`/api/v1/nursing-records/fall-risk/${editing.id}`, { ...payload, amend_reason: reason }, { headers }));
+        if (!res) return;
+      } else await axios.post('/api/v1/nursing-records/fall-risk', payload, { headers });
       Swal.fire({ icon: 'success', title: 'สำเร็จ', text: editing ? 'แก้ไขการประเมินสำเร็จ' : 'บันทึกการประเมินสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       const rows = await fetchRecords();
       // หลังบันทึก: เปิดรายการของวันนั้นค้างไว้ (วันละครั้ง ลงใหม่ซ้ำวันเดิมไม่ได้อยู่แล้ว)
@@ -306,14 +311,14 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
 
   const handleDelete = async (id: number) => {
     try {
-      const headers = getHeaders();
-      await axios.delete(`/api/v1/nursing-records/fall-risk/${id}`, { headers });
+      const res = await deleteWithReason(`/api/v1/nursing-records/fall-risk/${id}`);
+      if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       if (editing?.id === id) startNew();
       await fetchRecords();
       onSaved?.();
-    } catch {
-      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+    } catch (error) {
+      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   };
 
@@ -471,8 +476,8 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
                   <TextArea rows={3} placeholder="ระบุมาตรการที่ดำเนินการจริง..." />
                 </Form.Item>
 
-                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name">
-                  <Input placeholder="ระบุชื่อ" />
+                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                  <Input disabled />
                 </Form.Item>
 
                 {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
@@ -581,7 +586,7 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
                                 <Button size="small" icon={<PiPencilSimpleBold />} onClick={() => startEdit(rec)} disabled={editing?.id === rec.id}>
                                   {editing?.id === rec.id ? 'กำลังแก้' : 'แก้ไข'}
                                 </Button>
-                                <span className="text-xs text-gray-400">ประเมินโดย: <span className="font-semibold text-gray-600">{rec.nurse_name || '-'}</span></span>
+                                <SignatureLine rec={rec} table="assessments" id={rec.id} label="ประเมินโดย" />
                               </div>
                             </div>
                           );

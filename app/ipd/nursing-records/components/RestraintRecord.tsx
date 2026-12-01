@@ -10,6 +10,7 @@ import dayjs from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
+import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash, VscEdit } from 'react-icons/vsc';
 import { PiHandGrabbingBold, PiListBulletsBold, PiCardsBold } from 'react-icons/pi';
 
@@ -32,7 +33,7 @@ interface PatientInfo {
   wardName?: string;
 }
 
-interface RestraintRec {
+interface RestraintRec extends SignatureMeta {
   id: number;
   an: string;
   record_datetime: string;
@@ -86,45 +87,6 @@ const statusConfig: Record<string, { label: string; color: string }> = {
   discontinued: { label: 'หยุดผูกยึด', color: 'green' },
 };
 
-const mockRecords: RestraintRec[] = [
-  {
-    id: 1, an: '', record_datetime: dayjs().subtract(1, 'day').hour(2).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'ดึก', restraint_type: 'สายรัดข้อมือ (Wrist restraint)',
-    restraint_site: ['ข้อมือซ้าย', 'ข้อมือขวา'],
-    indication: 'ป้องกันดึงท่อช่วยหายใจ (ETT)', physician_order: true,
-    start_time: dayjs().subtract(1, 'day').hour(1).format('YYYY-MM-DD HH:mm:ss'),
-    circulation_check: true, skin_check: true, rom_exercise: true,
-    repositioning: true, nutrition_hydration: true, toileting: true,
-    patient_response: 'พยายามดึงมือออก กระสับกระส่ายเป็นพักๆ',
-    status: 'active', nurse_name: 'พย.กนก',
-  },
-  {
-    id: 2, an: '', record_datetime: dayjs().subtract(1, 'day').hour(10).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', restraint_type: 'สายรัดข้อมือ (Wrist restraint)',
-    restraint_site: ['ข้อมือซ้าย', 'ข้อมือขวา'],
-    indication: 'ป้องกันดึงท่อช่วยหายใจ (ETT)', physician_order: true,
-    start_time: dayjs().subtract(1, 'day').hour(1).format('YYYY-MM-DD HH:mm:ss'),
-    release_time: dayjs().subtract(1, 'day').hour(10).format('YYYY-MM-DD HH:mm:ss'),
-    duration: '30 นาที',
-    circulation_check: true, skin_check: true, rom_exercise: true,
-    repositioning: true, nutrition_hydration: true, toileting: true,
-    patient_response: 'สงบขึ้น ปลดชั่วคราวเพื่อ ROM exercise',
-    status: 'released', nurse_name: 'พย.สมหญิง',
-  },
-  {
-    id: 3, an: '', record_datetime: dayjs().hour(9).format('YYYY-MM-DD HH:mm:ss'),
-    shift: 'เช้า', restraint_type: 'สายรัดข้อมือ (Wrist restraint)',
-    restraint_site: ['ข้อมือซ้าย', 'ข้อมือขวา'],
-    indication: 'ป้องกันดึงท่อช่วยหายใจ (ETT)', physician_order: true,
-    start_time: dayjs().subtract(1, 'day').hour(1).format('YYYY-MM-DD HH:mm:ss'),
-    release_time: dayjs().hour(9).format('YYYY-MM-DD HH:mm:ss'),
-    circulation_check: true, skin_check: true, rom_exercise: true,
-    repositioning: true, nutrition_hydration: true, toileting: true,
-    patient_response: 'Extubation แล้ว สงบดี หยุดผูกยึด',
-    complications: 'ไม่พบภาวะแทรกซ้อน ผิวหนังบริเวณข้อมือปกติ',
-    status: 'discontinued', nurse_name: 'พย.วิภา',
-  },
-];
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
 
@@ -133,7 +95,7 @@ export default function RestraintRecord({ an }: { an: string }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
-  const [records, setRecords] = useState<RestraintRec[]>(mockRecords);
+  const [records, setRecords] = useState<RestraintRec[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [rightTab, setRightTab] = useState('cards');
 
@@ -147,8 +109,9 @@ export default function RestraintRecord({ an }: { an: string }) {
       const headers = getHeaders();
       const res = await axios.get(`/api/v1/nursing-records/restraint/${an}`, { headers });
       if (res.data?.success) setRecords(res.data.data || []);
-    } catch {
-      setRecords(mockRecords.map(r => ({ ...r, an })));
+    } catch (error) {
+      setRecords([]);
+      Swal.fire({ icon: 'error', title: 'โหลดบันทึกไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   }, [an, getHeaders]);
 
@@ -203,7 +166,8 @@ export default function RestraintRecord({ an }: { an: string }) {
       };
 
       if (editingId) {
-        await axios.put(`/api/v1/nursing-records/restraint/${editingId}`, payload, { headers });
+        const res = await withAmendReason(reason => axios.put(`/api/v1/nursing-records/restraint/${editingId}`, { ...payload, amend_reason: reason }, { headers }));
+        if (!res) return;
       } else {
         await axios.post('/api/v1/nursing-records/restraint', payload, { headers });
       }
@@ -214,7 +178,7 @@ export default function RestraintRecord({ an }: { an: string }) {
       await fetchRecords();
     } catch (error: any) {
       const status = error?.response?.status;
-      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาด', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาด'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
     }
@@ -240,12 +204,12 @@ export default function RestraintRecord({ an }: { an: string }) {
 
   const handleDelete = async (id: number) => {
     try {
-      const headers = getHeaders();
-      await axios.delete(`/api/v1/nursing-records/restraint/${id}`, { headers });
+      const res = await deleteWithReason(`/api/v1/nursing-records/restraint/${id}`);
+      if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       await fetchRecords();
-    } catch {
-      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+    } catch (error) {
+      Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   };
 
@@ -414,8 +378,8 @@ export default function RestraintRecord({ an }: { an: string }) {
                   </Select>
                 </Form.Item>
 
-                <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name">
-                  <Input placeholder="ระบุชื่อ" />
+                <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                  <Input disabled />
                 </Form.Item>
 
                 {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
@@ -504,7 +468,7 @@ export default function RestraintRecord({ an }: { an: string }) {
                                     <Button size="small" type="text" danger icon={<VscTrash />} className="text-xs" />
                                   </Popconfirm>
                                 </div>
-                                <span className="text-xs text-gray-400">บันทึกโดย: <span className="font-semibold text-gray-600">{rec.nurse_name || '-'}</span></span>
+                                <SignatureLine rec={rec} table="forms" id={rec.id} label="บันทึกโดย" />
                               </div>
                             </div>
                           );

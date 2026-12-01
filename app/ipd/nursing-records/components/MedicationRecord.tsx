@@ -15,7 +15,7 @@ import { FormSkeleton } from '@/app/components/Skeletons';
 import { getUserProfile } from '../../../lib/auth';
 import {
   ROUTE_LABEL, FREQ_LABEL, DEFAULT_TIMES, CLASS_LABEL, REASON_LABEL, STATUS_LABEL, UNITS, SITES,
-  SLOT_STATE, type SlotState,
+  SLOT_STATE, type SlotState, isAntibioticName, courseDay,
 } from '../../../lib/mar';
 import { PiPillBold, PiPlusBold, PiCaretLeftBold, PiCaretRightBold, PiChartBarBold, PiWarningBold, PiSealCheckBold } from 'react-icons/pi';
 import { VscTrash, VscEdit } from 'react-icons/vsc';
@@ -187,6 +187,12 @@ function OrderModal({ open, order, codes, onClose, onSaved, patient, an }: {
     }
   }, [open, order, form]);
 
+  /* ชื่อเข้าข่ายยาปฏิชีวนะ (เช่น Ampicillin, Ceftriaxone) และกลุ่มยังเป็น "อื่น ๆ" → ตั้งเป็นยาปฏิชีวนะให้
+     ไม่ทับกลุ่มที่พยาบาลเลือกไว้เอง */
+  const autoClass = (name: string) => {
+    if (form.getFieldValue('drug_class') === 'OTHER' && isAntibioticName(name)) form.setFieldValue('drug_class', 'ANTIBIOTIC');
+  };
+
   const onFreq = (code: string) =>
     form.setFieldValue('schedule_times', (DEFAULT_TIMES[code] ?? []).map(t => dayjs(t, 'HH:mm')));
 
@@ -224,9 +230,9 @@ function OrderModal({ open, order, codes, onClose, onSaved, patient, an }: {
       <Form form={form} layout="vertical" onFinish={submit} size="middle" className="[&_.ant-form-item]:mb-3">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-3">
           <Form.Item label="ชื่อยา" name="medication_name" rules={[{ required: true, message: 'กรุณาระบุชื่อยา' }]}>
-            <Input placeholder="เช่น Ceftriaxone" maxLength={200} />
+            <Input placeholder="เช่น Ceftriaxone" maxLength={200} onChange={e => autoClass(e.target.value)} />
           </Form.Item>
-          <Form.Item label="ชื่อสามัญ" name="generic_name"><Input maxLength={200} /></Form.Item>
+          <Form.Item label="ชื่อสามัญ" name="generic_name"><Input maxLength={200} onChange={e => autoClass(e.target.value)} /></Form.Item>
           <div className="flex gap-2">
             <Form.Item label="ขนาดยา" name="dose_value" className="flex-1" rules={[{ required: true, message: 'ระบุขนาด' }]}>
               <InputNumber min={0.001} className="w-full" />
@@ -547,11 +553,32 @@ export default function MedicationRecord({ an, embedded = false, initialDate, on
   }, [orders, slots, date]);
   const prnOnDay = (o: Order) => admins.filter(a => a.order_id === o.id && a.status === 'given' && dayjs(a.admin_datetime).isSame(date, 'day')).length;
 
+  /* วันเริ่ม course ของยาปฏิชีวนะแต่ละชื่อ = คำสั่งแรกของชื่อนั้น (สั่งต่อ/ปรับขนาดยังนับวันต่อ) */
+  const abxStart = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const o of orders) {
+      if (o.drug_class !== 'ANTIBIOTIC') continue;
+      const k = o.medication_name.trim().toLowerCase();
+      const cur = m.get(k);
+      if (!cur || o.start_datetime < cur) m.set(k, o.start_datetime);
+    }
+    return m;
+  }, [orders]);
+
   const OrderCell = (o: Order) => (
     <div className="leading-tight">
       <div className="font-semibold text-violet-800">{o.medication_name} <span className="font-normal text-gray-600">{o.dose}</span></div>
       <div className="text-xs text-gray-500">{ROUTE_LABEL[o.route] ?? o.route} · {o.prn ? `PRN ${o.prn_reason ?? ''}` : o.frequency}</div>
       <div className="flex flex-wrap gap-1 mt-0.5">
+        {o.drug_class === 'ANTIBIOTIC' && (() => {
+          const start = abxStart.get(o.medication_name.trim().toLowerCase()) ?? o.start_datetime;
+          const n = courseDay(start, date.toDate());
+          return (
+            <Tooltip title={`ยาปฏิชีวนะ · เริ่มให้ ${fmt(start, 'DD/MM/YY HH:mm')} น. · วันนี้เป็นวันที่ ${n}`}>
+              <Tag color="green" className="m-0 text-[10px]">ATB D{n} · เริ่ม {fmt(start, 'DD/MM')}</Tag>
+            </Tooltip>
+          );
+        })()}
         {o.high_alert && <Tag color="red" className="m-0 text-[10px]">High alert</Tag>}
         {o.time_critical && <Tag color="blue" className="m-0 text-[10px]">ตรงเวลาเข้ม</Tag>}
         {!o.verified_by && <Tag color="orange" className="m-0 text-[10px]">ยังไม่ตรวจทาน</Tag>}

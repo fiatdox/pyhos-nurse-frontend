@@ -26,11 +26,23 @@ interface Vital {
   at: string; t: number | null; p: number | null; r: number | null; bp_s: number | null; bp_d: number | null;
   spo2: number | null; o2_therapy: string | null; o2_device: string | null; o2_flow: number | null;
   pain_score: number | null; news2_score: number | null;
+  /** 'monitor' = ค่าจาก central monitor ณ เวลาช่อง (ยังไม่มีพยาบาลบันทึก/ยืนยัน) */
+  src?: 'monitor'; observed_at?: string; bp_at?: string | null; device?: string | null;
+}
+/** ค่าจาก central monitor ณ เวลาของช่อง (02, 06, 10, 14, 18, 22) จาก GET /graphic/:an */
+interface MonitorPoint {
+  at: string; observed_at: string; t: number | null; p: number | null; r: number | null; spo2: number | null;
+  bp_s: number | null; bp_d: number | null; bp_at: string | null; device: string | null;
 }
 interface PainRec { at: string; pain_score: number; reassess_score: number | null; location: string | null; assessment_tool?: string | null }
 /** Morse Fall Scale วันละครั้ง (nursing_assessments) */
 interface FallRec { at: string; total_score: number; risk_level: 'low' | 'moderate' | 'high'; nurse_name: string | null }
 interface Med { at: string; medication_name: string; prn: boolean; dose_given: string | null }
+/** คำสั่งยากลุ่มยาปฏิชีวนะ · course_start = คำสั่งแรกของยาชื่อเดียวกัน */
+interface Abx {
+  id: number; medication_name: string; route: string | null; dose_value: number | null; dose_unit: string | null; frequency_code: string | null;
+  start_at: string; course_start: string; end_date: string | null; discontinued_at: string | null; first_given: string | null;
+}
 interface ShiftRow {
   record_date: string; shift: string;
   oral_ml: number | null; parenteral_ml: number | null;
@@ -45,7 +57,7 @@ interface DailyRow {
   updated_by_name?: string | null; updated_at?: string | null;
 }
 export interface Sheet {
-  from: string; vitals: Vital[]; meds: Med[]; pains?: PainRec[]; falls?: FallRec[]; shifts: ShiftRow[]; daily: DailyRow[]; op_dates: string[]; storage_ready: boolean;
+  from: string; vitals: Vital[]; meds: Med[]; antibiotics?: Abx[]; monitor?: MonitorPoint[]; pains?: PainRec[]; falls?: FallRec[]; shifts: ShiftRow[]; daily: DailyRow[]; op_dates: string[]; storage_ready: boolean;
 }
 export interface Patient {
   hn?: string; ptname?: string; name?: string; patient_name?: string; bedno?: string; bed?: string;
@@ -62,7 +74,8 @@ const FALL_LV: Record<string, { short: string; color: string; th: string }> = {
   high: { short: 'H', color: '#dc2626', th: 'เสี่ยงสูง (≥45)' },
 };
 /** ช่องที่จะบันทึก/แก้ในลิ้นชัก: แท็บ วัน และเวร (เวรใช้เฉพาะแท็บ I/O) */
-interface EditPos { tab: 'io' | 'daily'; date: string; shift: string }
+/** io = I/O รายเวร · daily = ข้อมูลรายวัน (ประเภทผู้ป่วย Stool/Urine ผ่าตัด) · body = Wt/Ht/Diet (ฟอร์มแยก) */
+interface EditPos { tab: 'io' | 'daily' | 'body'; date: string; shift: string }
 /** สีประจำเวร: ดึก ม่วง · เช้า เหลือง · บ่าย ส้ม — bg ตอนเลือก, fg ตัวอักษรบน bg (เหลืองใช้ตัวเข้มให้อ่านออก), soft พื้นอ่อนตอนไม่ได้เลือก */
 const SHIFT_COLOR: Record<string, { bg: string; fg: string; soft: string; ink: string }> = {
   'ดึก': { bg: '#7c3aed', fg: '#ffffff', soft: '#f3e8ff', ink: '#6d28d9' },
@@ -115,6 +128,12 @@ const medCode = (name: string) => {
   if (/fentanyl/.test(n)) return 'F';
   return name.replace(/[^A-Za-z]/g, '').slice(0, 3) || name.slice(0, 3);
 };
+/** ชื่อย่อยาปฏิชีวนะในช่องแคบ: คำแรกของชื่อ ยาวเกิน 6 ตัวตัดเหลือ 4 + จุด (Ceftriaxone → Ceft.) */
+const abxCode = (name: string) => {
+  const w = (name.trim().split(/[\s(/]/)[0] ?? '').replace(/[^A-Za-z-]/g, '') || name.slice(0, 4);
+  const c = w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+  return c.length > 6 ? `${c.slice(0, 4)}.` : c;
+};
 const beShort = (d: Dayjs) => `${d.date()}/${d.month() + 1}/${String((d.year() + 543) % 100).padStart(2, '0')}`;
 
 /* ─────────────── เรขาคณิตของใบ (หน่วยใน viewBox) ─────────────── */
@@ -131,8 +150,16 @@ const BLUE = '#1f5fbf';
 const LIGHT = '#9dbbe6';
 const RED = '#d32f2f';
 const INK = '#0f172a';
+/** ค่าจาก central monitor ที่ยังไม่ได้บันทึก/ยืนยัน */
+const MON = '#64748b';
+/** ยาปฏิชีวนะ */
+const ABX = '#047857';
+/** ความสูงบรรทัดสรุปยาปฏิชีวนะท้ายกล่องคำอธิบาย */
+const ABX_LEG = 22;
 
 const T_MIN = 35, T_MAX = 41;
+/** °C → °F ทศนิยม 1 ตำแหน่ง (98.6 ไม่ใช่ 98.60000001) */
+const toF = (c: number) => String(Math.round((c * 9 / 5 + 32) * 10) / 10);
 const GRAPH_H = 360;
 const PAIN_H = 96;
 
@@ -154,9 +181,13 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   onVitalClick?: (at: Dayjs) => void;
   /** คลิกช่อง I/O (วัน+เวร) หรือแถวรายวัน (Wt/Ht/Diet, Stool, Urine, ประเภทผู้ป่วย) เพื่อเปิดลิ้นชักไปที่ช่องนั้น */
   onCellClick?: (pos: EditPos) => void;
+  /** วันเวลารับไว้ (HIS regdate + regtime) — ใช้นับ Day Admission และเขียนเวลา admit บนกราฟ */
   sheet: Sheet; start: Dayjs; admitDate: Dayjs | null; patient: Patient | null;
 }) {
   const days = Array.from({ length: 7 }, (_, i) => start.add(i, 'day'));
+  /* admit อยู่ในช่วง 7 วันของใบนี้หรือไม่ — ถ้าใช่ เขียน "Admit เวลา" ในช่องเวลานั้นของกราฟ */
+  const admitIdx = admitDate ? admitDate.startOf('day').diff(start.startOf('day'), 'day') : -1;
+  const admitText = admitDate ? `${beShort(admitDate)} เวลา ${admitDate.format('HH:mm')} น.` : '-';
   const dayKey = (d: Dayjs) => d.format('YYYY-MM-DD');
 
   /* ค่าที่วัดหลายครั้งในช่องเดียว ใช้ครั้งล่าสุด — ตรงกับที่พยาบาลลงกระดาษเป็นค่าเดียวต่อช่อง */
@@ -166,8 +197,21 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
       const at = dayjs(v.at);
       m.set(`${at.format('YYYY-MM-DD')}|${slotOf(at)}`, v);
     }
+    /* ช่องที่พยาบาลยังไม่ได้บันทึก: ใช้ค่าจาก central monitor ณ เวลาช่อง (เช่น 2 = 02:00) แสดงแบบยังไม่ยืนยัน
+       พยาบาลบันทึกเมื่อไร ค่าที่บันทึกแทนที่ทันที (ไม่ว่าจะเลือกนาทีไหนในช่อง) */
+    for (const x of sheet.monitor ?? []) {
+      const at = dayjs(x.at);
+      const k = `${at.format('YYYY-MM-DD')}|${slotOf(at)}`;
+      if (m.has(k)) continue;
+      m.set(k, {
+        at: x.at, t: x.t, p: x.p, r: x.r, bp_s: x.bp_s, bp_d: x.bp_d, spo2: x.spo2,
+        o2_therapy: null, o2_device: null, o2_flow: null, pain_score: null, news2_score: null,
+        src: 'monitor', observed_at: x.observed_at, bp_at: x.bp_at, device: x.device,
+      });
+    }
     return m;
-  }, [sheet.vitals]);
+  }, [sheet.vitals, sheet.monitor]);
+  const monitorTip = (v: Vital) => `ค่าจาก central monitor${v.device ? ` (${v.device})` : ''} ${dayjs(v.observed_at ?? v.at).format('HH:mm')} น. — ยังไม่ได้บันทึก/ยืนยัน (คลิกเพื่อบันทึก)`;
   /* ความปวด: ช่องละหนึ่งจุด ใช้ครั้งที่รุนแรงที่สุด (ความปวดสูงต้องไม่หายจากใบ) เก็บครั้งอื่นไว้แสดงเมื่อชี้ */
   const painCell = useMemo(() => {
     const m = new Map<string, PainEntry[]>();
@@ -187,6 +231,58 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
     }
     return m;
   }, [sheet.meds]);
+  /* ยาปฏิชีวนะที่ใช้อยู่ในวันนั้น (รวมคำสั่งชื่อเดียวกันเป็น course เดียว) · ไม่แสดงวันในอนาคต */
+  /* สรุป course ยาปฏิชีวนะ (ท้ายกล่องคำอธิบาย): ชื่อเต็ม ขนาด วันเริ่ม และวันหยุด ให้แพทย์อ่านวันเริ่มได้ตรง ๆ
+     รวมคำสั่งชื่อเดียวกันเป็น course เดียว · เอาเฉพาะ course ที่ยังใช้อยู่ในสัปดาห์ของใบนี้ */
+  const abxCourses = useMemo(() => {
+    const by = new Map<string, Abx[]>();
+    for (const o of sheet.antibiotics ?? []) {
+      const k = o.medication_name.trim().toLowerCase();
+      by.set(k, [...(by.get(k) ?? []), o]);
+    }
+    const weekStart = dayjs(sheet.from).startOf('day');
+    return [...by.values()].map(list => {
+      const last = list[list.length - 1];
+      const ends = list.map(o => (o.discontinued_at ? dayjs(o.discontinued_at) : o.end_date ? dayjs(o.end_date).endOf('day') : null));
+      const end = ends.some(e => e === null) ? null : ends.reduce((a, b) => (b!.isAfter(a!) ? b : a));
+      return { last, start: dayjs(last.course_start), end };
+    }).filter(c => !c.end || !c.end.isBefore(weekStart));
+  }, [sheet.antibiotics, sheet.from]);
+  const abxLine = abxCourses.length
+    ? abxCourses.map(({ last: o, start, end }) => {
+      const stopped = end && !end.isAfter(dayjs());
+      return `${o.medication_name}${o.dose_value ? ` ${o.dose_value}${o.dose_unit ? ` ${o.dose_unit}` : ''}` : ''}${o.route ? ` ${o.route}` : ''}${o.frequency_code ? ` ${o.frequency_code}` : ''}`
+        + ` เริ่ม ${beShort(start)} ${start.format('HH:mm')}${stopped ? ` – หยุด ${beShort(end)} (${end.startOf('day').diff(start.startOf('day'), 'day') + 1} วัน)` : ` (D${dayjs().startOf('day').diff(start.startOf('day'), 'day') + 1})`}`;
+    }).join('   ·   ')
+    : 'ไม่มี';
+
+  const abxOn = (d: Dayjs) => {
+    if (d.isAfter(dayjs(), 'day')) return [];
+    const by = new Map<string, Abx[]>();
+    for (const o of sheet.antibiotics ?? []) {
+      const k = o.medication_name.trim().toLowerCase();
+      by.set(k, [...(by.get(k) ?? []), o]);
+    }
+    const out: { name: string; day: number; tip: string }[] = [];
+    for (const list of by.values()) {
+      const on = list.filter(o => !dayjs(o.start_at).isAfter(d, 'day')
+        && (!o.end_date || !d.isAfter(dayjs(o.end_date), 'day'))
+        && (!o.discontinued_at || !d.isAfter(dayjs(o.discontinued_at), 'day')));
+      if (!on.length) continue;
+      const o = on[on.length - 1];
+      const start = dayjs(o.course_start);
+      const day = d.startOf('day').diff(start.startOf('day'), 'day') + 1;
+      const stop = on.find(x => x.discontinued_at && dayjs(x.discontinued_at).isSame(d, 'day'));
+      out.push({
+        name: o.medication_name, day,
+        tip: `${o.medication_name}${o.dose_value ? ` ${o.dose_value} ${o.dose_unit ?? ''}` : ''}${o.route ? ` ${o.route}` : ''}${o.frequency_code ? ` ${o.frequency_code}` : ''}`
+          + ` · วันที่ ${day} · เริ่ม ${start.format('DD/MM/')}${start.year() + 543} ${start.format('HH:mm')} น.`
+          + (o.first_given ? ` · ให้ครั้งแรก ${dayjs(o.first_given).format('DD/MM HH:mm')} น.` : '')
+          + (stop ? ` · หยุดยา ${dayjs(stop.discontinued_at).format('HH:mm')} น.` : ''),
+      });
+    }
+    return out;
+  };
   const shiftOf = (d: Dayjs, s: string) => sheet.shifts.find(r => r.record_date === dayKey(d) && r.shift === s);
   const dailyOf = (d: Dayjs) => sheet.daily.find(r => r.record_date === dayKey(d));
 
@@ -200,27 +296,31 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   const yAdm = y; y += RH;
   const yOp = y; y += RH;
   const yTime = y; y += RH;
+  /* ความปวดอยู่ก่อนกราฟอุณหภูมิ/ชีพจร — ประเมินความปวดเป็นสัญญาณชีพที่ 5 ให้เห็นก่อน */
+  const yPain = y; y += PAIN_H;
   const yGraph = y; y += GRAPH_H;
   const yRR = y; y += RH;
   const ySys = y; y += RH;
   const yDia = y; y += RH;
+  /* Wt/Ht/Diet ต่อจาก BP (ข้อมูลรายวัน ช่องเดียวทั้งวัน) */
+  const yWt = y; y += RH;
   const yNews = y; y += RH;
   const ySpo2 = y; y += RH;
   const yO2 = y; y += RH;
-  const yPain = y; y += PAIN_H;
   const yMedH = y; y += RH;
   const yCont = y; y += RH;
   const yPrn = y; y += RH;
-  const yBlank = y; y += RH;
-  const yWt = y; y += RH;
-  const yIn = y; y += RH * 5;
-  const yOut = y; y += RH * 5;
+  /* ยาปฏิชีวนะ: ชื่อย่อ + วันที่ของ course (D1 = วันเริ่ม) ให้แพทย์ดูว่าเริ่มวันไหน ใช้มากี่วัน */
+  const yAbx = y; y += RH;
+  /* I/O: 4 แถวรายการ + Total รายเวร + Total 24 ชม. (รวมทั้งวัน) */
+  const yIn = y; y += RH * 6;
+  const yOut = y; y += RH * 6;
   const yStool = y; y += RH;
   const yUrine = y; y += RH;
   const yType = y; y += RH;
   const yFall = y; y += RH;
   const yEnd = y; y += 8;
-  const yLegend = y; y += 156;
+  const yLegend = y; y += 156 + ABX_LEG;
   const H = y + 10;
 
   const tY = (t: number) => yGraph + (T_MAX - Math.max(T_MIN, Math.min(T_MAX, t))) / (T_MAX - T_MIN) * GRAPH_H;
@@ -229,11 +329,11 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
 
   /* จุดอุณหภูมิ ชีพจร และความปวด เรียงตามเวลาเพื่อลากเส้นต่อกัน */
   const points = (pick: (v: Vital) => number | null, toY: (n: number) => number) => {
-    const out: { x: number; y: number; v: number }[] = [];
+    const out: { x: number; y: number; v: number; mon: Vital | null }[] = [];
     days.forEach((d, di) => SLOTS.forEach((_, si) => {
       const v = cell.get(`${dayKey(d)}|${si}`);
       const n = v ? pick(v) : null;
-      if (n !== null && n !== undefined) out.push({ x: slotX(di, si), y: toY(n), v: n });
+      if (n !== null && n !== undefined) out.push({ x: slotX(di, si), y: toY(n), v: n, mon: v?.src === 'monitor' ? v : null });
     }));
     return out;
   };
@@ -263,7 +363,9 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
     days.flatMap((d, di) => SLOTS.map((_, si) => {
       const v = cell.get(`${dayKey(d)}|${si}`);
       const s = v ? val(v) : null;
-      return s === null || s === undefined || s === '' ? null
+      if (s === null || s === undefined || s === '') return null;
+      return v?.src === 'monitor'
+        ? <g key={`${yy}-${di}-${si}`}><title>{monitorTip(v)}</title><T x={slotX(di, si)} y={yy + RH / 2} size={7.5} color={MON}>{s}</T></g>
         : <T key={`${yy}-${di}-${si}`} x={slotX(di, si)} y={yy + RH / 2} size={7.5}>{s}</T>;
     }));
   const medRow = (yy: number, kind: 'cont' | 'prn') =>
@@ -302,9 +404,11 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
       {label(yDate, 'Date')}
       {label(yAdm, 'Day Admission')}
       {label(yOp, 'Day after Operation')}
-      <T x={X0 + 30} y={yTime + RH / 2} size={9.5}>Pulse</T>
-      <T x={X0 + LBL - 16} y={yTime + RH / 2} size={9.5}>°C</T>
-      {[yAdm, yOp, yTime, yGraph].map(yy => <React.Fragment key={yy}>{hline(yy, X0, XR, 0.8)}</React.Fragment>)}
+      {label(yTime, 'Time')}
+      <T x={X0 + 30} y={yGraph + 10} size={9.5}>Pulse</T>
+      <T x={X0 + LBL - 42} y={yGraph + 10} size={9.5} color={BLUE}>°F</T>
+      <T x={X0 + LBL - 16} y={yGraph + 10} size={9.5}>°C</T>
+      {[yAdm, yOp, yTime, yPain, yGraph].map(yy => <React.Fragment key={yy}>{hline(yy, X0, XR, 0.8)}</React.Fragment>)}
       {days.map((d, di) => {
         const x = XD + di * DAY_W;
         const admDay = admitDate ? d.diff(admitDate.startOf('day'), 'day') + 1 : null;
@@ -324,17 +428,29 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
         const major = i % 5 === 0;
         return <line key={i} x1={XD} x2={XR} y1={yy} y2={yy} stroke={major ? BLUE : LIGHT} strokeWidth={major ? 0.8 : 0.35} />;
       })}
-      {/* ไม่เขียน 41 ที่ขอบบน ชนกับหัว °C */}
-      {Array.from({ length: T_MAX - T_MIN }, (_, i) => {
+      {/* ไม่เขียน 41 ที่ขอบบน (ชนกับหัว °C) และ 35 ที่ขอบล่าง (ชนเส้นแถว RR) — เขียน 40…36 */}
+      {Array.from({ length: T_MAX - T_MIN - 1 }, (_, i) => {
         const t = T_MAX - 1 - i;
         return <T key={t} x={XD - 6} y={tY(t)} size={8.5} anchor="end">{t}</T>;
+      })}
+      {/* สเกลฟาเรนไฮต์ ตรงกับเส้นหลักของ °C (°F = °C × 9/5 + 32) อยู่ระหว่างสเกลชีพจรกับ °C */}
+      {Array.from({ length: T_MAX - T_MIN - 1 }, (_, i) => {
+        const t = T_MAX - 1 - i;
+        return <T key={`f${t}`} x={XD - 30} y={tY(t)} size={7.5} anchor="end" color={BLUE}>{toF(t)}</T>;
       })}
       {[50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150].map(p => (
         <T key={p} x={X0 + 58} y={tY(pulseToT(p))} size={8} anchor="start">{p}-</T>
       ))}
       <g transform={`translate(${X0 + 22}, ${yGraph + GRAPH_H / 2}) rotate(-90)`}>
-        <text x={0} y={0} fontSize={13} textAnchor="middle" fill={BLUE} dominantBaseline="middle">● = Temperature     X = Pulse</text>
+        <text x={0} y={0} fontSize={13} textAnchor="middle" fill={BLUE} dominantBaseline="middle">● = Temperature (°C / °F)     X = Pulse</text>
+        <text x={0} y={16} fontSize={10} textAnchor="middle" fill={INK} dominantBaseline="middle">{`Admit ${admitText}`}</text>
       </g>
+      {admitDate && admitIdx >= 0 && admitIdx < 7 && (
+        <g transform={`translate(${slotX(admitIdx, slotOf(admitDate))}, ${yGraph + 6}) rotate(90)`}>
+          <title>{`รับไว้ (HIS) ${admitText}`}</title>
+          <text x={0} y={0} fontSize={10} fontWeight={700} fill={RED} dominantBaseline="middle">{`Admit ${admitDate.format('HH:mm')} น.`}</text>
+        </g>
+      )}
       {hline(tY(37), XD, XR, 1.4, RED)}
 
       {/* เส้นแนวตั้ง: ช่องเวลา (บาง) และวัน (หนา) ตั้งแต่หัวลงถึงส่วนยา */}
@@ -342,29 +458,38 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
         <line key={`${di}-${si}`} x1={XD + di * DAY_W + si * SLOT_W} x2={XD + di * DAY_W + si * SLOT_W}
           y1={yTime} y2={yWt} stroke={LIGHT} strokeWidth={0.5} />
       )))}
+      {/* ต่อเส้นช่องเวลาใต้แถว Wt/Ht/Diet ลงถึงก่อน I/O */}
+      {days.map((_, di) => SLOTS.map((__, si) => si === 0 ? null : (
+        <line key={`b${di}-${si}`} x1={XD + di * DAY_W + si * SLOT_W} x2={XD + di * DAY_W + si * SLOT_W}
+          y1={yNews} y2={yIn} stroke={LIGHT} strokeWidth={0.5} />
+      )))}
       {Array.from({ length: 8 }, (_, di) => (
         <line key={`d${di}`} x1={XD + di * DAY_W} x2={XD + di * DAY_W} y1={yDate} y2={yEnd} stroke={BLUE} strokeWidth={di === 0 ? 1.2 : 1.4} />
       ))}
 
       {temps.length > 1 && <path d={path(temps)} fill="none" stroke={BLUE} strokeWidth={1.2} />}
       {pulses.length > 1 && <path d={path(pulses)} fill="none" stroke={RED} strokeWidth={1.1} strokeDasharray="3 2" />}
+      {/* ค่าจาก monitor ที่ยังไม่ยืนยัน: วงกลมกลวง / X จาง */}
       {temps.map((p, i) => (
-        <circle key={`t${i}`} cx={p.x} cy={p.y} r={3.2} fill={BLUE}><title>{`T ${p.v} °C`}</title></circle>
+        <circle key={`t${i}`} cx={p.x} cy={p.y} r={3.2} fill={p.mon ? '#ffffff' : BLUE} stroke={BLUE} strokeWidth={p.mon ? 1.2 : 0}>
+          <title>{`T ${p.v} °C (${toF(p.v)} °F)${p.mon ? `\n${monitorTip(p.mon)}` : ''}`}</title>
+        </circle>
       ))}
       {pulses.map((p, i) => (
-        <g key={`p${i}`} stroke={RED} strokeWidth={1.4}>
-          <title>{`P ${p.v} /min`}</title>
+        <g key={`p${i}`} stroke={RED} strokeWidth={1.4} strokeOpacity={p.mon ? 0.5 : 1}>
+          <title>{`P ${p.v} /min${p.mon ? `\n${monitorTip(p.mon)}` : ''}`}</title>
           <line x1={p.x - 3.2} x2={p.x + 3.2} y1={p.y - 3.2} y2={p.y + 3.2} />
           <line x1={p.x - 3.2} x2={p.x + 3.2} y1={p.y + 3.2} y2={p.y - 3.2} />
         </g>
       ))}
 
       {/* ───── แถวตัวเลข ───── */}
-      {[yRR, ySys, yDia, yNews, ySpo2, yO2, yPain, yMedH, yCont, yPrn, yBlank, yWt].map(yy => <React.Fragment key={yy}>{hline(yy, X0, XR, 0.8)}</React.Fragment>)}
+      {/* yDia ไม่ลากเต็มแถว — เส้นแบ่ง Systolic/Diastolic เริ่มหลังคอลัมน์ "BP" (ด้านล่าง) ไม่ทับป้าย BP */}
+      {[yRR, ySys, yWt, yNews, ySpo2, yO2, yMedH, yCont, yPrn, yAbx].map(yy => <React.Fragment key={yy}>{hline(yy, X0, XR, 0.8)}</React.Fragment>)}
       {label(yRR, 'Respiratory rate')}
       <T x={X0 + 22} y={ySys + RH} size={11}>BP</T>
       {hline(yDia, X0 + 44, XR, 0.6)}
-      <line x1={X0 + 44} x2={X0 + 44} y1={ySys} y2={yNews} stroke={BLUE} strokeWidth={0.6} />
+      <line x1={X0 + 44} x2={X0 + 44} y1={ySys} y2={yWt} stroke={BLUE} strokeWidth={0.6} />
       <T x={X0 + 92} y={ySys + RH / 2} size={9.5}>Systolic</T>
       <T x={X0 + 92} y={yDia + RH / 2} size={9.5}>Diastolic</T>
       {label(yNews, 'NEWS2 score')}
@@ -450,7 +575,7 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
           + `${v.bp_s !== null && v.bp_d !== null ? ` BP ${v.bp_s}/${v.bp_d}` : ''}${v.spo2 !== null ? ` SpO₂ ${v.spo2}%` : ''}`
           + `${v.news2_score !== null ? ` NEWS2 ${v.news2_score}` : ''}`).join('\n');
         return (
-          <rect key={`vc${di}-${si}`} x={XD + di * DAY_W + si * SLOT_W} y={yGraph} width={SLOT_W} height={yPain - yGraph}
+          <rect key={`vc${di}-${si}`} x={XD + di * DAY_W + si * SLOT_W} y={yGraph} width={SLOT_W} height={yMedH - yGraph}
             fill="transparent" className="cursor-pointer print:hidden hover:fill-sky-300/25 hover:stroke-sky-600"
             onClick={() => onVitalClick(d.hour(h))}>
             <title>{`${list.length ? 'แก้ไข' : 'บันทึก'}สัญญาณชีพ ${beShort(d)} ${String(h).padStart(2, '0')}:00 น. (ช่อง ${String(si * 4).padStart(2, '0')}:00–${String(si * 4 + 3).padStart(2, '0')}:59)${tip ? `\nที่ลงไว้:\n${tip}` : ''}`}</title>
@@ -464,6 +589,19 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
       {label(yPrn, 'prn dose')}
       {medRow(yCont, 'cont')}
       {medRow(yPrn, 'prn')}
+      {label(yAbx, 'Antibiotic')}
+      {days.map((d, di) => {
+        const list = abxOn(d);
+        if (!list.length) return null;
+        const txt = list.map(a => `${abxCode(a.name)} D${a.day}`).join(' ');
+        const size = txt.length > 26 ? 5.5 : txt.length > 18 ? 6.5 : 7.5;
+        return (
+          <g key={`abx${di}`}>
+            <title>{list.map(a => a.tip).join('\n')}</title>
+            <T x={XD + di * DAY_W + DAY_W / 2} y={yAbx + RH / 2} size={size} weight={700} color={ABX}>{txt}</T>
+          </g>
+        );
+      })}
 
       {/* ───── Wt/Ht/Diet (รายวัน) ───── */}
       {label(yWt, 'Wt/Ht/Diet')}
@@ -478,25 +616,42 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
       {hline(yIn, X0, XR, 1.4)}
       {hline(yOut, X0, XR, 1.4)}
       {hline(yStool, X0, XR, 1.4)}
-      {Array.from({ length: 4 }, (_, i) => <React.Fragment key={`ih${i}`}>{hline(yIn + RH * (i + 1), X0 + 26, XR, 0.5)}</React.Fragment>)}
-      {Array.from({ length: 4 }, (_, i) => <React.Fragment key={`oh${i}`}>{hline(yOut + RH * (i + 1), X0 + 26, XR, 0.5)}</React.Fragment>)}
+      {Array.from({ length: 5 }, (_, i) => <React.Fragment key={`ih${i}`}>{hline(yIn + RH * (i + 1), X0 + 26, XR, 0.5)}</React.Fragment>)}
+      {Array.from({ length: 5 }, (_, i) => <React.Fragment key={`oh${i}`}>{hline(yOut + RH * (i + 1), X0 + 26, XR, 0.5)}</React.Fragment>)}
       <line x1={X0 + 26} x2={X0 + 26} y1={yIn} y2={yStool} stroke={BLUE} strokeWidth={0.8} />
-      <g transform={`translate(${X0 + 13}, ${yIn + RH * 2.5}) rotate(-90)`}>
+      <g transform={`translate(${X0 + 13}, ${yIn + RH * 3}) rotate(-90)`}>
         <text x={0} y={0} fontSize={11} textAnchor="middle" fill={BLUE} dominantBaseline="middle">Fluid intake</text>
       </g>
-      <g transform={`translate(${X0 + 13}, ${yOut + RH * 2.5}) rotate(-90)`}>
+      <g transform={`translate(${X0 + 13}, ${yOut + RH * 3}) rotate(-90)`}>
         <text x={0} y={0} fontSize={11} textAnchor="middle" fill={BLUE} dominantBaseline="middle">Fluid output</text>
       </g>
-      {[['Oral fluid', 0], ['Parenteral', 1], ['Total', 4]].map(([t, i]) => (
+      {[['Oral fluid', 0], ['Parenteral', 1], ['Total', 4], ['Total 24 hr', 5]].map(([t, i]) => (
         <T key={`il${t}`} x={X0 + 26 + (LBL - 26) / 2} y={yIn + RH * Number(i) + RH / 2} size={9.5}>{t}</T>
       ))}
-      {[['Urine', 0], ['Drainage', 1], ['Total', 4]].map(([t, i]) => (
+      {[['Urine', 0], ['Drainage', 1], ['Total', 4], ['Total 24 hr', 5]].map(([t, i]) => (
         <T key={`ol${t}`} x={X0 + 26 + (LBL - 26) / 2} y={yOut + RH * Number(i) + RH / 2} size={9.5}>{t}</T>
       ))}
-      {days.map((_, di) => [1, 2].map(si => (
-        <line key={`sh${di}-${si}`} x1={XD + di * DAY_W + si * SHIFT_W} x2={XD + di * DAY_W + si * SHIFT_W}
-          y1={yIn} y2={yStool} stroke={LIGHT} strokeWidth={0.6} />
-      )))}
+      {/* เส้นแบ่งเวร ไม่ลากผ่านแถว Total 24 ชม. (ช่องเดียวทั้งวัน) */}
+      {days.map((_, di) => [1, 2].map(si => [yIn, yOut].map(y0 => (
+        <line key={`sh${di}-${si}-${y0}`} x1={XD + di * DAY_W + si * SHIFT_W} x2={XD + di * DAY_W + si * SHIFT_W}
+          y1={y0} y2={y0 + RH * 5} stroke={LIGHT} strokeWidth={0.6} />
+      ))))}
+      {/* รวมทั้งวัน (ดึก + เช้า + บ่าย) — มีบางเวรก็รวมเท่าที่มี ไม่มีเลยเว้นว่าง */}
+      {days.map((d, di) => {
+        const rows = SHIFTS.map(s => shiftOf(d, s)).filter((r): r is NonNullable<typeof r> => !!r);
+        const dayIn = sum(...rows.map(r => sum(r.oral_ml, r.parenteral_ml, r.intake_other1_ml, r.intake_other2_ml)));
+        const dayOut = sum(...rows.map(r => sum(r.urine_ml, r.drainage_ml, r.output_other1_ml, r.output_other2_ml)));
+        const x = XD + di * DAY_W + DAY_W / 2;
+        const tip = `${beShort(d)} รวม 24 ชม. (บันทึก ${rows.length}/3 เวร)`;
+        return (
+          <g key={`io24-${di}`}>
+            {dayIn !== null && <g><title>{`${tip}
+Intake ${dayIn} ml`}</title><T x={x} y={yIn + RH * 5.5} size={8.5} weight={700}>{dayIn}</T></g>}
+            {dayOut !== null && <g><title>{`${tip}
+Output ${dayOut} ml`}</title><T x={x} y={yOut + RH * 5.5} size={8.5} weight={700}>{dayOut}</T></g>}
+          </g>
+        );
+      })}
       {days.map((d, di) => SHIFTS.map((s, si) => {
         const r = shiftOf(d, s);
         if (!r) return null;
@@ -561,7 +716,7 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
           .map(m => `${dayjs(m.at).format('HH:mm')} ${m.medication_name}${m.dose_given ? ` ${m.dose_given}` : ''}`).join('\n');
         const cont = line(false), prn = line(true);
         return (
-          <rect key={`mc${di}`} x={XD + di * DAY_W} y={yMedH} width={DAY_W} height={yBlank - yMedH}
+          <rect key={`mc${di}`} x={XD + di * DAY_W} y={yMedH} width={DAY_W} height={yAbx + RH - yMedH}
             fill="transparent" className="cursor-pointer print:hidden hover:fill-violet-200/40 hover:stroke-violet-500"
             onClick={() => onMedClick(d)}>
             <title>{`บันทึกการให้ยา ${beShort(d)}${cont ? `\ncontinuous dose:\n${cont}` : ''}${prn ? `\nprn dose:\n${prn}` : ''}${!cont && !prn ? '\n(ยังไม่มีการให้ยาในวันนี้)' : ''}`}</title>
@@ -579,11 +734,11 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
               <title>{`${shiftOf(d, s) ? 'แก้ไข' : 'บันทึก'} I/O ${beShort(d)} เวร${s}`}</title>
             </rect>
           ))}
-          {[[yWt, yIn], [yStool, yFall]].map(([a, b]) => (
+          {([[yWt, yNews, 'body'], [yStool, yFall, 'daily']] as const).map(([a, b, tab]) => (
             <rect key={a} x={XD + di * DAY_W} y={a} width={DAY_W} height={b - a}
               fill="transparent" className="cursor-pointer hover:fill-sky-200/40"
-              onClick={() => onCellClick({ tab: 'daily', date: dayKey(d), shift: SHIFTS[0] })}>
-              <title>{`${dailyOf(d) ? 'แก้ไข' : 'บันทึก'}ข้อมูลรายวัน ${beShort(d)}`}</title>
+              onClick={() => onCellClick({ tab, date: dayKey(d), shift: SHIFTS[0] })}>
+              <title>{`${dailyOf(d) ? 'แก้ไข' : 'บันทึก'}${tab === 'body' ? ' Wt/Ht/Diet' : 'ข้อมูลรายวัน'} ${beShort(d)}`}</title>
             </rect>
           ))}
         </g>
@@ -604,7 +759,7 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
       })}
 
       {/* ───── คำอธิบายท้ายใบ ───── */}
-      <rect x={X0} y={yLegend} width={XR - X0} height={156} fill="none" stroke={BLUE} strokeWidth={1.6} />
+      <rect x={X0} y={yLegend} width={XR - X0} height={156 + ABX_LEG} fill="none" stroke={BLUE} strokeWidth={1.6} />
       <line x1={X0 + 320} x2={X0 + 320} y1={yLegend} y2={yLegend + 112} stroke={BLUE} strokeWidth={1.4} />
       <line x1={X0 + 720} x2={X0 + 720} y1={yLegend} y2={yLegend + 112} stroke={BLUE} strokeWidth={1.4} />
       <T x={X0 + 18} y={yLegend + 18} size={11} anchor="start" color={BLUE}>ประเภทผู้ป่วย :</T>
@@ -620,10 +775,14 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
         <T key={c} x={X0 + 560} y={yLegend + 40 + i * 18} size={9.5} anchor="start" color={BLUE}>{`${c} = ${n}`}</T>
       ))}
       <T x={X0 + 738} y={yLegend + 18} size={11} anchor="start" color={BLUE}>สัญลักษณ์ :</T>
-      <T x={X0 + 746} y={yLegend + 40} size={9.5} anchor="start" color={BLUE}>● อุณหภูมิ   X ชีพจร</T>
+      <T x={X0 + 746} y={yLegend + 40} size={9.5} anchor="start" color={BLUE}>● อุณหภูมิ   X ชีพจร   ○ / สีเทา = monitor</T>
       <T x={X0 + 746} y={yLegend + 58} size={9.5} anchor="start" color={BLUE}>O₂: RA ห้อง · C cannula · M mask</T>
       <T x={X0 + 746} y={yLegend + 76} size={9.5} anchor="start" color={BLUE}>HF HFNC · Vent เครื่องช่วยหายใจ</T>
       <T x={X0 + 560} y={yLegend + 94} size={9} anchor="start" color={BLUE}>Fall risk: L &lt;25 · M 25-44 · H ≥45</T>
+      {/* ยาปฏิชีวนะ: วันเริ่มของแต่ละ course */}
+      <line x1={X0} x2={XR} y1={yLegend + 156} y2={yLegend + 156} stroke={BLUE} strokeWidth={1.2} />
+      <T x={X0 + 18} y={yLegend + 156 + ABX_LEG / 2} size={10} anchor="start" color={BLUE} weight={700}>Antibiotic :</T>
+      <T x={X0 + 92} y={yLegend + 156 + ABX_LEG / 2} size={abxLine.length > 150 ? 7.5 : 9} anchor="start" color={ABX} weight={600}>{abxLine}</T>
       {/* ความปวด: แถวล่างของกล่องคำอธิบาย เต็มความกว้าง */}
       <line x1={X0} x2={XR} y1={yLegend + 112} y2={yLegend + 112} stroke={BLUE} strokeWidth={1.2} />
       <T x={X0 + 18} y={yLegend + 128} size={10} anchor="start" color={BLUE} weight={700}>ความปวด :</T>
@@ -656,22 +815,26 @@ export default function GraphicSheet({ an }: { an: string }) {
   const [editOpen, setEditOpen] = useState(false);
   const [editPos, setEditPos] = useState<EditPos | null>(null);
   /* ปุ่มบันทึก: เปิดที่วันนี้ เวรปัจจุบัน (ถ้าวันนี้อยู่ในใบ) — คลิกช่องในใบ: เปิดที่ช่องนั้น */
-  const openEdit = useCallback((pos?: EditPos) => {
+  const openEdit = useCallback((pos?: EditPos, tab?: EditPos['tab']) => {
     if (!start) return;
     const today = dayjs().startOf('day');
     const h = dayjs().hour();
     setEditPos(prev => pos ?? {
-      tab: prev?.tab ?? 'io',
+      tab: tab ?? (prev?.tab && prev.tab !== 'body' ? prev.tab : 'io'),
       date: (today.isBefore(start) || today.isAfter(start.add(6, 'day')) ? start : today).format('YYYY-MM-DD'),
       shift: h < 8 ? 'ดึก' : h < 16 ? 'เช้า' : 'บ่าย',
     });
     setEditOpen(true);
   }, [start]);
 
+  /* วันเวลารับไว้จาก HIS (ipt.regdate + regtime) — เก็บเวลาไว้ด้วย ใบแสดงเวลา admit */
   const admitDate = useMemo(() => {
-    const raw = patient?.admitDateTimeIso || patient?.reg_datetime || patient?.regdate;
-    return raw && dayjs(raw).isValid() ? dayjs(raw).startOf('day') : null;
+    const raw = patient?.regdate || patient?.admitDateTimeIso || patient?.reg_datetime;
+    return raw && dayjs(raw).isValid() ? dayjs(raw) : null;
   }, [patient]);
+  const admitDay = useMemo(() => admitDate?.startOf('day') ?? null, [admitDate]);
+  /** วันเริ่มใบต้องไม่ก่อนวัน admit */
+  const clampToAdmit = useCallback((d: Dayjs) => (admitDay && d.isBefore(admitDay, 'day') ? admitDay : d), [admitDay]);
 
   /* ใบเริ่มนับจากวันรับไว้ ทีละ 7 วันเหมือนกระดาษ — เปิดมาเจอใบที่มีวันนี้ */
   useEffect(() => {
@@ -682,7 +845,7 @@ export default function GraphicSheet({ an }: { an: string }) {
         const p = Array.isArray(res.data?.data) ? res.data.data[0] : res.data?.data;
         if (p) {
           setPatient(p);
-          const raw = p.admitDateTimeIso || p.reg_datetime || p.regdate;
+          const raw = p.regdate || p.admitDateTimeIso || p.reg_datetime;
           if (raw && dayjs(raw).isValid()) adm = dayjs(raw).startOf('day');
         }
       } catch { /* ไม่มีข้อมูลผู้ป่วยก็ยังดูใบได้ เริ่มจาก 6 วันก่อนวันนี้ */ }
@@ -764,11 +927,17 @@ export default function GraphicSheet({ an }: { an: string }) {
 
         <div className="print:hidden flex flex-wrap items-center gap-2 mb-3">
           <Space.Compact>
-            <Button icon={<PiCaretLeftBold />} disabled={!start} onClick={() => setStart(s => s?.subtract(7, 'day') ?? s)}>7 วันก่อน</Button>
-            <DatePicker value={start} format="DD/MM/YYYY" allowClear={false} onChange={d => d && setStart(d.startOf('day'))} />
+            {/* ย้อนได้ไม่ก่อนวัน admit (HIS regdate) — ใบแรกเริ่มที่วัน admit พอดี */}
+            <Button icon={<PiCaretLeftBold />} disabled={!start || (!!admitDay && !start.isAfter(admitDay, 'day'))}
+              title={admitDay && start && !start.isAfter(admitDay, 'day') ? `ใบแรกแล้ว (admit ${admitDate?.format('DD/MM/YYYY HH:mm')} น.)` : undefined}
+              onClick={() => setStart(s => s ? clampToAdmit(s.subtract(7, 'day')) : s)}>7 วันก่อน</Button>
+            <DatePicker value={start} format="DD/MM/YYYY" allowClear={false}
+              disabledDate={d => !!admitDay && d.isBefore(admitDay, 'day')}
+              onChange={d => d && setStart(clampToAdmit(d.startOf('day')))} />
             <Button disabled={!start} onClick={() => setStart(s => s?.add(7, 'day') ?? s)}>7 วันถัดไป <PiCaretRightBold className="inline" /></Button>
           </Space.Compact>
           <Button type="primary" icon={<PiPencilSimpleBold />} onClick={() => openEdit()} disabled={!sheet}>บันทึก / แก้ไข I/O รายวัน</Button>
+          <Button icon={<PiPencilSimpleBold />} onClick={() => openEdit(undefined, 'body')} disabled={!sheet}>Wt/Ht/Diet</Button>
           <Button icon={<PiHeartbeatBold />} onClick={() => openVital()}>บันทึกสัญญาณชีพ</Button>
           <Button icon={<PiPillBold />} onClick={() => openMed()}>บันทึกการให้ยา</Button>
           <Button icon={<PiThermometerBold />} onClick={() => openPain()}>ประเมินความปวด</Button>
@@ -911,6 +1080,7 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
   const { tab, shift } = pos;
   const key = pos.date;
   const setTab = (t: 'io' | 'daily') => onPos({ ...pos, tab: t });
+  const [bodyForm] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const [ioForm] = Form.useForm();
   const [dayForm] = Form.useForm();
@@ -920,6 +1090,8 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
   /* รายการที่ลงไว้ในใบนี้ เรียงตามวัน/เวร — กดเพื่อเปิดมาแก้ */
   const ioDone = weekDays.flatMap(d => SHIFTS.filter(s => hasIo(d, s)).map(s => ({ d, s })));
   const dailyDone = weekDays.filter(hasDaily);
+  const hasBody = (d: string) => sheet.daily.some(x => x.record_date === d && (x.weight_kg !== null || x.height_cm !== null || !!x.diet));
+  const bodyDone = weekDays.filter(hasBody);
 
   /* เปลี่ยนวันหรือเวร = ดึงค่าที่บันทึกไว้แล้วมาให้แก้ ไม่ใช่เริ่มว่างแล้วบันทึกทับ */
   useEffect(() => {
@@ -930,8 +1102,12 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
   useEffect(() => {
     const r = sheet.daily.find(x => x.record_date === key);
     dayForm.resetFields();
-    if (r) dayForm.setFieldsValue(r);
-  }, [key, sheet, dayForm]);
+    bodyForm.resetFields();
+    if (r) {
+      dayForm.setFieldsValue(r);
+      bodyForm.setFieldsValue({ weight_kg: r.weight_kg, height_cm: r.height_cm, diet: r.diet });
+    }
+  }, [key, sheet, dayForm, bodyForm]);
 
   const ward = { ward_code: patient?.ward ?? null, ward_name: patient?.wardName ?? patient?.ward_name ?? null };
   const save = async () => {
@@ -941,8 +1117,21 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
         const v = await ioForm.validateFields();
         await axios.put('/api/v1/nursing-records/graphic/shift', { an, record_date: key, shift, ...ward, ...v }, { headers: authHeaders() });
       } else {
-        const v = await dayForm.validateFields();
-        await axios.put('/api/v1/nursing-records/graphic/daily', { an, record_date: key, ...ward, ...v, is_operation_day: !!v.is_operation_day }, { headers: authHeaders() });
+        /* สองฟอร์มเขียนแถวรายวันแถวเดียวกัน (backend บันทึกทับทั้งแถว) — ส่งค่าเดิมของอีกฟอร์มไปด้วย ไม่ให้หาย */
+        const r = sheet.daily.find(x => x.record_date === key);
+        const keepDaily = {
+          stool_count: r?.stool_count ?? null, urine_count: r?.urine_count ?? null, patient_type: r?.patient_type ?? null,
+          is_operation_day: !!r?.is_operation_day, note: r?.note ?? null,
+        };
+        const keepBody = { weight_kg: r?.weight_kg ?? null, height_cm: r?.height_cm ?? null, diet: r?.diet ?? null };
+        let v: Record<string, unknown>;
+        if (tab === 'body') {
+          v = { ...keepDaily, ...(await bodyForm.validateFields()) };
+        } else {
+          const d = await dayForm.validateFields();
+          v = { ...d, ...keepBody, is_operation_day: !!d.is_operation_day };
+        }
+        await axios.put('/api/v1/nursing-records/graphic/daily', { an, record_date: key, ...ward, ...v }, { headers: authHeaders() });
       }
       message.success('บันทึกแล้ว');
       onSaved();
@@ -962,7 +1151,7 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
   const existing = tab === 'io'
     ? sheet.shifts.find(x => x.record_date === key && x.shift === shift)
     : sheet.daily.find(x => x.record_date === key);
-  const title = `${existing ? 'แก้ไข' : 'บันทึก'}${tab === 'io' ? ` I/O ${beShort(dayjs(key))} เวร${shift}` : `ข้อมูลรายวัน ${beShort(dayjs(key))}`}`;
+  const title = `${existing ? 'แก้ไข' : 'บันทึก'}${tab === 'io' ? ` I/O ${beShort(dayjs(key))} เวร${shift}` : tab === 'body' ? ` Wt/Ht/Diet ${beShort(dayjs(key))}` : `ข้อมูลรายวัน ${beShort(dayjs(key))}`}`;
 
   return (
     <Drawer open={open} onClose={onClose} title={title} size={420} forceRender
@@ -973,12 +1162,15 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
         .shift-seg .ant-segmented-item { padding: 0 2px; }
         .shift-seg .ant-segmented-item-label { padding-inline: 0; }
       `}</style>
-      <Segmented block value={tab} onChange={v => setTab(v as 'io' | 'daily')} className="mb-3"
-        options={[{ value: 'io', label: 'I/O รายเวร' }, { value: 'daily', label: 'ข้อมูลรายวัน' }]} />
+      {/* Wt/Ht/Diet เป็นฟอร์มแยก ไม่มีแถบสลับไป I/O */}
+      {tab !== 'body' && (
+        <Segmented block value={tab} onChange={v => setTab(v as 'io' | 'daily')} className="mb-3"
+          options={[{ value: 'io', label: 'I/O รายเวร' }, { value: 'daily', label: 'ข้อมูลรายวัน' }]} />
+      )}
       <div className="flex flex-col gap-2 mb-3">
         <Select className="w-full" value={key} onChange={v => onPos({ ...pos, date: v })}
           options={weekDays.map(d => {
-            const done = tab === 'io' ? SHIFTS.filter(s => hasIo(d, s)).length : (hasDaily(d) ? 1 : 0);
+            const done = tab === 'io' ? SHIFTS.filter(s => hasIo(d, s)).length : ((tab === 'body' ? hasBody(d) : hasDaily(d)) ? 1 : 0);
             return { value: d, label: `${beShort(dayjs(d))} (${dayjs(d).format('ddd')})${done ? (tab === 'io' ? ` · ลงแล้ว ${done}/3 เวร` : ' · ลงแล้ว') : ''}` };
           })} />
         {tab === 'io' && (
@@ -1005,8 +1197,8 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
       {/* ที่ลงไว้แล้วในใบนี้ — กดเพื่อเปิดค่ามาแก้ */}
       <div className="mb-3 rounded-md border border-gray-200 bg-gray-50 p-2">
         <div className="text-xs font-semibold text-gray-600 mb-1">ที่ลงไว้แล้วในใบนี้ (กดเพื่อแก้)</div>
-        {(tab === 'io' ? ioDone.length : dailyDone.length) === 0 ? (
-          <div className="text-xs text-gray-500">ยังไม่มี{tab === 'io' ? ' I/O' : 'ข้อมูลรายวัน'}ในสัปดาห์นี้</div>
+        {(tab === 'io' ? ioDone.length : tab === 'body' ? bodyDone.length : dailyDone.length) === 0 ? (
+          <div className="text-xs text-gray-500">ยังไม่มี{tab === 'io' ? ' I/O' : tab === 'body' ? ' Wt/Ht/Diet' : 'ข้อมูลรายวัน'}ในสัปดาห์นี้</div>
         ) : (
           <div className="flex flex-wrap gap-1">
             {tab === 'io'
@@ -1018,7 +1210,7 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
                   {`${beShort(dayjs(d))} ${s}`}
                 </Button>
               ))
-              : dailyDone.map(d => (
+              : (tab === 'body' ? bodyDone : dailyDone).map(d => (
                 <Button key={d} size="small" type={d === key ? 'primary' : 'default'}
                   onClick={() => onPos({ ...pos, date: d })}>{beShort(dayjs(d))}</Button>
               ))}
@@ -1061,14 +1253,20 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
           <div className="grid grid-cols-2 gap-2">
             <Form.Item name="stool_count" label="Stool (ครั้ง)" className="mb-2!"><InputNumber min={0} max={50} className="w-full!" /></Form.Item>
             <Form.Item name="urine_count" label="Urine (ครั้ง)" className="mb-2!"><InputNumber min={0} max={50} className="w-full!" /></Form.Item>
-            <Form.Item name="weight_kg" label="น้ำหนัก (kg)" className="mb-2!"><InputNumber min={0} max={400} step={0.1} className="w-full!" /></Form.Item>
-            <Form.Item name="height_cm" label="ส่วนสูง (cm)" className="mb-2!"><InputNumber min={0} max={250} className="w-full!" /></Form.Item>
           </div>
-          <Form.Item name="diet" label="อาหาร (Diet)" className="mb-2!"><Input maxLength={100} placeholder="เช่น อ่อน, BD 1500 kcal, NPO" /></Form.Item>
           <Form.Item name="is_operation_day" valuePropName="checked" className="mb-2!">
             <Checkbox>วันนี้ผ่าตัด (ใช้นับ Day after operation)</Checkbox>
           </Form.Item>
           <Form.Item name="note" label="หมายเหตุ" className="mb-2!"><Input maxLength={200} /></Form.Item>
+        </Form>
+      </div>
+      <div hidden={tab !== 'body'}>
+        <Form form={bodyForm} layout="vertical" size="middle">
+          <div className="grid grid-cols-2 gap-2">
+            <Form.Item name="weight_kg" label="น้ำหนัก (kg)" className="mb-2!"><InputNumber min={0} max={400} step={0.1} className="w-full!" /></Form.Item>
+            <Form.Item name="height_cm" label="ส่วนสูง (cm)" className="mb-2!"><InputNumber min={0} max={250} className="w-full!" /></Form.Item>
+          </div>
+          <Form.Item name="diet" label="อาหาร (Diet)" className="mb-2!"><Input maxLength={100} placeholder="เช่น อ่อน, BD 1500 kcal, NPO" /></Form.Item>
         </Form>
       </div>
     </Drawer>

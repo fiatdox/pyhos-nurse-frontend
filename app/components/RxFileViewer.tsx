@@ -5,6 +5,7 @@ import { Alert, Button, Empty, Segmented } from 'antd';
 import { BlockSkeleton } from '@/app/components/Skeletons';
 import { PiClockCounterClockwiseBold } from 'react-icons/pi';
 import { purgedMessage } from '../lib/rxRetention';
+import { isStampedName, stampLines, stampedPages } from '../lib/rxStamp';
 import {
     PiMagnifyingGlassPlusBold, PiMagnifyingGlassMinusBold, PiArrowClockwiseBold, PiPrinterBold,
 } from 'react-icons/pi';
@@ -38,19 +39,11 @@ interface Props {
     tubeFeed?: boolean;
 }
 
-/**
- * ตราประทับสีแดงบนเอกสาร: "สแกน" เสมอ และ "NG Tube" ถ้าใบให้ยาทางสายยาง
- * บอกว่าเป็นสำเนาจากไฟล์ที่หออัปโหลด ไม่ใช่ใบต้นฉบับ (กันจ่ายซ้ำถ้าใบกระดาษตามมาอีก)
- * วาดทับตอนแสดงและตอนพิมพ์ ไม่แก้ไฟล์ที่เก็บไว้ ไฟล์ต้นฉบับจึงยังตรงกับ sha256 เดิม
- * สีแดงตายตัว ไม่เปลี่ยนตามโหมดมืด เพราะวางบนกระดาษสีขาวเสมอ
- */
-const stampLines = (tubeFeed?: boolean) => (tubeFeed ? ['สแกน', 'NG Tube'] : ['สแกน']);
-const STAMP_CSS = 'border:3px solid #dc2626;color:#dc2626;background:rgba(255,255,255,.88);'
-    + 'border-radius:6px;padding:2px 12px;font-weight:700;font-size:20px;line-height:1.3;text-align:center';
-const STAMP_STYLE = {
-    border: '3px solid #dc2626', color: '#dc2626', background: 'rgba(255,255,255,.88)',
-    borderRadius: 6, padding: '2px 12px', fontWeight: 700, fontSize: 20, lineHeight: 1.3, textAlign: 'center',
-} as const;
+/*
+  ตราประทับ "สแกน" / "NG Tube" อยู่ในไฟล์แล้วตั้งแต่หอกดส่ง (lib/rxStamp · ชื่อไฟล์ลงท้าย .stamped.jpg)
+  ใบเก่าที่ส่งก่อนมีการประทับตอนส่ง ตัวดูไฟล์วาดตราลงบนเนื้อเอกสารให้ตอนแสดง (ไม่ใช่กล่องลอยทับกล่องดูไฟล์)
+  PDF ถูกวาดเป็นภาพทีละหน้า ซูม หมุน และพิมพ์ได้เหมือนภาพ
+*/
 
 const authHeaders = (): Record<string, string> => {
     const token = document.cookie.split('; ').find(r => r.startsWith('token='))?.split('=')[1];
@@ -68,24 +61,27 @@ export default function RxFileViewer({ orderId, files, className = '', retention
       ทางที่ง่ายกว่าคือให้ปลายทางรับ token จาก cookie แต่นั่นเท่ากับเปิดให้หน้าเว็บอื่น
       ฝัง <img> ชี้มาที่ไฟล์ผู้ป่วยแล้วได้ภาพไปเลย เพราะเบราว์เซอร์แนบ cookie ไปเองทุกครั้ง
     */
-    const [src, setSrc] = useState('');
+    /* ภาพที่ประทับตราแล้ว หน้าละหนึ่ง (ไฟล์ภาพมีหน้าเดียว PDF มีได้หลายหน้า) */
+    const [pages, setPages] = useState<string[]>([]);
+    const src = pages[0] ?? '';
     const [err, setErr] = useState('');
     /* ไฟล์ถูกลบตามกำหนด แยกจากข้อผิดพลาด เพราะไม่ใช่ความผิดพลาด และ "ลองอีกครั้ง" ไม่ช่วยอะไร */
     const [gone, setGone] = useState('');
     const [loading, setLoading] = useState(false);
-    const blobRef = useRef('');
+    const blobRef = useRef<string[]>([]);
     /* นับลำดับคำขอ กันภาพของหน้าที่กดไว้ก่อนมาถึงช้ากว่าแล้วทับหน้าที่กำลังดูอยู่ */
     const reqRef = useRef(0);
 
     /* คืนหน่วยความจำของ object URL ภาพสแกนใบละ ~200KB ถ้าไม่คืนจะค้างสะสมทั้งเวร */
     const release = useCallback(() => {
-        if (blobRef.current) { URL.revokeObjectURL(blobRef.current); blobRef.current = ''; }
+        for (const u of blobRef.current) URL.revokeObjectURL(u);
+        blobRef.current = [];
     }, []);
 
     const load = useCallback(async (file?: RxFile) => {
         const my = ++reqRef.current;
         release();
-        setSrc('');
+        setPages([]);
         setErr('');
         setGone('');
         if (!file) return;
@@ -106,17 +102,20 @@ export default function RxFileViewer({ orderId, files, className = '', retention
                     ? 'หมดเวลาเข้าใช้งาน กรุณาเข้าระบบใหม่'
                     : `เปิดไฟล์ไม่สำเร็จ (${res.status})`);
             }
-            const url = URL.createObjectURL(await res.blob());
+            /* ไฟล์ที่ประทับตราแล้วตอนส่ง ไม่วาดซ้ำ (lines ว่าง) */
+            const urls = await stampedPages(await res.blob(), file.mime_type === 'application/pdf',
+                isStampedName(file.original_name) ? [] : stampLines(tubeFeed), () => my !== reqRef.current);
             /* มีคำขอใหม่แซงมาแล้ว ทิ้งของรอบนี้ทันที ไม่งั้นหน่วยความจำรั่วเงียบ ๆ */
-            if (my !== reqRef.current) { URL.revokeObjectURL(url); return; }
-            blobRef.current = url;
-            setSrc(url);
+            if (my !== reqRef.current) { for (const u of urls) URL.revokeObjectURL(u); return; }
+            if (urls.length === 0) throw new Error('เปิดไฟล์ไม่สำเร็จ (ไม่มีหน้าเอกสาร)');
+            blobRef.current = urls;
+            setPages(urls);
         } catch (e) {
             if (my === reqRef.current) setErr(e instanceof Error ? e.message : 'เปิดไฟล์ไม่สำเร็จ');
         } finally {
             if (my === reqRef.current) setLoading(false);
         }
-    }, [orderId, release, retentionDays]);
+    }, [orderId, release, retentionDays, tubeFeed]);
 
     /* เปลี่ยนใบหรือได้รายการไฟล์มาแล้ว ให้เปิดหน้าแรกทันที ไม่ต้องรอให้กดอะไรอีก */
     useEffect(() => {
@@ -128,10 +127,9 @@ export default function RxFileViewer({ orderId, files, className = '', retention
     }, [orderId, files, load, release]);
 
     const current = files[idx];
-    const isPdf = current?.mime_type === 'application/pdf';
 
     /**
-     * พิมพ์ภาพที่กำลังดูอยู่
+     * พิมพ์เอกสารที่กำลังดูอยู่ (ทุกหน้า หน้าละแผ่น) — ตราประทับอยู่ในภาพแล้ว ไม่ต้องวาดเพิ่ม
      *
      * ใช้ iframe ซ่อนไว้ ไม่เปิดหน้าต่างใหม่ เพราะตัวกันป๊อปอัปของเบราว์เซอร์
      * จะบล็อกหน้าต่างที่เปิดจากปุ่มเงียบ ๆ แล้วคนกดจะคิดว่าเครื่องพิมพ์เสีย
@@ -142,8 +140,8 @@ export default function RxFileViewer({ orderId, files, className = '', retention
      * พิมพ์ตามมุมที่หมุนไว้ แต่ไม่พิมพ์ตามระดับซูม
      * ซูมมีไว้ดูรายละเอียดบนจอ ส่วนกระดาษมีขนาดตายตัวอยู่แล้ว ย่อให้พอดีหน้าเสมอ
      */
-    const printImage = useCallback(() => {
-        if (!src || isPdf) return;
+    const printPages = useCallback(() => {
+        if (pages.length === 0) return;
 
         const frame = document.createElement('iframe');
         frame.setAttribute('aria-hidden', 'true');
@@ -158,40 +156,37 @@ export default function RxFileViewer({ orderId, files, className = '', retention
         const style = doc.createElement('style');
         style.textContent = `
             @page { margin: 8mm; }
-            html, body { margin: 0; height: 100%; }
-            body { display: grid; place-items: center; }
+            html, body { margin: 0; }
+            .pg { height: 100vh; display: grid; place-items: center; break-after: page; }
+            .pg:last-child { break-after: auto; }
             img {
                 max-width: ${turned ? '100vh' : '100%'};
-                max-height: ${turned ? '100vw' : '100%'};
+                max-height: ${turned ? '100vw' : '100vh'};
                 transform: rotate(${rotate}deg);
             }
         `;
         doc.head.appendChild(style);
         doc.title = current?.original_name || 'ใบสั่งยา';
 
-        const img = doc.createElement('img');
-        img.alt = '';
+        let left = pages.length;
         const go = () => {
             frame.contentWindow?.focus();
             frame.contentWindow?.print();
             /* รอให้กล่องพิมพ์อ่านเนื้อหาเสร็จก่อนค่อยถอด iframe ทิ้ง ถอดเร็วไปจะได้หน้าว่าง */
             setTimeout(() => frame.remove(), 2000);
         };
-        img.onload = go;
-        img.onerror = () => frame.remove();
-        img.src = src;
-        doc.body.appendChild(img);
-
-        /* ตราประทับมุมซ้ายบนของกระดาษ ไม่หมุนตามภาพ · print-color-adjust ให้พิมพ์สีแดงแม้ปิดพิมพ์พื้นหลัง */
-        const stamp = doc.createElement('div');
-        stamp.style.cssText = `position:fixed;top:0;left:0;${STAMP_CSS};print-color-adjust:exact;-webkit-print-color-adjust:exact`;
-        for (const line of stampLines(tubeFeed)) {
-            const d = doc.createElement('div');
-            d.textContent = line;
-            stamp.appendChild(d);
+        for (const url of pages) {
+            const box = doc.createElement('div');
+            box.className = 'pg';
+            const img = doc.createElement('img');
+            img.alt = '';
+            img.onload = () => { if (--left === 0) go(); };
+            img.onerror = () => frame.remove();
+            img.src = url;
+            box.appendChild(img);
+            doc.body.appendChild(box);
         }
-        doc.body.appendChild(stamp);
-    }, [src, rotate, isPdf, current, tubeFeed]);
+    }, [pages, rotate, current]);
 
     return (
         <div className={`flex flex-col bg-slate-100 dark:bg-[#1f1f1f] ${className}`}>
@@ -215,13 +210,9 @@ export default function RxFileViewer({ orderId, files, className = '', retention
                         onClick={() => setZoom(z => Math.min(4, z + 0.25))} />
                     <Button size="small" icon={<PiArrowClockwiseBold />}
                         onClick={() => setRotate(r => (r + 90) % 360)} />
-                    {/*
-                      ปุ่มพิมพ์มีเฉพาะไฟล์ภาพ
-                      PDF ไม่ต้องมี เพราะตัวอ่าน PDF ของเบราว์เซอร์มีปุ่มพิมพ์ของตัวเองอยู่แล้ว
-                      ใส่เพิ่มจะกลายเป็นปุ่มพิมพ์สองปุ่มที่ทำงานคนละแบบในกรอบเดียวกัน
-                    */}
-                    {!isPdf && src && !err && !gone && (
-                        <Button size="small" icon={<PiPrinterBold />} onClick={printImage}>
+                    {/* พิมพ์ได้ทั้งภาพและ PDF (PDF ถูกวาดเป็นภาพพร้อมตราแล้ว ไม่ได้ใช้ตัวอ่าน PDF ของเบราว์เซอร์) */}
+                    {src && !err && !gone && (
+                        <Button size="small" icon={<PiPrinterBold />} onClick={printPages}>
                             พิมพ์
                         </Button>
                     )}
@@ -229,13 +220,6 @@ export default function RxFileViewer({ orderId, files, className = '', retention
             </div>
 
             <div className="relative flex-1 min-h-0 flex flex-col">
-            {/* ตราประทับลอยมุมซ้ายบน ไม่ซูม/หมุนตามภาพ และไม่บังการเลื่อนดูภาพ */}
-            {src && !err && !gone && (
-                <div aria-label={stampLines(tubeFeed).join(' ')} style={STAMP_STYLE}
-                    className="pointer-events-none absolute top-3 left-6 z-10 shadow">
-                    {stampLines(tubeFeed).map(l => <div key={l}>{l}</div>)}
-                </div>
-            )}
             <div className="flex-1 overflow-auto p-3">
                 {/*
                   ยังไม่มีภาพและยังไม่มีข้อผิดพลาด = กำลังจะโหลด ต้องนับเป็นช่วงรอด้วย
@@ -268,22 +252,23 @@ export default function RxFileViewer({ orderId, files, className = '', retention
                             action={<Button size="small" onClick={() => void load(current)}>ลองอีกครั้ง</Button>}
                         />
                     </div>
-                ) : current.mime_type === 'application/pdf' ? (
-                    /* PDF ให้เบราว์เซอร์เปิดเอง ไม่ต้องโหลดตัวอ่านเพิ่ม ปุ่มซูม/หมุนจึงใช้กับภาพเท่านั้น */
-                    <iframe src={src} className="w-full h-full border-0 bg-white" title="ใบสั่งยา" />
                 ) : (
-                    <div className="grid place-items-center min-h-full">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                            src={src}
-                            alt={`ใบสั่งยา หน้า ${current.file_no}`}
-                            style={{
-                                transform: `scale(${zoom}) rotate(${rotate}deg)`,
-                                transformOrigin: 'center',
-                                transition: 'transform .15s',
-                            }}
-                            className="max-w-full bg-white shadow"
-                        />
+                    /* ทุกหน้าเป็นภาพที่ประทับตราแล้ว (PDF หลายหน้าเรียงลงมา) ซูม/หมุนได้ทั้งภาพและ PDF */
+                    <div className="flex flex-col items-center gap-4 min-h-full justify-center">
+                        {pages.map((url, i) => (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                                key={url}
+                                src={url}
+                                alt={`ใบสั่งยา ไฟล์ ${current.file_no}${pages.length > 1 ? ` หน้า ${i + 1}` : ''} (ประทับตรา ${stampLines(tubeFeed).join(' ')})`}
+                                style={{
+                                    transform: `scale(${zoom}) rotate(${rotate}deg)`,
+                                    transformOrigin: 'center',
+                                    transition: 'transform .15s',
+                                }}
+                                className="max-w-full bg-white shadow"
+                            />
+                        ))}
                     </div>
                 )}
             </div>

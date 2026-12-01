@@ -58,3 +58,19 @@ export const SLOT_STATE: Record<SlotState, { label: string; color: string; bg: s
     due: { label: 'ถึงเวลา', color: '#1c5cab', bg: '#e3eefc' },
     upcoming: { label: 'ยังไม่ถึง', color: '#6e6d68', bg: '#ffffff' },
 };
+
+/**
+ * เดาว่าเป็นยาปฏิชีวนะจากชื่อ (ใช้ตั้งกลุ่มยาให้ก่อน พยาบาลเปลี่ยนเองได้)
+ * ดูเฉพาะคำแรกของชื่อ เพราะ "amp" ที่อยู่หลังชื่อยาคือหน่วยหลอด (ampule) ไม่ใช่ ampicillin
+ */
+const ABX_RE = /^(amp(i|icillin)?|amox|augmentin|clox|diclox|penicillin|pen[- ]?g|piperacillin|tazocin|unasyn|sulbactam|cef|ceph|meropenem|imipenem|ertapenem|doripenem|vanco|teicoplanin|genta|amikacin|netilmicin|tobramycin|strepto|azithro|clarithro|erythro|roxithro|cipro|levoflox|moxiflox|oflox|norflox|metronidazole|flagyl|clinda|doxy|tetracycline|tigecycline|minocycline|co-?trimoxazole|bactrim|sulfamethoxazole|colistin|fosfomycin|linezolid|nitrofurantoin|rifampicin|chloramphenicol)/i;
+export const isAntibioticName = (...names: (string | null | undefined)[]) =>
+  names.some(n => !!n && ABX_RE.test(n.trim()));
+
+/** วันที่ของ course ยา: วันเริ่ม = D1 (นับตามวันปฏิทิน) */
+export const courseDay = (courseStart: string, day: string | Date | { valueOf(): number }) => {
+  const s = new Date(courseStart.slice(0, 10) + 'T00:00:00');
+  const d = new Date(typeof day === 'string' ? day.slice(0, 10) + 'T00:00:00' : (day as Date).valueOf());
+  d.setHours(0, 0, 0, 0);
+  return Math.round((d.getTime() - s.getTime()) / 86400000) + 1;
+};

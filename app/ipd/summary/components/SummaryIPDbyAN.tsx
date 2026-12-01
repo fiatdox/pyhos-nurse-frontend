@@ -1469,7 +1469,7 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
             || sheet.shifts.length || sheet.daily.length || (sheet.falls ?? []).length;
           if (i > 0 && !has) continue;
           const png = await renderGraphicSheetPng({
-            sheet, start: st, admitDate: admitDay,
+            sheet, start: st, admitDate: admitDay && admitRaw ? dayjs(admitRaw) : null,
             patient: patientRow ? { hn: patientRow.hn, ptname: patientRow.ptname, bedno: patientRow.bedno, ward: patientRow.ward, ward_name: patientRow.ward_name, regdate: patientRow.regdate } : null,
           });
           out.push({ start: st.format('YYYY-MM-DD'), ...png });

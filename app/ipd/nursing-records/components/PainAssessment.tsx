@@ -1,17 +1,16 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, Form, Select, DatePicker, Button, Row, Col, Tag, Table, Popconfirm, Tabs, Segmented, Radio, Alert } from 'antd';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { Card, Form, Select, DatePicker, Button, Tag, Popconfirm, Segmented, Alert, Collapse } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
-import type { ColumnsType } from 'antd/es/table';
 import Input from 'antd/es/input';
 import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
-import { VscSave, VscTrash } from 'react-icons/vsc';
-import { PiHeartbeatBold, PiListBulletsBold, PiChartLineUpBold, PiPencilSimpleBold, PiPlusBold } from 'react-icons/pi';
+import { VscSave, VscTrash, VscCheck } from 'react-icons/vsc';
+import { PiHeartbeatBold, PiPillBold, PiPencilSimpleBold, PiPlusBold, PiChatCircleTextBold, PiEyeBold } from 'react-icons/pi';
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -99,6 +98,7 @@ const CPOT_AIRWAY = {
   },
 } as const;
 const cpotLevel = (total: number) => (total <= 2 ? 'mild' : total <= 5 ? 'moderate' : 'severe');
+const CPOT_SHORT: Record<string, string> = { mild: 'ปวดเล็กน้อย', moderate: 'ปวดปานกลาง', severe: 'ปวดมาก' };
 const cpotLevelLabel: Record<string, string> = {
   mild: 'ปวดเล็กน้อย (CPOT 0-2 · mild)',
   moderate: 'ปวดปานกลาง (CPOT 3-5 · moderate) ต้องได้รับการจัดการ',
@@ -166,7 +166,72 @@ const painLocations = [
   'ขาซ้าย', 'ขาขวา', 'ข้อเข่า', 'สะโพก', 'แผลผ่าตัด', 'อื่นๆ',
 ];
 
-const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
+/* เครื่องมือประเมินแยกสองกลุ่ม: ผู้ป่วยบอกคะแนนเองได้ / บอกเองไม่ได้ (สังเกตพฤติกรรม) */
+const SELF_TOOLS = [
+  { value: 'NRS', label: 'NRS 0-10', hint: 'Numeric Rating Scale — ให้ผู้ป่วยบอกตัวเลข 0-10' },
+  { value: 'Wong-Baker', label: 'Face scale', hint: 'Wong-Baker FACES — ให้ผู้ป่วยชี้ภาพใบหน้า (เด็ก ผู้สูงอายุ สื่อสารตัวเลขยาก)' },
+  { value: 'VAS', label: 'VAS', hint: 'Visual Analog Scale — ให้ผู้ป่วยชี้บนเส้น 0-10' },
+];
+const OBS_TOOLS = [
+  { value: 'CPOT', label: 'CPOT 0-8', hint: 'Critical-Care Pain Observation Tool — ผู้ป่วยวิกฤต/ใส่ท่อช่วยหายใจ ประเมินจากพฤติกรรม 4 ด้าน' },
+  { value: 'BPS', label: 'BPS', hint: 'Behavioral Pain Scale — ผู้ป่วยใส่เครื่องช่วยหายใจ' },
+  { value: 'FLACC', label: 'FLACC', hint: 'FLACC — เด็กเล็กที่ยังบอกความปวดไม่ได้' },
+];
+
+/** การ์ดหัวข้อ (แบบเดียวกับหน้าบันทึกสัญญาณชีพ) */
+function PainSection({ title, accent, children, extra }: { title: React.ReactNode; accent: string; children: React.ReactNode; extra?: React.ReactNode }) {
+  return (
+    <Card size="small" className="shadow-sm rounded-xl border mb-3" style={{ borderColor: `${accent}40` }}
+      styles={{ header: { background: `linear-gradient(90deg, ${accent}33, ${accent}14)`, borderBottom: `1px solid ${accent}59`, minHeight: 38 } }}
+      title={<span className="font-bold text-[13px]" style={{ color: accent }}>{title}</span>} extra={extra}>
+      {children}
+    </Card>
+  );
+}
+
+/** เลือกกลุ่มเครื่องมือด้วยปุ่มใหญ่ — เลือกกลุ่มแล้วตั้งเครื่องมือแรกของกลุ่มให้ (ถ้าเครื่องมือเดิมไม่อยู่ในกลุ่มนั้น) */
+function ToolGroupPicker({ value, onChange }: { value?: string; onChange: (tool: string) => void }) {
+  const obs = OBS_TOOLS.some(t => t.value === value);
+  const opts = [
+    { key: 'self', sel: !obs, title: 'บอกคะแนนเองได้', sub: 'Self report (เชื่อถือได้มากกว่า)', icon: <PiChatCircleTextBold />, first: 'NRS', on: 'bg-rose-600 border-rose-600 text-white shadow-md', hover: 'hover:border-rose-400' },
+    { key: 'obs', sel: obs, title: 'บอกเองไม่ได้', sub: 'สังเกตพฤติกรรม', icon: <PiEyeBold />, first: 'CPOT', on: 'bg-violet-600 border-violet-600 text-white shadow-md', hover: 'hover:border-violet-400' },
+  ];
+  return (
+    <div role="radiogroup" aria-label="กลุ่มเครื่องมือประเมิน" className="grid grid-cols-2 gap-2">
+      {opts.map(o => (
+        <button key={o.key} type="button" role="radio" aria-checked={o.sel} onClick={() => !o.sel && onChange(o.first)}
+          className={`relative flex items-center gap-2 rounded-xl border-2 px-3 py-2 text-left transition-colors cursor-pointer ${o.sel ? o.on : `bg-white border-gray-200 text-gray-500 ${o.hover}`}`}>
+          <span className={`text-2xl shrink-0 ${o.sel ? '' : 'opacity-60'}`}>{o.icon}</span>
+          <span className="leading-tight min-w-0">
+            <span className="block font-bold text-sm">{o.title}</span>
+            <span className={`block text-[11px] ${o.sel ? 'text-white/85' : 'text-gray-400'}`}>{o.sub}</span>
+          </span>
+          {o.sel && <VscCheck className="absolute top-1.5 right-1.5 text-base" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** ตัวเลือกคะแนน CPOT ด้านละ 0-2 เป็นแถบกดได้ทั้งแถว (เดิมเป็น radio เล็ก กดยากบนแท็บเล็ต) */
+function CpotChoice({ levels, value, onChange }: { levels: readonly string[]; value?: number; onChange?: (v: number) => void }) {
+  return (
+    <div role="radiogroup" className="flex flex-col gap-1">
+      {levels.map((t, i) => {
+        const sel = value === i;
+        return (
+          <button key={i} type="button" role="radio" aria-checked={sel} onClick={() => onChange?.(i)}
+            className={`flex items-start gap-2 rounded-lg border px-2 py-1.5 text-left text-[13px] leading-snug transition-colors cursor-pointer ${
+              sel ? 'bg-rose-50 border-rose-500 text-rose-900 ring-1 ring-rose-500' : 'bg-white border-gray-200 text-gray-700 hover:border-rose-300'}`}>
+            <span className={`shrink-0 w-6 h-6 rounded-full flex items-center justify-center font-bold text-sm ${sel ? 'bg-rose-600 text-white' : 'bg-gray-100 text-gray-500'}`}>{i}</span>
+            <span className="pt-0.5">{t}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 
 /** ค่าที่ Form ส่งกลับมาตอน submit */
 interface PainFormValues {
@@ -197,7 +262,8 @@ const sameSlot = (a: Dayjs, b: Dayjs) => a.isSame(b, 'day') && Math.floor(a.hour
  */
 const toFormValues = (rec: PainRecord | null, at: Dayjs, withShift: boolean, tool = 'NRS'): PainFormValues => ({
   record_datetime: rec ? dayjs(rec.record_datetime) : at,
-  shift: rec ? (rec.shift ?? shiftOfTime(dayjs(rec.record_datetime))) : (withShift ? shiftOfTime(at) : undefined),
+  /* ตั้งเวรตามเวลาเสมอ — ตัวเลือกเวรเป็นปุ่มกด ถ้าว่างไว้ antd จะแสดงปุ่มแรก (ดึก) เหมือนถูกเลือก ทำให้เข้าใจผิด */
+  shift: rec ? (rec.shift ?? shiftOfTime(dayjs(rec.record_datetime))) : shiftOfTime(at),
   assessment_tool: rec?.assessment_tool ?? tool,
   pain_score: rec && rec.assessment_tool !== 'CPOT' ? rec.pain_score : 0,
   cpot: {
@@ -216,6 +282,250 @@ const toFormValues = (rec: PainRecord | null, at: Dayjs, withShift: boolean, too
   nurse_name: rec?.nurse_name || defaultNurse(),
 });
 
+/* ───────────────────── แผงขวา: ภาพรวมเพื่อใช้ตัดสินใจ ───────────────────── */
+
+/** ระดับที่ต้องจัดการและประเมินซ้ำ: self report ≥4 · CPOT ≥3 */
+const needsAction = (r: PainRecord) => (r.assessment_tool === 'CPOT' ? r.pain_score >= 3 : r.pain_score >= 4);
+/** ประเมินซ้ำหลังจัดการภายใน 60 นาที (ยาฉีด 15-30 นาที ยากิน 30-60 นาที) */
+const REASSESS_MIN = 60;
+/** ประเมินความปวดตามรอบปกติทุก 4 ชั่วโมง (ตรงกับช่องของฟอร์มปรอท) */
+const ROUTINE_H = 4;
+/** "30 นาที" / "1 ชม." → นาที (อ่านไม่ออก = null) */
+const minutesOf = (s?: string | null) => {
+  if (!s) return null;
+  const n = Number((s.match(/\d+(\.\d+)?/) ?? [])[0]);
+  if (!Number.isFinite(n)) return null;
+  return /ชม|ชั่วโมง|hr|hour/i.test(s) ? n * 60 : n;
+};
+const ago = (m: number) => (m < 60 ? `${Math.round(m)} นาที` : m < 60 * 24 ? `${Math.floor(m / 60)} ชม.${Math.round(m % 60) ? ` ${Math.round(m % 60)} นาที` : ''}` : `${Math.floor(m / 1440)} วัน`);
+const LEVEL_SHORT: Record<string, string> = { no_pain: 'ไม่ปวด', mild: 'เล็กน้อย', moderate: 'ปานกลาง', severe: 'มาก', worst: 'มากที่สุด' };
+
+function ScoreChip({ r, score, big }: { r: PainRecord; score?: number; big?: boolean }) {
+  const s = score ?? r.pain_score;
+  const lv = r.assessment_tool === 'CPOT' ? (s <= 2 ? (s === 0 ? 'no_pain' : 'mild') : s <= 5 ? 'moderate' : 'severe') : getPainLevel(s);
+  const c = painScaleColors[lv];
+  return (
+    <span className={`inline-flex items-baseline gap-0.5 rounded-md px-1.5 font-bold ${big ? 'text-2xl py-0.5' : 'text-sm'}`}
+      style={{ background: `${c.bg}66`, color: c.border }}>
+      {s}<span className={`font-normal ${big ? 'text-xs' : 'text-[10px]'} opacity-70`}>/{maxOf(r.assessment_tool)}</span>
+    </span>
+  );
+}
+
+function PainOverview({ records, editingId, onEdit, onDelete, onReassess }: {
+  records: PainRecord[]; editingId?: number;
+  onEdit: (r: PainRecord) => void; onDelete: (id: number) => void; onReassess: (r: PainRecord) => void;
+}) {
+  const [now, setNow] = useState(() => dayjs());
+  useEffect(() => { const t = setInterval(() => setNow(dayjs()), 60_000); return () => clearInterval(t); }, []);
+  const [range, setRange] = useState<24 | 72 | 0>(72);
+
+  const asc = useMemo(() => [...records].sort((a, b) => dayjs(a.record_datetime).valueOf() - dayjs(b.record_datetime).valueOf()), [records]);
+  const latest = asc[asc.length - 1];
+
+  if (!latest) {
+    return (
+      <div className="py-16 text-center text-sm text-gray-500">
+        ยังไม่มีการประเมินความปวดของผู้ป่วยรายนี้
+        <div className="text-xs text-gray-400 mt-1">ประเมินครั้งแรกแล้ว ที่นี่จะบอกว่าต้องประเมินซ้ำเมื่อไร และแนวโน้มความปวดเป็นอย่างไร</div>
+      </div>
+    );
+  }
+
+  /* ── สถานะตอนนี้ ── */
+  const lastAt = dayjs(latest.record_datetime);
+  const sinceMin = now.diff(lastAt, 'minute');
+  // รายการล่าสุดที่ปวดระดับต้องจัดการแต่ยังไม่มีคะแนนประเมินซ้ำ
+  const pending = [...asc].reverse().find(r => needsAction(r) && (r.reassess_score === null || r.reassess_score === undefined));
+  const pendingDue = pending ? dayjs(pending.record_datetime).add(REASSESS_MIN, 'minute') : null;
+  const pendingLate = pendingDue ? now.diff(pendingDue, 'minute') : 0;
+  const nextDue = lastAt.add(ROUTINE_H, 'hour');
+  const nextLate = now.diff(nextDue, 'minute');
+  const day = asc.filter(r => now.diff(dayjs(r.record_datetime), 'hour', true) <= 24);
+  const dayMax = day.length ? day.reduce((m, r) => (r.pain_score / maxOf(r.assessment_tool) > m.pain_score / maxOf(m.assessment_tool) ? r : m)) : null;
+  const dayAction = day.filter(needsAction).length;
+  const dayRelieved = day.filter(r => needsAction(r) && r.reassess_score !== null && r.reassess_score !== undefined && !needsAction({ ...r, pain_score: r.reassess_score }));
+
+  /* ── กราฟ ── */
+  const from = range ? now.subtract(range, 'hour') : dayjs(asc[0].record_datetime).subtract(1, 'hour');
+  const inRange = asc.filter(r => !dayjs(r.record_datetime).isBefore(from));
+  const W = 640, H = 210, L = 30, R = 10, T = 10, B = 26;
+  const span = Math.max(now.diff(from, 'minute'), 60);
+  const xOf = (d: Dayjs) => L + (d.diff(from, 'minute') / span) * (W - L - R);
+  // คะแนนทุกเครื่องมือแปลงเป็นสัดส่วน 0-10 เพื่อวางบนแกนเดียว (CPOT 8 = 10) แต่ป้ายแสดงคะแนนจริง
+  const yOf = (score: number, tool: string) => T + (1 - score / maxOf(tool)) * (H - T - B);
+  const bands = [
+    { from: 0, to: 0.5, c: '#dcfce7' }, { from: 0.5, to: 3.5, c: '#fef9c3' }, { from: 3.5, to: 6.5, c: '#ffedd5' }, { from: 6.5, to: 10, c: '#fee2e2' },
+  ];
+  const yTen = (v: number) => T + (1 - v / 10) * (H - T - B);
+  const ticks: Dayjs[] = [];
+  const stepH = range === 24 ? 4 : range === 72 ? 12 : Math.max(12, Math.ceil(span / 60 / 8 / 12) * 12);
+  for (let t = from.startOf('hour').add(stepH - (from.hour() % stepH), 'hour'); t.isBefore(now); t = t.add(stepH, 'hour')) ticks.push(t);
+
+  /* ── รายการ (ใหม่สุดก่อน) จัดกลุ่มตามวัน ── */
+  const desc = [...asc].reverse();
+  const byDay = new Map<string, PainRecord[]>();
+  for (const r of desc) { const k = dayjs(r.record_datetime).format('YYYY-MM-DD'); byDay.set(k, [...(byDay.get(k) ?? []), r]); }
+
+  return (
+    <div className="p-3 space-y-3">
+      {/* ───── 1. สิ่งที่ต้องทำตอนนี้ ───── */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div className="rounded-xl border border-gray-200 bg-white p-3">
+          <div className="text-[11px] font-semibold text-gray-500">ล่าสุด · {ago(sinceMin)}ที่แล้ว</div>
+          <div className="flex items-center gap-2 mt-1">
+            <ScoreChip r={latest} big />
+            <div className="leading-tight text-xs">
+              <div className="font-semibold text-gray-700">{LEVEL_SHORT[levelOfRecord(latest)]}</div>
+              <div className="text-gray-400">{latest.assessment_tool} · {lastAt.format('DD/MM HH:mm')}</div>
+            </div>
+          </div>
+          {latest.location && <div className="text-[11px] text-gray-500 mt-1 truncate">{latest.location}{latest.character ? ` · ${latest.character}` : ''}</div>}
+        </div>
+
+        <div className={`rounded-xl border p-3 ${pending ? (pendingLate > 0 ? 'border-red-300 bg-red-50' : 'border-amber-300 bg-amber-50') : 'border-emerald-200 bg-emerald-50'}`}>
+          <div className={`text-[11px] font-semibold ${pending ? (pendingLate > 0 ? 'text-red-700' : 'text-amber-700') : 'text-emerald-700'}`}>ประเมินซ้ำหลังจัดการ</div>
+          {pending ? (
+            <>
+              <div className={`text-sm font-bold mt-1 ${pendingLate > 0 ? 'text-red-700' : 'text-amber-800'}`}>
+                {pendingLate > 0 ? `เลยกำหนด ${ago(pendingLate)}` : `ภายใน ${pendingDue!.format('HH:mm')} น. (อีก ${ago(-pendingLate)})`}
+              </div>
+              <div className="text-[11px] text-gray-600">
+                จากรายการ {dayjs(pending.record_datetime).format('DD/MM HH:mm')} คะแนน {pending.pain_score}/{maxOf(pending.assessment_tool)}
+                {pending.intervention ? ` · ${pending.intervention}` : ' · ยังไม่ระบุการจัดการ'}
+              </div>
+              <Button size="small" type="primary" danger={pendingLate > 0} className="mt-1.5" onClick={() => onReassess(pending)}>ลงคะแนนประเมินซ้ำ</Button>
+            </>
+          ) : (
+            <div className="text-sm font-bold text-emerald-700 mt-1">ไม่มีรายการค้าง</div>
+          )}
+        </div>
+
+        <div className={`rounded-xl border p-3 ${nextLate > 0 ? 'border-red-300 bg-red-50' : 'border-gray-200 bg-white'}`}>
+          <div className={`text-[11px] font-semibold ${nextLate > 0 ? 'text-red-700' : 'text-gray-500'}`}>ประเมินรอบถัดไป (ทุก {ROUTINE_H} ชม.)</div>
+          <div className={`text-sm font-bold mt-1 ${nextLate > 0 ? 'text-red-700' : 'text-gray-800'}`}>
+            {nextLate > 0 ? `เลยกำหนด ${ago(nextLate)}` : `${nextDue.format('HH:mm')} น. (อีก ${ago(-nextLate)})`}
+          </div>
+          <div className="text-[11px] text-gray-500 mt-1">
+            24 ชม.: ประเมิน {day.length} ครั้ง · สูงสุด {dayMax ? `${dayMax.pain_score}/${maxOf(dayMax.assessment_tool)}` : '-'}
+            {dayAction > 0 && <> · ต้องจัดการ {dayAction} ครั้ง ทุเลา {dayRelieved.length}</>}
+          </div>
+        </div>
+      </div>
+
+      {/* ───── 2. กราฟ: คะแนน + ผลหลังจัดการ ───── */}
+      <div className="rounded-xl border border-gray-200 bg-white p-3">
+        <div className="flex items-center justify-between mb-1">
+          <div className="text-xs font-bold text-gray-600">คะแนนความปวดและผลหลังจัดการ</div>
+          <Segmented size="small" value={range} onChange={v => setRange(v as 24 | 72 | 0)}
+            options={[{ value: 24, label: '24 ชม.' }, { value: 72, label: '3 วัน' }, { value: 0, label: 'ทั้งหมด' }]} />
+        </div>
+        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label="กราฟคะแนนความปวด">
+          {bands.map(b => <rect key={b.from} x={L} width={W - L - R} y={yTen(b.to)} height={yTen(b.from) - yTen(b.to)} fill={b.c} opacity={0.7} />)}
+          {[0, 4, 7, 10].map(v => (
+            <g key={v}>
+              <line x1={L} x2={W - R} y1={yTen(v)} y2={yTen(v)} stroke="#e5e7eb" strokeWidth={0.6} />
+              <text x={L - 5} y={yTen(v) + 3} fontSize={9} textAnchor="end" fill="#6b7280">{v}</text>
+            </g>
+          ))}
+          {ticks.map(t => (
+            <g key={t.valueOf()}>
+              <line x1={xOf(t)} x2={xOf(t)} y1={T} y2={H - B} stroke="#e5e7eb" strokeWidth={0.6} />
+              <text x={xOf(t)} y={H - B + 12} fontSize={9} textAnchor="middle" fill="#6b7280">{t.format(t.hour() === 0 || stepH >= 24 ? 'DD/MM' : 'HH:mm')}</text>
+              {t.hour() === 0 && stepH < 24 && <text x={xOf(t)} y={H - B + 22} fontSize={8} textAnchor="middle" fill="#9ca3af">00:00</text>}
+            </g>
+          ))}
+          {/* เส้นเชื่อมคะแนนตามเวลา */}
+          <polyline fill="none" stroke="#9ca3af" strokeWidth={1.2}
+            points={inRange.map(r => `${xOf(dayjs(r.record_datetime))},${yOf(r.pain_score, r.assessment_tool)}`).join(' ')} />
+          {inRange.map(r => {
+            const at = dayjs(r.record_datetime);
+            const x = xOf(at), y = yOf(r.pain_score, r.assessment_tool);
+            const c = painScaleColors[levelOfRecord(r)];
+            const hasRe = r.reassess_score !== null && r.reassess_score !== undefined;
+            const reX = hasRe ? xOf(at.add(minutesOf(r.reassess_time) ?? REASSESS_MIN, 'minute')) : 0;
+            const reY = hasRe ? yOf(r.reassess_score!, r.assessment_tool) : 0;
+            return (
+              <g key={r.id} className="cursor-pointer" onClick={() => onEdit(r)}>
+                <title>{`${at.format('DD/MM HH:mm')} · ${r.assessment_tool} ${r.pain_score}/${maxOf(r.assessment_tool)}${r.location ? ` · ${r.location}` : ''}${r.intervention ? `\nจัดการ: ${r.intervention}` : ''}${hasRe ? `\nประเมินซ้ำ ${r.reassess_score}${r.reassess_time ? ` (${r.reassess_time})` : ''}` : needsAction(r) ? '\nยังไม่ได้ประเมินซ้ำ' : ''}\nคลิกเพื่อเปิดดู/แก้`}</title>
+                {hasRe && (
+                  <>
+                    <line x1={x} y1={y} x2={reX} y2={reY} stroke="#2563eb" strokeWidth={1.4} strokeDasharray="3 2" />
+                    <circle cx={reX} cy={reY} r={3.5} fill="#fff" stroke="#2563eb" strokeWidth={1.6} />
+                  </>
+                )}
+                {r.intervention && <rect x={x - 5} y={y - 14} width={10} height={5} rx={2.5} fill="#2563eb" />}
+                {r.assessment_tool === 'CPOT'
+                  ? <path d={`M${x},${y - 5.5} L${x + 5},${y + 3.5} L${x - 5},${y + 3.5} Z`} fill={c.border} stroke="#fff" strokeWidth={1} />
+                  : <circle cx={x} cy={y} r={4.5} fill={c.border} stroke="#fff" strokeWidth={1.2} />}
+                {needsAction(r) && !hasRe && <circle cx={x} cy={y} r={8} fill="none" stroke="#dc2626" strokeWidth={1.2} strokeDasharray="2 2" />}
+                <circle cx={x} cy={y} r={10} fill="transparent" />
+              </g>
+            );
+          })}
+        </svg>
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-gray-500 mt-1">
+          <span><span className="inline-block w-2.5 h-2.5 rounded-full bg-orange-600 align-middle" /> คะแนนที่ประเมิน</span>
+          <span>▲ CPOT (เทียบสัดส่วน 0-8)</span>
+          <span><span className="inline-block w-2.5 h-2.5 rounded-full border-2 border-blue-600 align-middle" /> คะแนนหลังจัดการ (เส้นประ)</span>
+          <span><span className="inline-block w-3 h-1.5 rounded-full bg-blue-600 align-middle" /> มีการจัดการ</span>
+          <span><span className="inline-block w-3 h-3 rounded-full border border-dashed border-red-600 align-middle" /> ยังไม่ได้ประเมินซ้ำ</span>
+          <span>คลิกจุด = เปิดรายการ</span>
+        </div>
+      </div>
+
+      {/* ───── 3. บันทึก (ใหม่สุดก่อน) ───── */}
+      <div className="rounded-xl border border-gray-200 bg-white">
+        <div className="px-3 py-2 text-xs font-bold text-gray-600 border-b border-gray-100">บันทึกการประเมิน ({records.length})</div>
+        <div className="max-h-[calc(100vh-420px)] min-h-40 overflow-y-auto">
+          {[...byDay.entries()].map(([d, rows]) => (
+            <div key={d}>
+              <div className="sticky top-0 z-1 bg-gray-50 px-3 py-1 text-[11px] font-semibold text-gray-500 border-y border-gray-100">
+                {dayjs(d).format('DD/MM/')}{dayjs(d).year() + 543}{dayjs(d).isSame(now, 'day') ? ' · วันนี้' : ''}
+              </div>
+              {rows.map(r => {
+                const hasRe = r.reassess_score !== null && r.reassess_score !== undefined;
+                const delta = hasRe ? r.reassess_score! - r.pain_score : 0;
+                return (
+                  <div key={r.id} className={`group flex items-start gap-2 px-3 py-2 border-b border-gray-50 hover:bg-rose-50/40 ${editingId === r.id ? 'bg-blue-50' : ''}`}>
+                    <div className="w-11 shrink-0 text-xs font-semibold text-gray-700 pt-0.5">
+                      {dayjs(r.record_datetime).format('HH:mm')}
+                      {r.shift && <div className="text-[10px] font-normal text-gray-400">{r.shift}</div>}
+                    </div>
+                    <div className="shrink-0 pt-0.5"><ScoreChip r={r} /></div>
+                    <div className="flex-1 min-w-0 text-xs leading-snug">
+                      <div className="text-gray-700">
+                        <span className="text-gray-400">{r.assessment_tool}</span>
+                        {r.location ? ` · ${r.location}` : ''}{r.character ? ` · ${r.character}` : ''}
+                      </div>
+                      {r.intervention && <div className="text-blue-700 truncate"><PiPillBold className="inline -mt-0.5 mr-0.5" />{r.intervention}</div>}
+                      {hasRe ? (
+                        <div className={delta < 0 ? 'text-emerald-700' : delta > 0 ? 'text-red-600' : 'text-gray-600'}>
+                          ประเมินซ้ำ{r.reassess_time ? ` (${r.reassess_time})` : ''}: {r.pain_score} → <b>{r.reassess_score}</b>
+                          {delta < 0 ? ` ลดลง ${-delta}` : delta > 0 ? ` เพิ่มขึ้น ${delta}` : ' เท่าเดิม'}
+                        </div>
+                      ) : needsAction(r) ? (
+                        <button type="button" className="text-red-600 font-semibold underline cursor-pointer" onClick={() => onReassess(r)}>ยังไม่ได้ประเมินซ้ำ — ลงคะแนน</button>
+                      ) : null}
+                      <div className="text-[10px] text-gray-400">{r.nurse_name || '-'}</div>
+                    </div>
+                    <div className="shrink-0 flex gap-0.5 opacity-60 group-hover:opacity-100">
+                      <Button size="small" type="text" icon={<PiPencilSimpleBold />} onClick={() => onEdit(r)} aria-label="แก้ไข" />
+                      <Popconfirm title="ลบรายการนี้?" description="ใช้เมื่อบันทึกผิดเท่านั้น" okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }} onConfirm={() => onDelete(r.id)}>
+                        <Button size="small" type="text" danger icon={<VscTrash />} aria-label="ลบ" />
+                      </Popconfirm>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * embedded = เปิดอยู่ในลิ้นชักของหน้าอื่น (เช่น ฟอร์มปรอท) ไม่มี Navbar/หัวหน้า และจัดสองคอลัมน์ตามความกว้างลิ้นชัก ไม่ใช่ความกว้างจอ
  * onSaved = แจ้งหน้าที่เปิดลิ้นชักให้โหลดใหม่หลังบันทึก/ลบ (กราฟความปวดในใบปรอทขึ้นทันที)
@@ -232,11 +542,14 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
   const [records, setRecords] = useState<PainRecord[]>([]);
-  const [rightTab, setRightTab] = useState('trend');
   const [liveScore, setLiveScore] = useState(0);
   const tool = Form.useWatch('assessment_tool', form) as string | undefined;
   const cpotVals = Form.useWatch('cpot', form) as CpotItems | undefined;
   const isCpot = tool === 'CPOT';
+  const wOnset = Form.useWatch('onset', form) as string | undefined;
+  const wDuration = Form.useWatch('duration', form) as string | undefined;
+  const wAggr = Form.useWatch('aggravating', form) as string | undefined;
+  const wAllev = Form.useWatch('alleviating', form) as string | undefined;
   const airwayMode = cpotVals?.airway_mode ?? 'ventilator';
   const cpotFilled = (['facial', 'body', 'muscle', 'airway'] as const).filter(k => typeof cpotVals?.[k] === 'number').length;
   const cpotTotal = (cpotVals?.facial ?? 0) + (cpotVals?.body ?? 0) + (cpotVals?.muscle ?? 0) + (cpotVals?.airway ?? 0);
@@ -307,6 +620,19 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
     form.resetFields();
     form.setFieldsValue(toFormValues(null, initialAt ?? dayjs(), !!initialAt, tool));
     setLiveScore(0);
+  };
+  /** ลงคะแนนประเมินซ้ำ: เปิดรายการเดิม เติมเวลาที่ผ่านไป แล้วเลื่อนไปที่ช่องคะแนนหลังจัดการ */
+  const startReassess = (rec: PainRecord) => {
+    startEdit(rec);
+    if (!rec.reassess_time) {
+      const m = dayjs().diff(dayjs(rec.record_datetime), 'minute');
+      form.setFieldValue('reassess_time', m < 60 ? `${m} นาที` : `${Math.floor(m / 60)} ชม. ${m % 60} นาที`);
+    }
+    setTimeout(() => {
+      const el = document.getElementById('reassess_score');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el?.focus();
+    }, 350);
   };
   const slotRecords = initialAt
     ? records.filter(r => sameSlot(dayjs(r.record_datetime), initialAt)).sort((a, b) => dayjs(a.record_datetime).valueOf() - dayjs(b.record_datetime).valueOf())
@@ -381,37 +707,6 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
   const sortedRecords = [...records].sort((a, b) => dayjs(b.record_datetime).unix() - dayjs(a.record_datetime).unix());
   const latestRecord = sortedRecords[0];
 
-  const columns: ColumnsType<PainRecord> = [
-    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? dayjs(v).format('DD/MM/YY HH:mm') : '-' },
-    { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 60, align: 'center', render: (v) => v ? <Tag color={shiftColor[v] || 'default'} className="m-0 text-xs">{v}</Tag> : '-' },
-    { title: 'เครื่องมือ', dataIndex: 'assessment_tool', key: 'assessment_tool', width: 70, align: 'center' },
-    {
-      title: 'คะแนน', dataIndex: 'pain_score', key: 'pain_score', width: 70, align: 'center',
-      render: (v, r) => {
-        const level = levelOfRecord(r);
-        return <Tag color={painScaleColors[level]?.color} className="m-0 font-bold text-lg">{v}<span className="text-xs font-normal">/{maxOf(r.assessment_tool)}</span></Tag>;
-      },
-    },
-    { title: 'ตำแหน่ง', dataIndex: 'location', key: 'location', width: 100 },
-    { title: 'ลักษณะ', dataIndex: 'character', key: 'character', width: 120, ellipsis: true },
-    { title: 'การจัดการ', dataIndex: 'intervention', key: 'intervention', width: 150, ellipsis: true },
-    {
-      title: 'Reassess', dataIndex: 'reassess_score', key: 'reassess_score', width: 80, align: 'center',
-      render: (v, r) => v !== null && v !== undefined ? <span className="font-bold">{v} <span className="text-gray-400 text-xs">({r.reassess_time || '-'})</span></span> : '-',
-    },
-    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 100 },
-    {
-      title: '', key: 'action', width: 80, align: 'center',
-      render: (_, r) => (
-        <span className="inline-flex">
-        <Button type="text" size="small" icon={<PiPencilSimpleBold />} aria-label="แก้ไข" onClick={() => startEdit(r)} />
-        <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(r.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
-          <Button type="text" danger size="small" icon={<VscTrash />} aria-label="ลบ" />
-        </Popconfirm>
-        </span>
-      ),
-    },
-  ];
 
   const patientName = patient?.ptname || patient?.name || patient?.patient_name || '-';
   const admitDate = patient?.admitDateTimeIso || patient?.reg_datetime;
@@ -431,6 +726,10 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
         }
         .pain-seg .ant-segmented-item { padding: 0; }
         .pain-seg .ant-segmented-item-label { padding-inline: 0; text-overflow: clip; }
+        .pain-form .ant-form-item { margin-bottom: 10px; }
+        .pain-form .ant-form-item-label { padding-bottom: 2px; }
+        .pain-form .ant-form-item-label > label { font-weight: 600; font-size: 13px; }
+        .pain-form .pain-detail .ant-collapse-header { padding: 4px 12px !important; align-items: center !important; }
       `}</style>
       {!embedded && <Navbar />}
       <div className={embedded ? '' : 'p-4 max-w-7xl mx-auto'}>
@@ -465,12 +764,12 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
           <FormSkeleton />
         ) : (
           <div className={embedded ? 'grid grid-cols-1 @3xl:grid-cols-5 gap-4' : 'grid grid-cols-1 lg:grid-cols-5 gap-4'}>
-            {/* Form - Left 2 cols */}
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}
-              title={<span ref={formTop} className={`font-bold text-sm ${editing ? 'text-blue-700' : 'text-rose-600'}`}>{editing ? 'แก้ไขการประเมินความปวด' : 'ประเมินความปวด'}</span>}>
+            {/* ฟอร์ม - ซ้าย 2 ส่วน · จัดแบบเดียวกับหน้าบันทึกสัญญาณชีพ: การ์ดแยกหัวข้อ ปุ่มใหญ่ รายละเอียดที่ไม่บังคับพับไว้ */}
+            <div className={embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}>
+              <div ref={formTop} />
               {/* รายการในช่องเวลาที่คลิกมาจากใบปรอท — กดเพื่อเปิดดู/แก้ */}
               {slotRecords.length > 0 && (
-                <div className="mb-2 rounded-md border border-gray-200 bg-gray-50 p-2">
+                <div className="mb-3 rounded-lg border border-gray-200 bg-white p-2">
                   <div className="text-xs font-semibold text-gray-600 mb-1">
                     ช่อง {String(Math.floor(initialAt!.hour() / 4) * 4).padStart(2, '0')}:00–{String(Math.floor(initialAt!.hour() / 4) * 4 + 3).padStart(2, '0')}:59 น. มี {slotRecords.length} รายการ (กดเพื่อดู/แก้)
                   </div>
@@ -484,77 +783,72 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
                 </div>
               )}
               {editing && (
-                <Alert type="info" showIcon className="mb-2!"
+                <Alert type="info" showIcon className="mb-3!"
                   title={<span className="text-sm">กำลังแก้รายการ <b>{dayjs(editing.record_datetime).format('DD/MM HH:mm')} น.</b> · บันทึกจะทับรายการเดิม</span>}
                   description={<span className="text-xs text-gray-600">ประเมินครั้งใหม่ (เช่น ประเมินซ้ำรอบถัดไป) ให้กด ลงรายการใหม่</span>}
                   action={<Button size="small" icon={<PiPlusBold />} onClick={() => startNew(form.getFieldValue('assessment_tool'))}>ลงรายการใหม่</Button>} />
               )}
-              <Form form={form} layout="vertical" onFinish={onFinish} size="small"
+              <Form form={form} layout="vertical" onFinish={onFinish} size="large"
                 initialValues={toFormValues(editing, startAt, !!initialAt)}
-                className="[&_.ant-form-item]:mb-2 [&_.ant-form-item-label]:pb-0 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600"
+                className="pain-form"
               >
-                <Row gutter={8}>
-                  <Col span={14}>
-                    <Form.Item label="วันที่/เวลา" name="record_datetime" rules={[{ required: true }]}>
-                      <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" />
+                {/* ---------- เวลา ---------- */}
+                <PainSection title="เวลาที่ประเมิน" accent="#64748b"
+                  extra={<span className="text-[11px] text-slate-500">{editing ? 'แก้ไขรายการเดิม' : 'รายการใหม่'}</span>}>
+                  <div className="grid grid-cols-[1fr_auto] gap-2">
+                    <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุเวลาที่ประเมิน' }]} className="mb-2!">
+                      <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false}
+                        onChange={d => d && form.setFieldValue('shift', d.hour() < 8 ? 'ดึก' : d.hour() < 16 ? 'เช้า' : 'บ่าย')} />
                     </Form.Item>
-                  </Col>
-                  <Col span={10}>
-                    <Form.Item label="เวร" name="shift">
-                      <Select placeholder="เลือกเวร">
-                        <Option value="ดึก">ดึก (00-08)</Option>
-                        <Option value="เช้า">เช้า (08-16)</Option>
-                        <Option value="บ่าย">บ่าย (16-24)</Option>
-                      </Select>
+                    <Form.Item name="shift" className="mb-2!">
+                      <Segmented options={[{ value: 'ดึก', label: 'ดึก' }, { value: 'เช้า', label: 'เช้า' }, { value: 'บ่าย', label: 'บ่าย' }]} />
                     </Form.Item>
-                  </Col>
-                </Row>
-
-                <Form.Item label="เครื่องมือประเมิน" name="assessment_tool" rules={[{ required: true }]}
-                  extra="บอกคะแนนเองได้ ใช้ self report (เชื่อถือได้มากกว่า) · บอกเองไม่ได้ ใช้ CPOT">
-                  <Select>
-                    <Select.OptGroup label="ผู้ป่วยบอกคะแนนความปวดได้ด้วยตัวเอง (Self report)">
-                      <Option value="NRS">Numeric Rating Scale (NRS 0-10)</Option>
-                      <Option value="Wong-Baker">Face scale (Wong-Baker FACES)</Option>
-                      <Option value="VAS">Visual Analog Scale (VAS)</Option>
-                    </Select.OptGroup>
-                    <Select.OptGroup label="ผู้ป่วยบอกคะแนนเองไม่ได้ (สังเกตพฤติกรรม)">
-                      <Option value="CPOT">CPOT (Critical-Care Pain Observation Tool 0-8)</Option>
-                      <Option value="BPS">BPS (Behavioral Pain Scale)</Option>
-                      <Option value="FLACC">FLACC (เด็กเล็ก)</Option>
-                    </Select.OptGroup>
-                  </Select>
-                </Form.Item>
-
-                {/* CPOT: 4 ด้าน ด้านละ 0-2 · ฟิลด์อยู่ในฟอร์มตลอด (hidden) ค่าไม่หายเมื่อสลับเครื่องมือไปมา */}
-                <div hidden={!isCpot} className="bg-rose-50 rounded-lg px-3 pt-2 pb-2 mb-2 border border-rose-100 [&_.ant-form-item-label_label]:h-auto! [&_.ant-form-item-label_label]:whitespace-normal! [&_.ant-form-item-label_label]:leading-snug!">
-                  <div className="text-xs text-rose-600 font-bold mb-1">CPOT · ประเมินจากพฤติกรรม 4 ด้าน ด้านละ 0-2</div>
-                  {CPOT_ITEMS.map(it => (
-                    <Form.Item key={it.key} name={['cpot', it.key]} label={it.title} extra={it.hint}
-                      rules={isCpot ? [{ required: true, message: 'กรุณาให้คะแนนด้านนี้' }] : []}>
-                      <Radio.Group className="score-options flex! flex-col gap-1">
-                        {it.levels.map((t, i) => <Radio key={i} value={i}><b className="mr-1">{i}</b>{t}</Radio>)}
-                      </Radio.Group>
-                    </Form.Item>
-                  ))}
-                  <Form.Item name={['cpot', 'airway_mode']} label="ผู้ป่วยใส่ท่อช่วยหายใจหรือไม่ (เลือกหัวข้อของด้านที่ 4)">
-                    <Segmented block options={[{ value: 'ventilator', label: 'ใส่ท่อช่วยหายใจ' }, { value: 'vocal', label: 'ไม่ได้ใส่ท่อ' }]} />
-                  </Form.Item>
-                  <Form.Item name={['cpot', 'airway']} label={CPOT_AIRWAY[airwayMode].title}
-                    rules={isCpot ? [{ required: true, message: 'กรุณาให้คะแนนด้านนี้' }] : []}>
-                    <Radio.Group className="score-options flex! flex-col gap-1">
-                      {CPOT_AIRWAY[airwayMode].levels.map((t, i) => <Radio key={i} value={i}><b className="mr-1">{i}</b>{t}</Radio>)}
-                    </Radio.Group>
-                  </Form.Item>
-                  <div className={`text-center mt-1 font-bold text-sm ${cpotFilled === 4 ? painScaleColors[cpotLv].text : 'text-gray-500'}`}>
-                    {cpotFilled === 4 ? <>CPOT {cpotTotal}/8 · {cpotLevelLabel[cpotLv]}</> : <>ให้คะแนนแล้ว {cpotFilled}/4 ด้าน</>}
                   </div>
-                </div>
+                  <Form.Item name="nurse_name" className="mb-0!">
+                    <Input size="middle" prefix={<span className="text-xs text-slate-500 font-semibold">ผู้ประเมิน</span>} placeholder="ระบุชื่อ" />
+                  </Form.Item>
+                </PainSection>
 
-                <div hidden={isCpot}>
-                  {/* Pain Score Visual Selector */}
-                  <div className="bg-rose-50 rounded-lg px-3 pt-2 pb-2 mb-2 border border-rose-100">
-                    <div className="text-xs text-rose-600 font-bold mb-2">ระดับความปวด (Pain Score)</div>
+                {/* ---------- เครื่องมือ: เลือกกลุ่มก่อน (ปุ่มใหญ่) แล้วเลือกเครื่องมือในกลุ่ม ---------- */}
+                <PainSection title="เครื่องมือประเมิน" accent="#e11d48">
+                  <ToolGroupPicker value={tool} onChange={t => { form.setFieldValue('assessment_tool', t); }} />
+                  <Form.Item name="assessment_tool" rules={[{ required: true }]} className="mt-2 mb-0!">
+                    <Segmented block size="middle"
+                      options={(SELF_TOOLS.some(t => t.value === tool) || !tool ? SELF_TOOLS : OBS_TOOLS).map(t => ({ value: t.value, label: t.label }))} />
+                  </Form.Item>
+                  <div className="text-[11px] text-gray-500 mt-1">
+                    {(SELF_TOOLS.find(t => t.value === tool) ?? OBS_TOOLS.find(t => t.value === tool))?.hint}
+                  </div>
+                </PainSection>
+
+                {/* ---------- คะแนน ---------- */}
+                <PainSection title={isCpot ? 'คะแนน CPOT' : 'ระดับความปวด (0-10)'} accent="#e11d48"
+                  extra={isCpot
+                    ? <span className={`text-sm font-bold ${cpotFilled === 4 ? painScaleColors[cpotLv].text : 'text-gray-400'}`}>{cpotFilled === 4 ? `${cpotTotal}/8 · ${CPOT_SHORT[cpotLv]}` : `ให้คะแนนแล้ว ${cpotFilled}/4 ด้าน`}</span>
+                    : <span className={`text-sm font-bold ${livePainCfg.text}`}>{liveScore}/10 · {painLevelLabel[livePainLevel]}</span>}>
+                  {/* CPOT: ฟิลด์อยู่ในฟอร์มตลอด (hidden) ค่าไม่หายเมื่อสลับเครื่องมือไปมา */}
+                  <div hidden={!isCpot} className="[&_.ant-form-item-label_label]:h-auto! [&_.ant-form-item-label_label]:whitespace-normal! [&_.ant-form-item-label_label]:leading-snug!">
+                    {CPOT_ITEMS.map(it => (
+                      <Form.Item key={it.key} name={['cpot', it.key]} label={it.title} extra={it.hint}
+                        rules={isCpot ? [{ required: true, message: 'กรุณาให้คะแนนด้านนี้' }] : []}>
+                        <CpotChoice levels={it.levels} />
+                      </Form.Item>
+                    ))}
+                    <Form.Item name={['cpot', 'airway_mode']} label="ผู้ป่วยใส่ท่อช่วยหายใจหรือไม่ (เลือกหัวข้อของด้านที่ 4)">
+                      <Segmented block size="middle" options={[{ value: 'ventilator', label: 'ใส่ท่อช่วยหายใจ' }, { value: 'vocal', label: 'ไม่ได้ใส่ท่อ' }]} />
+                    </Form.Item>
+                    <Form.Item name={['cpot', 'airway']} label={CPOT_AIRWAY[airwayMode].title} className="mb-0!"
+                      rules={isCpot ? [{ required: true, message: 'กรุณาให้คะแนนด้านนี้' }] : []}>
+                      <CpotChoice levels={CPOT_AIRWAY[airwayMode].levels} />
+                    </Form.Item>
+                    {cpotFilled === 4 && (
+                      <div className={`mt-2 rounded-lg px-3 py-2 text-center font-bold text-sm border ${painScaleColors[cpotLv].text}`}
+                        style={{ background: `${painScaleColors[cpotLv].bg}55`, borderColor: painScaleColors[cpotLv].border }}>
+                        CPOT {cpotTotal}/8 · {cpotLevelLabel[cpotLv]}
+                      </div>
+                    )}
+                  </div>
+                  <div hidden={isCpot}>
                     <Form.Item name="pain_score" className="mb-0!">
                       <Segmented
                         block
@@ -566,193 +860,79 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
                         style={{ '--pain-color': livePainCfg.border } as React.CSSProperties}
                       />
                     </Form.Item>
-                    <div className={`text-center mt-2 font-bold text-sm ${livePainCfg.text}`}>
-                      {painLevelLabel[livePainLevel]}
+                    <div className="flex justify-between text-[11px] text-gray-400 mt-1 px-1">
+                      <span>0 ไม่ปวด</span><span>1-3 เล็กน้อย</span><span>4-6 ปานกลาง</span><span>7-10 มาก</span>
                     </div>
                   </div>
-                </div>
+                </PainSection>
 
-                <Form.Item label="ตำแหน่งที่ปวด" name="location">
-                  <Select placeholder="เลือกตำแหน่ง" allowClear>
-                    {painLocations.map(loc => <Option key={loc} value={loc}>{loc}</Option>)}
-                  </Select>
-                </Form.Item>
-
-                <Form.Item label="ลักษณะความปวด" name="character">
-                  <Select placeholder="เลือกลักษณะ" allowClear>
-                    {painCharacters.map(ch => <Option key={ch} value={ch}>{ch}</Option>)}
-                  </Select>
-                </Form.Item>
-
-                <Row gutter={8}>
-                  <Col span={12}>
-                    <Form.Item label="เวลาเริ่มปวด" name="onset">
-                      <Input placeholder="เช่น หลังผ่าตัด" />
+                {/* ---------- รายละเอียดความปวด: ไม่บังคับ พับไว้ แสดงบรรทัดสรุป ---------- */}
+                <PainSection title="ลักษณะความปวด" accent="#7c3aed">
+                  <div className="grid grid-cols-2 gap-x-2">
+                    <Form.Item label="ตำแหน่ง" name="location">
+                      <Select placeholder="เลือกตำแหน่ง" allowClear showSearch>
+                        {painLocations.map(loc => <Option key={loc} value={loc}>{loc}</Option>)}
+                      </Select>
                     </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item label="ระยะเวลา" name="duration">
-                      <Input placeholder="เช่น ตลอดเวลา" />
+                    <Form.Item label="ลักษณะ" name="character">
+                      <Select placeholder="เลือกลักษณะ" allowClear showSearch>
+                        {painCharacters.map(ch => <Option key={ch} value={ch}>{ch}</Option>)}
+                      </Select>
                     </Form.Item>
-                  </Col>
-                </Row>
+                  </div>
+                  <Collapse size="small" ghost className="pain-detail -mx-3!" items={[{
+                    key: 'd', forceRender: true,
+                    label: (
+                      <span className="text-xs text-gray-500">
+                        <b className="text-gray-700">รายละเอียดเพิ่มเติม</b>
+                        {' '}· เริ่มปวด {wOnset || '-'} · ระยะเวลา {wDuration || '-'} · ปวดมากขึ้นเมื่อ {wAggr || '-'} · ทุเลาเมื่อ {wAllev || '-'}
+                      </span>
+                    ),
+                    children: (
+                      <div className="grid grid-cols-2 gap-x-2">
+                        <Form.Item label="เวลาเริ่มปวด" name="onset"><Input placeholder="เช่น หลังผ่าตัด" /></Form.Item>
+                        <Form.Item label="ระยะเวลา" name="duration"><Input placeholder="เช่น ตลอดเวลา" /></Form.Item>
+                        <Form.Item label="ทำให้ปวดมากขึ้น" name="aggravating"><Input placeholder="เช่น เคลื่อนไหว ไอ" /></Form.Item>
+                        <Form.Item label="ทำให้ปวดน้อยลง" name="alleviating"><Input placeholder="เช่น พัก นอนนิ่ง" /></Form.Item>
+                      </div>
+                    ),
+                  }]} />
+                </PainSection>
 
-                <Form.Item label="สิ่งที่ทำให้ปวดมากขึ้น" name="aggravating">
-                  <Input placeholder="เช่น เคลื่อนไหว ไอ" />
-                </Form.Item>
-
-                <Form.Item label="สิ่งที่ทำให้ปวดน้อยลง" name="alleviating">
-                  <Input placeholder="เช่น พัก นอนนิ่ง" />
-                </Form.Item>
-
-                {/* Intervention section */}
-                <div className="bg-blue-50 rounded-lg px-3 pt-2 pb-1 mb-2 border border-blue-100">
-                  <div className="text-xs text-blue-600 font-bold mb-2">การจัดการความปวด</div>
+                {/* ---------- การจัดการ ---------- */}
+                <PainSection title="การจัดการความปวดและประเมินซ้ำ" accent="#2563eb">
                   {needsManagement && (
                     <Alert type="warning" showIcon className="mb-2!" title="ความปวดระดับ moderate / severe ต้องได้รับการจัดการ แล้วประเมินซ้ำ" />
                   )}
                   <Form.Item label="การจัดการ/การพยาบาล" name="intervention"
                     rules={needsManagement ? [{ required: true, message: 'CPOT ตั้งแต่ 3 ต้องระบุการจัดการความปวด' }] : []}>
-                    <TextArea rows={2} placeholder="เช่น ให้ยาแก้ปวด จัดท่า ประคบเย็น" />
+                    <TextArea autoSize={{ minRows: 1, maxRows: 4 }} placeholder="เช่น ให้ยาแก้ปวด จัดท่า ประคบเย็น" />
                   </Form.Item>
-                  <Row gutter={8}>
-                    <Col span={12}>
-                      <Form.Item label="คะแนนหลัง Reassess" name="reassess_score">
-                        <Select placeholder="คะแนน" allowClear>
-                          {Array.from({ length: maxOf(tool) + 1 }, (_, s) => <Option key={s} value={s}>{s}</Option>)}
-                        </Select>
-                      </Form.Item>
-                    </Col>
-                    <Col span={12}>
-                      <Form.Item label="Reassess เวลา" name="reassess_time">
-                        <Input placeholder="เช่น 30 นาที" />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                </div>
+                  <div className="grid grid-cols-2 gap-x-2">
+                    <Form.Item label="คะแนนหลัง Reassess" name="reassess_score" className="mb-0!">
+                      <Select placeholder="คะแนน" allowClear>
+                        {Array.from({ length: maxOf(tool) + 1 }, (_, s) => <Option key={s} value={s}>{s}</Option>)}
+                      </Select>
+                    </Form.Item>
+                    <Form.Item label="Reassess เวลา" name="reassess_time" className="mb-0!">
+                      <Input placeholder="เช่น 30 นาที" />
+                    </Form.Item>
+                  </div>
+                </PainSection>
 
-                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name">
-                  <Input placeholder="ระบุชื่อ" />
-                </Form.Item>
-
-                {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
-                <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
+                {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว */}
+                <div className="sticky bottom-0 z-10 -mx-1 px-1 pt-2 pb-2 bg-linear-to-t from-slate-50 via-slate-50 to-transparent">
                   <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving}
-                    className="bg-rose-500 hover:bg-rose-600 w-full shadow-md" size="middle">
-                    {editing ? 'บันทึกการแก้ไข' : 'บันทึกการประเมิน'}
+                    className="bg-rose-500 hover:bg-rose-600! w-full shadow-md" size="large">
+                    {editing ? 'บันทึกการแก้ไข' : 'บันทึกการประเมินความปวด'}
                   </Button>
                 </div>
               </Form>
-            </Card>
+            </div>
 
-            {/* Trend + Table - Right 3 cols */}
+            {/* แผงขวา: สิ่งที่ต้องทำตอนนี้ · กราฟคะแนน+ผลหลังจัดการ · บันทึกเรียงตามวัน */}
             <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 [&_.ant-card-body]:p-0 ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}>
-              <Tabs activeKey={rightTab} onChange={setRightTab} type="card"
-                className="[&_.ant-tabs-nav]:mb-0 [&_.ant-tabs-nav]:px-3 [&_.ant-tabs-nav]:pt-2 [&_.ant-tabs-tab-active]:bg-rose-500! [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-white! [&_.ant-tabs-tab]:font-semibold [&_.ant-tabs-tab]:text-sm"
-                items={[
-                  {
-                    key: 'trend',
-                    label: <span className="flex items-center gap-1.5"><PiChartLineUpBold /> แนวโน้ม ({records.length})</span>,
-                    children: (
-                      <div className="p-3 space-y-3 max-h-[calc(100vh-220px)] overflow-y-auto">
-                        {records.length === 0 && (
-                          <div className="py-12 text-center text-sm text-gray-500">
-                            ยังไม่มีบันทึกของผู้ป่วยรายนี้
-                            <div className="text-xs text-gray-400 mt-1">บันทึกครั้งแรกแล้ว ผลจะแสดงที่นี่</div>
-                          </div>
-                        )}
-                        {sortedRecords.length > 0 && (
-                          <div className="bg-white border border-gray-100 rounded-xl p-4">
-                            <div className="text-xs font-bold text-gray-500 mb-3">แนวโน้ม Pain Score</div>
-                            <div className="flex items-end gap-1 h-32">
-                              {[...sortedRecords].reverse().map((rec) => {
-                                const heightPct = Math.max((rec.pain_score / maxOf(rec.assessment_tool)) * 100, 5);
-                                const level = levelOfRecord(rec);
-                                const cfg = painScaleColors[level];
-                                return (
-                                  <div key={rec.id} className="flex-1 flex flex-col items-center gap-1">
-                                    <span className="text-xs font-bold" style={{ color: cfg.border }}>{rec.pain_score}</span>
-                                    <div className="w-full rounded-t-lg" style={{ height: `${heightPct}%`, backgroundColor: cfg.bg, border: `2px solid ${cfg.border}` }} />
-                                    <span className="text-xs text-gray-400 whitespace-nowrap">{dayjs(rec.record_datetime).format('DD/MM')}</span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                            <div className="flex gap-2 mt-3 justify-center flex-wrap">
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-green-200 border border-green-500" /> ไม่ปวด (0)</div>
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-yellow-200 border border-yellow-500" /> เล็กน้อย (1-3)</div>
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-orange-200 border border-orange-500" /> ปานกลาง (4-6)</div>
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-red-200 border border-red-500" /> มาก-มากที่สุด (7-10)</div>
-                            </div>
-                          </div>
-                        )}
-
-                        {sortedRecords.map(rec => {
-                          const level = levelOfRecord(rec);
-                          const cfg = painScaleColors[level];
-                          return (
-                            <div key={rec.id} className={`bg-white border-l-4 rounded-xl p-4 border hover:shadow-md transition-shadow ${editing?.id === rec.id ? 'border-blue-400 ring-2 ring-blue-200' : 'border-gray-100'}`}
-                              style={{ borderLeftColor: cfg.border }}>
-                              <div className="flex items-center justify-between mb-2">
-                                <div className="flex items-center gap-2">
-                                  <Tag color={shiftColor[rec.shift || ''] || 'default'} className="m-0 text-xs">{rec.shift || '-'}</Tag>
-                                  <span className="text-xs text-gray-400">{dayjs(rec.record_datetime).format('DD/MM/YYYY HH:mm')}</span>
-                                  <Tag className="m-0 text-xs">{rec.assessment_tool}</Tag>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <span className={`text-3xl font-bold ${cfg.text}`}>{rec.pain_score}</span>
-                                  <span className="text-gray-400">/{maxOf(rec.assessment_tool)}</span>
-                                </div>
-                              </div>
-
-                              {rec.assessment_tool === 'CPOT' && rec.tool_items && (
-                                <div className="text-xs text-gray-500 mb-2">
-                                  สีหน้า {rec.tool_items.facial ?? '-'} · การเคลื่อนไหว {rec.tool_items.body ?? '-'} · กล้ามเนื้อ {rec.tool_items.muscle ?? '-'} · {rec.tool_items.airway_mode === 'vocal' ? 'การออกเสียง' : 'การยอมตามเครื่องช่วยหายใจ'} {rec.tool_items.airway ?? '-'}
-                                </div>
-                              )}
-                              <div className="flex flex-wrap gap-1 mb-2">
-                                {rec.location && <Tag color="blue" className="m-0 text-xs">{rec.location}</Tag>}
-                                {rec.character && <Tag color="purple" className="m-0 text-xs">{rec.character}</Tag>}
-                                {rec.onset && <Tag className="m-0 text-xs">เริ่ม: {rec.onset}</Tag>}
-                              </div>
-
-                              {rec.intervention && (
-                                <div className="bg-blue-50 rounded-lg px-3 py-1.5 text-xs text-blue-700 mb-1">
-                                  <span className="font-bold">การจัดการ:</span> {rec.intervention}
-                                </div>
-                              )}
-
-                              {rec.reassess_score !== null && rec.reassess_score !== undefined && (
-                                <div className="bg-green-50 rounded-lg px-3 py-1.5 text-xs text-green-700">
-                                  <span className="font-bold">Reassess:</span> {rec.reassess_score}/{maxOf(rec.assessment_tool)} {rec.reassess_time ? `(${rec.reassess_time})` : ''}
-                                </div>
-                              )}
-
-                              <div className="mt-2 pt-2 border-t border-gray-50 flex items-center justify-between gap-2">
-                                <Button size="small" icon={<PiPencilSimpleBold />} onClick={() => startEdit(rec)} disabled={editing?.id === rec.id}>
-                                  {editing?.id === rec.id ? 'กำลังแก้' : 'แก้ไข'}
-                                </Button>
-                                <span className="text-xs text-gray-400">ประเมินโดย: <span className="font-semibold text-gray-600">{rec.nurse_name || '-'}</span></span>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: 'table',
-                    label: <span className="flex items-center gap-1.5"><PiListBulletsBold /> ตาราง</span>,
-                    children: (
-                      <div className="p-3">
-                        <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
-                          pagination={{ pageSize: 10, size: 'small' }} scroll={{ x: 1100 }} locale={{ emptyText: 'ยังไม่มีการประเมิน' }}
-                          className="[&_.ant-table-thead_.ant-table-cell]:bg-rose-50! [&_.ant-table-thead_.ant-table-cell]:text-rose-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
-                      </div>
-                    ),
-                  },
-                ]}
-              />
+              <PainOverview records={records} editingId={editing?.id} onEdit={startEdit} onDelete={id => void handleDelete(id)} onReassess={startReassess} />
             </Card>
           </div>
         )}

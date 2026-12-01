@@ -929,8 +929,16 @@ export default function RxOrderPage() {
             if (orderNote) fd.append('note', orderNote);
             /* เซิร์ฟเวอร์ตรวจเองว่าใบนี้เป็นของหอนี้และถูกส่งกลับจริง แล้วปิดใบเดิมให้ */
             if (resendOf) fd.append('resend_of', resendOf.rx_order_id);
-            if (head.hn.trim() && tubeHns.has(head.hn.trim())) fd.append('tube_feed', 'true');
-            for (const e of group) fd.append('files', e.file);
+            const tube = !!head.hn.trim() && tubeHns.has(head.hn.trim());
+            if (tube) fd.append('tube_feed', 'true');
+            /*
+              ประทับตรา "สแกน" (+ "NG Tube" ถ้าให้ยาทางสายยาง) ลงในไฟล์ก่อนส่ง ไฟล์ที่เก็บไว้จึงมีตราอยู่ในตัว
+              PDF ถูกวาดเป็นภาพ JPEG หน้าละไฟล์ · ประทับไม่สำเร็จจะส่งไฟล์เดิม (ตัวดูไฟล์วาดตราให้ตอนแสดง)
+            */
+            const { stampFileForUpload } = await import('../../lib/rxStamp');
+            for (const e of group) {
+                for (const f of await stampFileForUpload(e.file, tube)) fd.append('files', f);
+            }
 
             try {
                 await axios.post('/api/v1/rx/orders', fd, { headers: authHeaders() });
