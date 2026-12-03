@@ -3,7 +3,7 @@ import {
     PiPillBold, PiPaperPlaneTiltBold, PiFirstAidKitBold, PiVirusBold, PiMoneyWavyBold,
     PiIdentificationBadgeBold, PiBuildingsBold, PiForkKnifeBold, PiTagBold, PiSlidersHorizontalBold,
     PiClockCounterClockwiseBold, PiChartBarBold, PiGearSixBold, PiHospitalBold, PiUsersThreeBold,
-    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold } from 'react-icons/pi';
+    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold } from 'react-icons/pi';
 import { VscAccount, VscChecklist } from 'react-icons/vsc';
 import { GrUserAdd, GrWheelchairActive } from 'react-icons/gr';
 import { SiWikibooks } from 'react-icons/si';
@@ -190,6 +190,15 @@ export const RX_OCR_ITEM: MenuItem = {
     href: '/ipd/rx-ocr',
     label: 'ตั้งค่า OCR อ่าน HN ใบสั่งยา',
     icon: PiScanBold,
+    groups: ['admin'],
+};
+
+/** กราฟทรัพยากรที่ backend ใช้ (CPU / RAM / คำขอ / OCR) ตามช่วงเวลา แอดมินเท่านั้น เซิร์ฟเวอร์ตรวจสิทธิ์เองอีกชั้น */
+export const SERVER_MONITOR_ITEM: MenuItem = {
+    key: 'admin.server-monitor',
+    href: '/ipd/server-monitor',
+    label: 'Monitor backend',
+    icon: PiCpuBold,
     groups: ['admin'],
 };
 

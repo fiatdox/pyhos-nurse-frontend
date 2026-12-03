@@ -169,6 +169,31 @@ const readBarcode = (canvas: HTMLCanvasElement): string[] => {
     }
 };
 
+/**
+ * ข้อมูลเครื่องนี้สำหรับสถิติการอ่าน HN (ใช้ดูว่า "อ่านไม่ติด" เกิดเฉพาะบางเครื่องหรือไม่)
+ * device_id เป็นรหัสสุ่มเก็บใน localStorage แยกเครื่องได้แม้ IP เปลี่ยน ไม่มีข้อมูลส่วนตัว
+ * เปิดแบบ private / ล้างข้อมูลเว็บ = ได้รหัสใหม่ ไม่เป็นไร
+ */
+export const clientInfo = () => {
+    let device_id = '';
+    try {
+        device_id = localStorage.getItem('rx_device_id') ?? '';
+        if (!/^[A-Za-z0-9-]{8,64}$/.test(device_id)) {
+            device_id = crypto.randomUUID?.() ?? `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+            localStorage.setItem('rx_device_id', device_id);
+        }
+    } catch {
+        device_id = '';
+    }
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    return {
+        device_id,
+        cores: nav.hardwareConcurrency || null,
+        /* Chrome/Edge เท่านั้น และปัดไว้ไม่เกิน 8 */
+        mem_gb: typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null,
+    };
+};
+
 export const prepareHnRead = async (file: File): Promise<HnReadInput> => {
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
     const { text, canvas } = isPdf

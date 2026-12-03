@@ -8,6 +8,7 @@ import {
   Button,
   Card,
   Col,
+  Collapse,
   DatePicker,
   Descriptions,
   Divider,
@@ -53,6 +54,9 @@ import {
   PiLinkBold,
   PiTagBold,
   PiUserBold,
+  PiHeartbeatBold,
+  PiArrowBendDownRightBold,
+  PiPlusBold,
 } from 'react-icons/pi';
 
 const { TextArea } = Input;
@@ -225,6 +229,45 @@ const FRAMEWORK_BY_TYPE: Record<string, string[]> = Object.fromEntries(
   FRAMEWORKS.map(fw => [fw.value, fw.fields.map(f => f.name)])
 );
 
+/*
+  ทางลัดลดการพิมพ์ — กดแล้ว "เติมบรรทัด" ลงช่อง (ไม่แทนที่ข้อความเดิม) แก้ต่อได้ทุกคำ
+  … = ตำแหน่งที่ต้องกรอกตัวเลข/รายละเอียดเอง
+*/
+const COMMON_FOCUS = [
+  'ปวด', 'ไข้', 'หายใจลำบาก', 'ความดันโลหิตสูง', 'ความดันโลหิตต่ำ', 'ระดับน้ำตาลในเลือดผิดปกติ', 'หลังผ่าตัด',
+  'รับใหม่', 'คลื่นไส้อาเจียน', 'ให้เลือด', 'นอนไม่หลับ', 'วิตกกังวล', 'เสี่ยงพลัดตกหกล้ม', 'เตรียมจำหน่าย',
+];
+const PHRASES: Partial<Record<keyof NursingNote, string[]>> = {
+  subjective: ['ผู้ป่วยบอกว่าปวดแผล', 'บอกว่าเหนื่อย หายใจไม่อิ่ม', 'บอกว่าคลื่นไส้', 'บอกว่านอนไม่หลับ', 'ญาติแจ้งว่า…', 'ไม่มีอาการผิดปกติ'],
+  objective: ['รู้สึกตัวดี ถามตอบรู้เรื่อง', 'สีหน้าแสดงความเจ็บปวด', 'แผลแห้งดี ไม่มีซึม', 'หายใจเหนื่อย ใช้กล้ามเนื้อช่วยหายใจ', 'ผิวหนังร้อน', 'ปัสสาวะออกดี'],
+  assessment: ['ไม่สุขสบายเนื่องจากปวดแผลผ่าตัด', 'มีภาวะไข้', 'เสี่ยงต่อภาวะพร่องออกซิเจน', 'เสี่ยงต่อการพลัดตกหกล้ม', 'วิตกกังวลเกี่ยวกับการเจ็บป่วย'],
+  plan: ['ติดตาม V/S ทุก 4 ชม.', 'ประเมิน pain score ซ้ำหลังให้ยา 30 นาที', 'ดูแลให้ได้รับยาตามแผนการรักษา', 'ส่งเวรต่อเพื่อติดตามอาการ'],
+  intervention: ['ประเมิน pain score', 'ดูแลให้ได้รับยาตามแผนการรักษา', 'เช็ดตัวลดไข้', 'จัดท่านอนศีรษะสูง', 'ดูแลให้ได้รับ O2 ตามแผนการรักษา',
+    'ดูแลให้ได้รับสารน้ำตามแผนการรักษา', 'ยกไม้กั้นเตียงขึ้น', 'รายงานแพทย์ทราบ', 'แนะนำผู้ป่วยและญาติ'],
+  evaluation: ['อาการดีขึ้น', 'pain score ลดลงเหลือ …/10', 'ไข้ลดลง T … °C', 'หายใจไม่เหนื่อย', 'นอนหลับพักได้', 'ยังมีอาการ ติดตามต่อ'],
+};
+/** สัญญาณชีพล่าสุด (เฉพาะที่ใช้เขียนบันทึก) */
+interface LatestVital {
+  record_datetime: string;
+  vital_t?: string | number; vital_p?: number; vital_r?: number; vital_bp_s?: number; vital_bp_d?: number;
+  vital_o2sat?: number; o2_device?: string; o2_flow?: string | number; pain_score?: number; blood_glucose?: string | number;
+}
+/** สัญญาณชีพเป็นข้อความหนึ่งบรรทัด เช่น "V/S 10:00 น.: T 37.8 °C, P 98/min, R 20/min, BP 130/80 mmHg, SpO₂ 97% (cannula 3 LPM), Pain 4/10" */
+const vitalLine = (v: LatestVital) => {
+  const has = (x: unknown) => x !== undefined && x !== null && x !== '';
+  const parts = [
+    has(v.vital_t) && `T ${v.vital_t} °C`,
+    has(v.vital_p) && `P ${v.vital_p}/min`,
+    has(v.vital_r) && `R ${v.vital_r}/min`,
+    has(v.vital_bp_s) && `BP ${v.vital_bp_s}/${v.vital_bp_d ?? '-'} mmHg`,
+    has(v.vital_o2sat) && `SpO₂ ${v.vital_o2sat}%${v.o2_device ? ` (${v.o2_device}${has(v.o2_flow) ? ` ${v.o2_flow} LPM` : ''})` : ''}`,
+    has(v.pain_score) && `Pain ${v.pain_score}/10`,
+    has(v.blood_glucose) && `DTX ${v.blood_glucose} mg/dL`,
+  ].filter(Boolean);
+  return `V/S ${dayjs(v.record_datetime).format('HH:mm')} น.: ${parts.join(', ')}`;
+};
+const NOTE_TYPE_KEY = 'progress.noteType';
+
 /** ปิดปุ่มบันทึกกี่วินาทีหลังบันทึกสำเร็จ กันกดซ้ำเพราะไม่แน่ใจว่าเข้าไปแล้วหรือยัง */
 const SAVE_COOLDOWN_SECONDS = 3;
 
@@ -374,6 +417,9 @@ function ProgressNotesInner({ an }: { an: string }) {
   const [editing, setEditing] = useState<NursingNote | null>(null);
   const [revisions, setRevisions] = useState<Revision[] | null>(null);
   const [revisionOf, setRevisionOf] = useState<NursingNote | null>(null);
+  const [latestVital, setLatestVital] = useState<LatestVital | null>(null);
+  /** ส่วนเชื่อมแผนการพยาบาล/รหัสมาตรฐาน พับไว้ (ไม่ได้ใช้ทุกบันทึก) — เปิดเองเมื่อมีค่า */
+  const [linkOpen, setLinkOpen] = useState(false);
 
   const getHeaders = useCallback(() => {
     const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
@@ -418,6 +464,15 @@ function ProgressNotesInner({ an }: { an: string }) {
         setCarePlans([]);
       }
 
+      // สัญญาณชีพครั้งล่าสุด — ให้กดเติมลงช่องข้อมูลที่ตรวจพบได้ ไม่ต้องพิมพ์ตัวเลขซ้ำ
+      try {
+        const res = await axios.get(`/api/v1/nursing-records/vital/${an}`, { headers });
+        const rows: LatestVital[] = res.data?.success ? (res.data.data ?? []) : [];
+        setLatestVital([...rows].sort((a, b) => dayjs(b.record_datetime).valueOf() - dayjs(a.record_datetime).valueOf())[0] ?? null);
+      } catch {
+        setLatestVital(null);
+      }
+
       await fetchNotes();
       setLoading(false);
     };
@@ -434,9 +489,11 @@ function ProgressNotesInner({ an }: { an: string }) {
   const resetForm = useCallback(() => {
     setEditing(null);
     form.resetFields();
+    let last = 'DAR';
+    try { last = localStorage.getItem(NOTE_TYPE_KEY) || 'DAR'; } catch { /* ไม่มี storage ใช้ DAR */ }
     form.setFieldsValue({
       record_datetime: dayjs(),
-      note_type: 'DAR',
+      note_type: FRAMEWORKS.some(f => f.value === last) ? last : 'DAR',
     });
     setByTrainee(false);
   }, [form]);
@@ -464,8 +521,28 @@ function ProgressNotesInner({ an }: { an: string }) {
     form.setFieldValue('nanda_label', hit?.label_th ?? null);
   };
 
+  /** เติมข้อความเป็นบรรทัดใหม่ท้ายช่อง (มีบรรทัดนี้อยู่แล้วไม่เติมซ้ำ) */
+  const appendLine = (field: keyof NursingNote, text: string) => {
+    const cur = String(form.getFieldValue(field as string) ?? '');
+    if (cur.split('\n').some(l => l.trim() === text.trim())) return;
+    form.setFieldValue(field as string, cur.trim() ? `${cur.replace(/\s+$/, '')}\n${text}` : text);
+  };
+  /** เขียนต่อจากบันทึกเดิม: ใช้หัวข้อ กรอบ แผนการพยาบาล และรหัสเดิม — เนื้อหาเริ่มใหม่ (เป็นการประเมินของเวลานี้) */
+  const continueFrom = (note: NursingNote) => {
+    resetForm();
+    form.setFieldsValue({
+      focus: note.focus, note_type: note.note_type ?? 'DAR', care_plan_id: note.care_plan_id ?? undefined,
+      nanda_code: note.nanda_code ?? undefined, nanda_label: note.nanda_label ?? undefined,
+      nic_codes: toCodes(note.nic_codes), noc_codes: toCodes(note.noc_codes),
+    });
+    if (note.care_plan_id || note.nanda_code || note.nic_codes || note.noc_codes) setLinkOpen(true);
+    message.info(`เขียนต่อจาก "${note.focus ?? ''}" — ใช้หัวข้อและแผนเดิม เนื้อหาเริ่มใหม่`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const startEdit = (note: NursingNote) => {
     setEditing(note);
+    if (note.care_plan_id || note.nanda_code || note.nic_codes || note.noc_codes) setLinkOpen(true);
     form.setFieldsValue({
       ...note,
       record_datetime: note.record_datetime ? dayjs(note.record_datetime) : dayjs(),
@@ -535,10 +612,12 @@ function ProgressNotesInner({ an }: { an: string }) {
         : await axios.post('/api/v1/nursing-records/nursing', payload, { headers });
 
       setCooldown(SAVE_COOLDOWN_SECONDS);
+      try { localStorage.setItem(NOTE_TYPE_KEY, String(values.note_type ?? 'DAR')); } catch { /* ไม่จำก็ได้ */ }
       message[res.data?.duplicate ? 'info' : 'success'](res.data?.message ?? 'บันทึกเรียบร้อยแล้ว');
       // ขึ้นใบใหม่ การกรอกครั้งถัดไปคือคนละรายการ
       requestId.current = newRequestId();
       resetForm();
+      setLinkOpen(false);
       await fetchNotes();
     } catch (error) {
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
@@ -670,9 +749,27 @@ function ProgressNotesInner({ an }: { an: string }) {
   ];
 
   const pendingApproval = notes.filter(n => n.is_draft).length;
+  /** หัวข้อที่เคยใช้กับผู้ป่วยรายนี้ (ล่าสุดก่อน ไม่ซ้ำ) — ส่วนใหญ่เขียนเรื่องเดิมต่อเนื่องทุกเวร */
+  const recentFocus = [...new Set(notes.map(n => (n.focus ?? '').trim()).filter(Boolean))].slice(0, 6);
+  const filledCount = framework.fields.filter(f => String(watched?.[f.name as string] ?? '').trim() !== '').length;
+  const linkSummary = [
+    watched?.care_plan_id ? carePlans.find(c => c.id === watched.care_plan_id)?.nursing_diagnosis : null,
+    watched?.nanda_code ? `NANDA ${watched.nanda_code}` : null,
+    Array.isArray(watched?.nic_codes) && (watched.nic_codes as string[]).length ? `NIC ${(watched.nic_codes as string[]).length}` : null,
+    Array.isArray(watched?.noc_codes) && (watched.noc_codes as string[]).length ? `NOC ${(watched.noc_codes as string[]).length}` : null,
+  ].filter(Boolean).join(' · ');
+  /** ชิปทางลัด: กดแล้วเติมข้อความลงช่อง */
+  const chip = (key: string, text: React.ReactNode, onClick: () => void, tone = 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50') => (
+    <button key={key} type="button" onClick={onClick}
+      className={`inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${tone}`}>
+      {text}
+    </button>
+  );
 
   return (
-    <Form form={form} layout="vertical" onFinish={onFinish} requiredMark={false} className="note-form">
+    <Form form={form} layout="vertical" onFinish={onFinish} requiredMark={false} className="note-form"
+      /* Ctrl+Enter (⌘+Enter) = บันทึก ไม่ต้องเลื่อนหาปุ่ม */
+      onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); form.submit(); } }}>
       <style>{`
         .note-form .ant-form-item-label > label { font-weight: 600; }
       `}</style>
@@ -722,7 +819,7 @@ function ProgressNotesInner({ an }: { an: string }) {
                   showIcon
                   title={`กำลังแก้ไขบันทึกของวันที่ ${dayjs(editing.record_datetime).format('DD/MM/YYYY HH:mm')}`}
                   description="ระบบจะเก็บข้อความฉบับก่อนแก้ไว้ในประวัติ และต้องระบุเหตุผลก่อนบันทึก"
-                  action={<Button size="small" onClick={resetForm}>ยกเลิกการแก้ไข</Button>}
+                  action={<Button size="small" onClick={() => { resetForm(); setLinkOpen(false); }}>ยกเลิกการแก้ไข</Button>}
                 />
               )}
 
@@ -770,6 +867,11 @@ function ProgressNotesInner({ an }: { an: string }) {
                     >
                       <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
                     </Form.Item>
+                    {/* เวลาเหตุการณ์แบบกดลัด — ส่วนใหญ่บันทึกหลังทำไม่นาน */}
+                    <Flex gap={4} wrap style={{ marginTop: -16, marginBottom: 12 }}>
+                      {([['ตอนนี้', 0], ['15 น.ก่อน', 15], ['30 น.ก่อน', 30], ['1 ชม.ก่อน', 60]] as const).map(([t, m]) =>
+                        chip(`t${m}`, t, () => form.setFieldValue('record_datetime', dayjs().subtract(m, 'minute')), 'border-sky-200 bg-white text-sky-800 hover:bg-sky-50'))}
+                    </Flex>
                   </Col>
                   <Col xs={24} sm={9}>
                     {/* ผู้บันทึกมาจากบัญชีที่เข้าสู่ระบบ แก้ไม่ได้ ฝั่ง server ก็ยึดตาม token
@@ -865,8 +967,66 @@ function ProgressNotesInner({ an }: { an: string }) {
                 )}
               </SectionCard>
 
-              {/* ── เชื่อมกับแผนการพยาบาลและภาษามาตรฐาน ── */}
-              <SectionCard icon={<PiLinkBold />} title="เชื่อมกับแผนการพยาบาลและรหัสมาตรฐาน" accentColor="#0d9488">
+              {/* ── เนื้อหาตามกรอบที่เลือก ── */}
+              <SectionCard icon={<PiTagBold />} title={`เนื้อหาตามกรอบ ${framework.label}`} accentColor={framework.color}
+                extra={<Text type="secondary" style={{ fontSize: 12 }}>กรอกแล้ว {filledCount}/{framework.fields.length} ช่อง</Text>}>
+                <Form.Item label="Focus / หัวข้อของบันทึกนี้" name="focus" rules={[{ required: true, message: 'กรุณาระบุหัวข้อ' }]} style={{ marginBottom: 6 }}>
+                  <Input placeholder="เช่น ปวดแผลผ่าตัด, ไข้สูง, ติดตามอาการหลังให้ยา" />
+                </Form.Item>
+                {/* หัวข้อแบบกดลัด: ที่เคยใช้กับผู้ป่วยรายนี้ก่อน (ต่อเนื่องจากเวรก่อน) แล้วตามด้วยหัวข้อที่พบบ่อย */}
+                <Flex gap={4} wrap style={{ marginBottom: 16 }}>
+                  {recentFocus.map(f => chip(`rf${f}`, <><PiClockCounterClockwiseBold /> {f}</>, () => form.setFieldValue('focus', f), 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'))}
+                  {COMMON_FOCUS.filter(f => !recentFocus.includes(f)).map(f => chip(`cf${f}`, f, () => form.setFieldValue('focus', f)))}
+                </Flex>
+
+                {framework.fields.map(f => {
+                  const renamed = framework.rename?.[f.name];
+                  return (
+                    <Form.Item
+                      key={String(f.name)}
+                      name={f.name as string}
+                      label={
+                        <Space size={6}>
+                          <Avatar
+                            size={18}
+                            style={{ background: framework.color, fontSize: 11, fontWeight: 700 }}
+                          >
+                            {renamed?.letter ?? f.letter}
+                          </Avatar>
+                          {renamed?.label ?? f.label}
+                        </Space>
+                      }
+                      extra={
+                        /* ทางลัดของช่องนี้: กดแล้วเติมเป็นบรรทัดใหม่ · ช่องข้อมูลที่ตรวจพบมีปุ่มเติมสัญญาณชีพล่าสุด */
+                        <Flex gap={4} wrap style={{ marginTop: 6 }}>
+                          {f.name === 'objective' && latestVital && chip('vs', <><PiHeartbeatBold /> ใส่ V/S ล่าสุด {dayjs(latestVital.record_datetime).format('DD/MM HH:mm')}</>,
+                            () => appendLine('objective', vitalLine(latestVital)), 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 font-semibold')}
+                          {(PHRASES[f.name] ?? []).map(t => chip(`${String(f.name)}${t}`, <><PiPlusBold style={{ opacity: 0.5 }} /> {t}</>, () => appendLine(f.name, t)))}
+                        </Flex>
+                      }
+                    >
+                      <TextArea autoSize={{ minRows: f.rows, maxRows: 8 }} placeholder={f.hint} />
+                    </Form.Item>
+                  );
+                })}
+              </SectionCard>
+
+              {/* ── เชื่อมกับแผนการพยาบาลและรหัสมาตรฐาน: ไม่บังคับ พับไว้ (เปิดเองเมื่อแก้/เขียนต่อจากบันทึกที่มีค่า) ── */}
+              <Collapse
+                activeKey={linkOpen ? ['link'] : []}
+                onChange={k => setLinkOpen((Array.isArray(k) ? k : [k]).includes('link'))}
+                items={[{
+                  key: 'link',
+                  forceRender: true,
+                  label: (
+                    <Flex align="center" gap={8} wrap>
+                      <PiLinkBold style={{ color: '#0d9488' }} />
+                      <Text strong style={{ color: '#0d9488' }}>เชื่อมกับแผนการพยาบาลและรหัสมาตรฐาน</Text>
+                      <Text type="secondary" style={{ fontSize: 12 }}>{linkSummary || 'ไม่บังคับ · NANDA / NIC / NOC'}</Text>
+                    </Flex>
+                  ),
+                  children: (
+                    <>
                 <Form.Item
                   label="แผนการพยาบาลที่เกี่ยวข้อง"
                   name="care_plan_id"
@@ -923,40 +1083,13 @@ function ProgressNotesInner({ an }: { an: string }) {
                     optionFilterProp="search"
                   />
                 </Form.Item>
-              </SectionCard>
+                                  </>
+                  ),
+                }]}
+              />
 
-              {/* ── เนื้อหาตามกรอบที่เลือก ── */}
-              <SectionCard icon={<PiTagBold />} title={`เนื้อหาตามกรอบ ${framework.label}`} accentColor={framework.color}>
-                <Form.Item label="Focus / หัวข้อของบันทึกนี้" name="focus" rules={[{ required: true, message: 'กรุณาระบุหัวข้อ' }]}>
-                  <Input placeholder="เช่น ปวดแผลผ่าตัด, ไข้สูง, ติดตามอาการหลังให้ยา" />
-                </Form.Item>
 
-                {framework.fields.map(f => {
-                  const renamed = framework.rename?.[f.name];
-                  return (
-                    <Form.Item
-                      key={String(f.name)}
-                      name={f.name as string}
-                      label={
-                        <Space size={6}>
-                          <Avatar
-                            size={18}
-                            style={{ background: framework.color, fontSize: 11, fontWeight: 700 }}
-                          >
-                            {renamed?.letter ?? f.letter}
-                          </Avatar>
-                          {renamed?.label ?? f.label}
-                        </Space>
-                      }
-                      extra={<Text type="secondary" style={{ fontSize: 11 }}>{f.hint}</Text>}
-                    >
-                      <TextArea autoSize={{ minRows: f.rows, maxRows: 8 }} placeholder={f.hint} />
-                    </Form.Item>
-                  );
-                })}
-              </SectionCard>
-
-              <Flex gap={8}>
+              <Flex gap={8} style={{ position: 'sticky', bottom: 0, zIndex: 5, padding: '10px 0', background: 'var(--app-bg)' }}>
                 <Button
                   type="primary"
                   htmlType="submit"
@@ -972,8 +1105,9 @@ function ProgressNotesInner({ an }: { an: string }) {
                     : cooldown > 0
                       ? `บันทึกแล้ว · รออีก ${cooldown} วินาที`
                       : editing ? 'บันทึกการแก้ไข' : 'บันทึกทางการพยาบาล'}
+                  {!saving && cooldown <= 0 && <span style={{ fontSize: 11, opacity: 0.75, marginLeft: 8 }}>Ctrl+Enter</span>}
                 </Button>
-                {editing && <Button size="large" onClick={resetForm}>ยกเลิก</Button>}
+                {editing && <Button size="large" onClick={() => { resetForm(); setLinkOpen(false); }}>ยกเลิก</Button>}
               </Flex>
             </Flex>
           </Col>
@@ -1021,6 +1155,9 @@ function ProgressNotesInner({ an }: { an: string }) {
                                     <Button type="text" size="small" icon={<PiClockCounterClockwiseBold />} onClick={() => openRevisions(note)} />
                                   </Tooltip>
                                 )}
+                                <Tooltip title="เขียนบันทึกใหม่ต่อจากเรื่องนี้ (ใช้หัวข้อ/แผนเดิม)">
+                                  <Button type="text" size="small" style={{ color: BRAND }} icon={<PiArrowBendDownRightBold />} onClick={() => continueFrom(note)} />
+                                </Tooltip>
                                 <Tooltip title="แก้ไข">
                                   <Button type="text" size="small" icon={<PiPencilSimpleBold />} onClick={() => startEdit(note)} />
                                 </Tooltip>

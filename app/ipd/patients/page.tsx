@@ -1,13 +1,20 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Table, Card, Select, Input, Button, Space, Drawer, Divider, Tag, Radio, DatePicker, message, Avatar, Form, Row, Col, Tabs, Dropdown } from 'antd';
+import { Table, Card, Select, Input, Button, Drawer, Tag, DatePicker, message, Form, Tabs, Dropdown, Tooltip } from 'antd';
 import { tableLoading } from '@/app/components/Skeletons';
 import axios from 'axios';
 import type { ColumnsType } from 'antd/es/table';
 import { VscSearch, VscRefresh, VscSave } from "react-icons/vsc";
-import { PiPrinterBold, PiUserBold, PiHouseBold, PiCalendarCheckBold, PiArrowRightBold, PiFolderOpenBold, PiClipboardTextBold, PiHeartbeatBold, PiChartLineBold, PiNotePencilBold, PiListChecksBold, PiPillBold, PiStarBold, PiBookOpenBold, PiArrowsLeftRightBold, PiSignOutBold, PiPersonSimpleBold, PiShieldWarningBold, PiThermometerBold, PiScissorsBold, PiLinkBold, PiBrainBold, PiSmileyNervousBold } from 'react-icons/pi';
+import {
+  PiPrinterBold, PiHouseBold, PiFolderOpenBold, PiClipboardTextBold, PiHeartbeatBold,
+  PiChartLineBold, PiNotePencilBold, PiListChecksBold, PiPillBold, PiStarBold, PiBookOpenBold, PiArrowsLeftRightBold,
+  PiSignOutBold, PiPersonSimpleBold, PiShieldWarningBold, PiThermometerBold, PiScissorsBold, PiLinkBold, PiBrainBold,
+  PiSmileyNervousBold, PiUsersThreeBold, PiUserPlusBold, PiBedBold, PiCalendarBlankBold, PiPencilSimpleBold,
+  PiCaretDownBold, PiAmbulanceBold, PiClockBold, PiStethoscopeBold, PiCheckBold,
+} from 'react-icons/pi';
 import dayjs from 'dayjs';
+import SectionHead from '@/app/components/SectionHead';
 import Navbar from '../../components/Navbar';
 import Swal from 'sweetalert2';
 
@@ -37,6 +44,8 @@ interface PatientRecord {
   birth_date?: string;
   gender?: string;
   admission_change_shift_type_id?: number;
+  discharge_datetime?: string;
+  discharge_type_name?: string;
 }
 
 interface Ward {
@@ -56,21 +65,106 @@ interface Specialty {
 }
 
 const { Option } = Select;
+/** หอที่เลือกล่าสุด — เปิดหน้าใหม่ไม่ต้องเลือกซ้ำ (ค่าของเครื่องนี้เท่านั้น) */
+const WARD_KEY = 'patients.ward';
+
+const authHeaders = () => {
+  const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
+  return token ? { Authorization: `Bearer ${token}` } : {};
+};
+/** API ส่ง reg_datetime เป็นปี พ.ศ. (บวก 543 มาแล้ว) — แปลงกลับเป็น ค.ศ. ก่อนคำนวณ */
+const toCE = (raw?: string) => {
+  if (!raw) return null;
+  const d = dayjs(raw);
+  if (!d.isValid()) return null;
+  return d.year() > 2500 ? d.year(d.year() - 543) : d;
+};
+const admitOf = (r: PatientRecord) => toCE(r.admitDateTimeIso || r.reg_datetime);
+/** วันที่แบบ พ.ศ. 2 หลัก เช่น 03/12/69 09:30 */
+const beShort = (d: dayjs.Dayjs, time = true) => `${d.format('DD/MM/')}${String(d.year() + 543).slice(-2)}${time ? d.format(' HH:mm') : ''}`;
+/** วันนอน: นับวันปฏิทิน วันที่รับ = วันที่ 1 */
+const dayOfStay = (admit: dayjs.Dayjs, at = dayjs()) => Math.max(1, at.startOf('day').diff(admit.startOf('day'), 'day') + 1);
+const nameOf = (r: PatientRecord) => r.name || r.patient_name || '';
+const bedOf = (r: PatientRecord) => r.bed || r.bedno || '';
+
+const RECORD_MENU = [
+  { key: 'admit', icon: <PiClipboardTextBold className="text-teal-700 text-base" />, label: 'การบันทึกการรับผู้ป่วย' },
+  { key: 'vital', icon: <PiHeartbeatBold className="text-red-500 text-base" />, label: 'สัญญาณชีพ (Vital Signs)' },
+  { key: 'graphic', icon: <PiChartLineBold className="text-blue-600 text-base" />, label: 'ฟอร์มปรอท / I/O (Graphic sheet)' },
+  { key: 'nursing', icon: <PiNotePencilBold className="text-blue-600 text-base" />, label: 'บันทึกทางการพยาบาล (Progress Notes)' },
+  { key: 'careplan', icon: <PiListChecksBold className="text-green-600 text-base" />, label: 'แผนการพยาบาล (Care Plan)' },
+  { key: 'mar', icon: <PiPillBold className="text-purple-500 text-base" />, label: 'บันทึกการให้ยา (MAR)' },
+  { key: 'special', icon: <PiStarBold className="text-amber-500 text-base" />, label: 'การดูแลพิเศษ (Special Care)' },
+  { key: 'education', icon: <PiBookOpenBold className="text-indigo-500 text-base" />, label: 'การให้ความรู้ (Patient Education)' },
+  { key: 'handover', icon: <PiArrowsLeftRightBold className="text-orange-500 text-base" />, label: 'การส่งเวร (Handover / SBAR)' },
+  { key: 'discharge', icon: <PiSignOutBold className="text-rose-600 text-base" />, label: 'การจำหน่าย (Discharge)' },
+  { type: 'divider' as const },
+  { key: 'chart', icon: <PiPrinterBold className="text-slate-600 text-base" />, label: 'พิมพ์เวชระเบียนทั้งชุด (PDF)' },
+];
+const ASSESS_MENU = [
+  { key: 'fall-risk', icon: <PiPersonSimpleBold className="text-orange-500 text-base" />, label: 'ความเสี่ยงพลัดตกหกล้ม (Fall Risk)' },
+  { key: 'braden', icon: <PiShieldWarningBold className="text-yellow-600 text-base" />, label: 'แผลกดทับ (Braden Scale)' },
+  { key: 'pain', icon: <PiThermometerBold className="text-red-400 text-base" />, label: 'ความปวด (Pain Assessment)' },
+  { key: 'wound-care', icon: <PiScissorsBold className="text-pink-500 text-base" />, label: 'การทำแผล (Wound Care)' },
+  { key: 'restraint', icon: <PiLinkBold className="text-gray-600 text-base" />, label: 'การผูกยึด (Restraint)' },
+  { key: 'gcs', icon: <PiBrainBold className="text-violet-600 text-base" />, label: 'ระดับความรู้สึกตัว (GCS)' },
+  { key: 'mental-health', icon: <PiSmileyNervousBold className="text-teal-500 text-base" />, label: 'สุขภาพจิต/ความวิตกกังวล' },
+];
+const MENU_CLASS = '[&_.ant-dropdown-menu]:rounded-xl [&_.ant-dropdown-menu]:shadow-2xl [&_.ant-dropdown-menu]:border [&_.ant-dropdown-menu]:border-gray-100 [&_.ant-dropdown-menu-item]:rounded-lg [&_.ant-dropdown-menu-item]:mx-1 [&_.ant-dropdown-menu-item:hover]:bg-teal-50';
+const openRecord = (key: string, an: string) => window.open(`/ipd/nursing-records/${key}/${an}`, '_blank');
+
+/** ประเภทการจำหน่าย: สีแยกชัด (ย้าย ฟ้า · กลับบ้าน เขียว · ส่งต่อ ส้ม) */
+const DISCHARGE_TYPES = [
+  { value: 'transfer', label: 'ย้ายหอผู้ป่วย', hint: 'ย้ายไปหออื่นใน รพ.', icon: <PiArrowsLeftRightBold />, on: 'border-sky-600 bg-sky-50 ring-1 ring-sky-600 text-sky-800', dot: 'bg-sky-600 text-white' },
+  { value: 'discharge', label: 'จำหน่ายกลับบ้าน', hint: 'กลับบ้าน', icon: <PiHouseBold />, on: 'border-emerald-600 bg-emerald-50 ring-1 ring-emerald-600 text-emerald-800', dot: 'bg-emerald-600 text-white' },
+  { value: 'refer', label: 'ส่งต่อ รพ.อื่น', hint: 'Refer', icon: <PiAmbulanceBold />, on: 'border-orange-500 bg-orange-50 ring-1 ring-orange-500 text-orange-800', dot: 'bg-orange-500 text-white' },
+] as const;
+const dischargeTypeIdMap: Record<string, number> = { discharge: 1, transfer: 2, refer: 3 };
+
+const SHIFT_NAME: Record<number, string> = { 1: 'ดึก', 2: 'เช้า', 3: 'บ่าย' };
+const getShiftIdFromTime = (date: dayjs.Dayjs) => {
+  const hour = date.hour();
+  if (hour >= 8 && hour < 16) return 2; // เช้า
+  if (hour >= 16) return 3; // บ่าย
+  return 1; // ดึก
+};
+
+/** หัวลิ้นชัก: ชื่อผู้ป่วย + HN/AN/เตียง (ใช้ทั้งจำหน่ายและแก้ไข) */
+function PatientBanner({ p, wardName }: { p: PatientRecord; wardName: string }) {
+  const admit = admitOf(p);
+  return (
+    <div className="mb-4 flex items-center gap-3 rounded-xl border border-teal-200 bg-teal-50/70 p-3">
+      <div className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl bg-teal-700 text-white leading-none">
+        <span className="text-[10px] opacity-80">เตียง</span>
+        <span className="text-lg font-bold">{bedOf(p) || '–'}</span>
+      </div>
+      <div className="min-w-0">
+        <div className="truncate text-base font-bold">{nameOf(p)}</div>
+        <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-gray-600 tabular-nums">
+          <span>HN <b className="text-gray-800">{p.hn}</b></span>
+          <span>AN <b className="text-gray-800">{p.an}</b></span>
+          <span>{wardName}</span>
+          {admit && <span>Admit {beShort(admit)} · วันที่ {dayOfStay(admit)}</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function PatientList() {
   const [activeTab, setActiveTab] = useState<string>('current');
   const [selectedWard, setSelectedWard] = useState<string>();
   const [searchText, setSearchText] = useState('');
+  /** ตัวกรองด่วนจากการ์ดสรุป */
+  const [quick, setQuick] = useState<'all' | 'new' | 'long'>('all');
   const [wards, setWards] = useState<Ward[]>([]);
   const [patients, setPatients] = useState<PatientRecord[]>([]);
-  const [loading, setLoading] = useState(false);
 
-  // State สำหรับ Tab ผู้ป่วยจำหน่าย
+  // ผู้ป่วยจำหน่าย
   const [dischargedPatients, setDischargedPatients] = useState<PatientRecord[]>([]);
-  const [dischargedLoading, setDischargedLoading] = useState(false);
   const [dischargedDateRange, setDischargedDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs]>([dayjs().startOf('month'), dayjs()]);
 
-  // State สำหรับ Drawer แก้ไขผู้ป่วย
+  // ลิ้นชักแก้ไขผู้ป่วย
   const [editForm] = Form.useForm();
   const [isEditDrawerOpen, setIsEditDrawerOpen] = useState(false);
   const [editPatient, setEditPatient] = useState<PatientRecord | null>(null);
@@ -78,8 +172,9 @@ export default function PatientList() {
   const [admissionTypes, setAdmissionTypes] = useState<AdmissionType[]>([]);
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
   const editAdmissionTypeIdValue = Form.useWatch('admissionTypeId', editForm);
+  const editShiftId = Form.useWatch('shiftTypeId', editForm);
 
-  // State สำหรับ Drawer จำหน่าย/ย้ายผู้ป่วย
+  // ลิ้นชักจำหน่าย/ย้าย
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [selectedPatient, setSelectedPatient] = useState<PatientRecord | null>(null);
   const [move_to_ward, setMoveToWard] = useState<string | undefined>();
@@ -90,25 +185,12 @@ export default function PatientList() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [shiftTypeId, setShiftTypeId] = useState<number | undefined>();
 
-  const dischargeTypes = [
-    { value: 'transfer', label: 'ย้ายหอผู้ป่วย', icon: <PiArrowRightBold className="w-4 h-4" /> },
-    { value: 'discharge', label: 'จำหน่ายกลับบ้าน', icon: <PiHouseBold className="w-4 h-4" /> },
-    { value: 'refer', label: 'ส่งต่อ รพ.อื่น', icon: <PiArrowRightBold className="w-4 h-4 rotate-90" /> },
-  ];
-
-  const shiftTypes = [
-    { admission_change_shift_type_id: 1, shift_name: "ดึก" },
-    { admission_change_shift_type_id: 2, shift_name: "เช้า" },
-    { admission_change_shift_type_id: 3, shift_name: "บ่าย" }
-  ];
-
-  // --- Fetch Dropdown Data ---
+  // --- Dropdown ---
   useEffect(() => {
     const fetchDropdowns = async () => {
       try {
-        const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
-        if (!token) return;
-        const headers = { Authorization: `Bearer ${token}` };
+        const headers = authHeaders();
+        if (!('Authorization' in headers)) return;
         const [admTypeRes, spcltyRes] = await Promise.all([
           axios.get('/api/v1/system/admission-types', { headers }).catch(() => ({ data: { data: [] } })),
           axios.get('/api/v1/system/spclty', { headers }).catch(() => ({ data: { data: [] } })),
@@ -125,21 +207,17 @@ export default function PatientList() {
   useEffect(() => {
     const fetchWards = async () => {
       try {
-        const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
-        if (!token) return;
-
-        // เรียก API ไปที่ /api/v1/wards (ผ่าน Proxy) พร้อมแนบ Token
-        const response = await axios.get('/api/v1/system/wardsV1', {
-          headers: {
-            Authorization: `Bearer ${token}`
-          }
-        });
-
+        const headers = authHeaders();
+        if (!('Authorization' in headers)) return;
+        const response = await axios.get('/api/v1/system/wardsV1', { headers });
         if (response.data) {
           // รองรับ response ทั้งแบบ Array ตรงๆ และแบบมี field data
-          const wardList = Array.isArray(response.data) ? response.data : response.data.data || [];
+          const wardList: Ward[] = Array.isArray(response.data) ? response.data : response.data.data || [];
           setWards(wardList);
-          
+          // เลือกหอเดิมของเครื่องนี้ให้เลย (ถ้ายังมีอยู่ในรายการ)
+          let saved: string | null = null;
+          try { saved = localStorage.getItem(WARD_KEY); } catch { /* โหมดส่วนตัว/ปิด storage */ }
+          if (saved && wardList.some(w => w.his_code === saved)) setSelectedWard(cur => cur ?? saved);
         }
       } catch (error) {
         console.error("Error fetching wards:", error);
@@ -148,76 +226,46 @@ export default function PatientList() {
     fetchWards();
   }, []);
 
-  const fetchPatients = useCallback(async () => {
-    if (!selectedWard) {
-      setPatients([]);
-      return;
-    }
-    setLoading(true);
-    try {
-      const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      
-      const response = await axios.get(`/api/v1/patients/view-patient-by-ward/${selectedWard}`, { headers });
-      
-      if (response.data && response.data.success) {
-        setPatients(response.data.data || []);
-      } else {
-        setPatients([]);
-      }
-    } catch (error) {
-      console.error("Error fetching patients:", error);
-      setPatients([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedWard]);
-
+  /* โหลดรายชื่อ: กำลังโหลด = ชุดที่ได้มายังไม่ใช่ของ (หอ, รอบ) ปัจจุบัน — ไม่ต้อง setState ในเอฟเฟกต์
+     รีเฟรช = เพิ่มรอบ · ผลที่มาช้าของหอเดิมถูกทิ้ง (alive) */
+  const [tick, setTick] = useState(0);
+  const [loadedKey, setLoadedKey] = useState('');
+  const curKey = `${selectedWard}|${tick}`;
+  const loading = !!selectedWard && loadedKey !== curKey;
+  const fetchPatients = useCallback(() => setTick(t => t + 1), []);
   useEffect(() => {
-    fetchPatients();
-  }, [fetchPatients]);
+    if (!selectedWard) return;
+    let alive = true;
+    const key = `${selectedWard}|${tick}`;
+    axios.get(`/api/v1/patients/view-patient-by-ward/${selectedWard}`, { headers: authHeaders() })
+      .then(res => res.data?.success ? (res.data.data || []) : [])
+      .catch(error => { console.error('Error fetching patients:', error); return []; })
+      .then((rows: PatientRecord[]) => { if (alive) { setPatients(rows); setLoadedKey(key); } });
+    return () => { alive = false; };
+  }, [selectedWard, tick]);
 
-  const fetchDischargedPatients = useCallback(async () => {
-    if (!selectedWard) {
-      setDischargedPatients([]);
-      return;
-    }
-    setDischargedLoading(true);
-    try {
-      const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      const response = await axios.post('/api/v1/patients/view-discharged-patient-by-ward', {
-        ward: selectedWard,
-        ds1: dischargedDateRange[0].format('YYYY-MM-DD'),
-        ds2: dischargedDateRange[1].format('YYYY-MM-DD'),
-      }, { headers });
-      if (response.data && response.data.success) {
-        setDischargedPatients(response.data.data || []);
-      } else {
-        setDischargedPatients([]);
-      }
-    } catch (error) {
-      console.error('Error fetching discharged patients:', error);
-      setDischargedPatients([]);
-    } finally {
-      setDischargedLoading(false);
-    }
-  }, [selectedWard, dischargedDateRange]);
-
+  const ds1 = dischargedDateRange[0].format('YYYY-MM-DD');
+  const ds2 = dischargedDateRange[1].format('YYYY-MM-DD');
+  const [dTick, setDTick] = useState(0);
+  const [dLoadedKey, setDLoadedKey] = useState('');
+  const dKey = `${selectedWard}|${ds1}|${ds2}|${dTick}`;
+  const dischargedLoading = !!selectedWard && dLoadedKey !== dKey;
+  const fetchDischargedPatients = useCallback(() => setDTick(t => t + 1), []);
   useEffect(() => {
-    fetchDischargedPatients();
-  }, [fetchDischargedPatients]);
+    if (!selectedWard) return;
+    let alive = true;
+    const key = `${selectedWard}|${ds1}|${ds2}|${dTick}`;
+    axios.post('/api/v1/patients/view-discharged-patient-by-ward', { ward: selectedWard, ds1, ds2 }, { headers: authHeaders() })
+      .then(res => res.data?.success ? (res.data.data || []) : [])
+      .catch(error => { console.error('Error fetching discharged patients:', error); return []; })
+      .then((rows: PatientRecord[]) => { if (alive) { setDischargedPatients(rows); setDLoadedKey(key); } });
+    return () => { alive = false; };
+  }, [selectedWard, ds1, ds2, dTick]);
 
   const handleWardChange = (value: string) => {
     setSelectedWard(value);
-  };
-
-  // ฟังก์ชันช่วยเหลือสำหรับฟอร์มจำหน่าย/ย้าย
-  const getShiftIdFromTime = (date: dayjs.Dayjs) => {
-    const hour = date.hour();
-    if (hour >= 8 && hour < 16) return 2; // เช้า
-    if (hour >= 16) return 3; // บ่าย
-    return 1; // ดึก
+    setQuick('all');
+    try { localStorage.setItem(WARD_KEY, value); } catch { /* ไม่มี storage ก็ใช้ได้ แค่ไม่จำ */ }
   };
 
   const los = useMemo(() => {
@@ -234,10 +282,13 @@ export default function PatientList() {
     setShiftTypeId(date ? getShiftIdFromTime(date) : undefined);
   };
 
-  const dischargeTypeIdMap: Record<string, number> = {
-    discharge: 1, // จำหน่าย
-    transfer: 2,  // ย้ายออก
-    refer: 3,     // REFER
+  const openDischarge = (record: PatientRecord) => {
+    setSelectedPatient(record);
+    setIsDrawerOpen(true);
+    const now = dayjs();
+    setAdmitDateTime(admitOf(record));
+    setDischargeDate(now);
+    setShiftTypeId(getShiftIdFromTime(now));
   };
 
   const handleConfirmShift = async () => {
@@ -245,6 +296,7 @@ export default function PatientList() {
     if (dischargeType === 'refer' && !referHospital.trim()) return message.warning('กรุณาระบุโรงพยาบาลปลายทาง');
     if (!admitDateTime) return message.warning('กรุณาระบุวันที่เวลารับเข้าตึก');
     if (!dischargeDate) return message.warning('กรุณาเลือกวันและเวลาที่จำหน่าย/ย้าย');
+    if (dischargeDate.isBefore(admitDateTime)) return message.warning('วันเวลาจำหน่ายต้องไม่ก่อนวันรับเข้าตึก');
 
     const payload = {
       admission_list_id: selectedPatient!.admission_list_id,
@@ -254,33 +306,27 @@ export default function PatientList() {
       status: 2,
       los,
     };
-    console.log('discharge payload:', payload);
 
     setIsSubmitting(true);
     try {
-      const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      await axios.post('/api/v1/patients/discharge', payload, { headers });
+      await axios.post('/api/v1/patients/discharge', payload, { headers: authHeaders() });
       Swal.fire({ icon: 'success', title: 'สำเร็จ', text: 'บันทึกการจำหน่ายผู้ป่วยสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       handleCancelShift();
       fetchPatients();
       fetchDischargedPatients();
-    } catch (error: any) {
-      const status = error?.response?.status;
+    } catch (error: unknown) {
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาดในการบันทึกข้อมูล กรุณาลองใหม่อีกครั้ง', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // --- Edit Drawer ---
+  // --- ลิ้นชักแก้ไข ---
   const openEditDrawer = (record: PatientRecord) => {
     setEditPatient(record);
     editForm.resetFields();
-    const admitDate = record.reg_datetime ? (() => {
-      const d = dayjs(record.reg_datetime);
-      return d.year() > 2500 ? d.year(d.year() - 543) : d;
-    })() : dayjs();
+    const admitDate = toCE(record.reg_datetime) ?? dayjs();
     editForm.setFieldsValue({
       wardId: record.ward || selectedWard,
       admissionTypeId: record.admission_type_id ?? undefined,
@@ -289,7 +335,7 @@ export default function PatientList() {
       doctor_name: record.doctorName || record.incharge_doctor,
       admitDate: admitDate,
       shiftTypeId: record.admission_change_shift_type_id ?? getShiftIdFromTime(admitDate),
-      bed: record.bed || record.bedno,
+      bed: bedOf(record),
       birthDate: record.birth_date ? dayjs(record.birth_date) : undefined,
     });
     setIsEditDrawerOpen(true);
@@ -304,7 +350,10 @@ export default function PatientList() {
     if (date) editForm.setFieldsValue({ shiftTypeId: getShiftIdFromTime(date) });
   };
 
-  const onEditFinish = async (values: any) => {
+  const onEditFinish = async (values: {
+    admitDate?: dayjs.Dayjs; wardId: string; referFromWardId?: string; birthDate?: dayjs.Dayjs; specialtyCode?: string | number;
+    bed?: string; admissionTypeId?: number; shiftTypeId?: number; doctor_name?: string;
+  }) => {
     if (!editPatient) return;
 
     const regDatetime = values.admitDate
@@ -313,7 +362,7 @@ export default function PatientList() {
 
     const payload = {
       admission_list_id: editPatient.admission_list_id,
-      patient_name: editPatient.name || editPatient.patient_name || '',
+      patient_name: nameOf(editPatient),
       reg_datetime: regDatetime,
       ward: String(values.wardId),
       before_ward: values.referFromWardId != null ? String(values.referFromWardId) : null,
@@ -328,14 +377,12 @@ export default function PatientList() {
 
     setEditSubmitting(true);
     try {
-      const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-      await axios.put('/api/v1/patients/update-patient', payload, { headers });
+      await axios.put('/api/v1/patients/update-patient', payload, { headers: authHeaders() });
       closeEditDrawer();
       Swal.fire({ icon: 'success', title: 'สำเร็จ', text: 'แก้ไขข้อมูลสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       fetchPatients();
-    } catch (error: any) {
-      const status = error?.response?.status;
+    } catch (error: unknown) {
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาดในการบันทึกข้อมูล', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setEditSubmitting(false);
@@ -354,271 +401,263 @@ export default function PatientList() {
     setIsDrawerOpen(false);
   };
 
+  const cancelDischarge = (record: PatientRecord) => {
+    Swal.fire({
+      title: 'ยกเลิกจำหน่าย',
+      text: `ยืนยันยกเลิกจำหน่ายผู้ป่วย ${nameOf(record)} (AN: ${record.an}) ?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#006b5f',
+      cancelButtonColor: '#d33',
+      confirmButtonText: 'ยืนยัน',
+      cancelButtonText: 'ปิด',
+    }).then(async (result) => {
+      if (!result.isConfirmed) return;
+      try {
+        await axios.patch(`/api/v1/patients/cancel-discharge/${record.admission_list_id}`, null, { headers: authHeaders() });
+        Swal.fire({ icon: 'success', title: 'สำเร็จ', text: 'ยกเลิกจำหน่ายสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+        fetchPatients();
+        fetchDischargedPatients();
+      } catch (error: unknown) {
+        const st = axios.isAxiosError(error) ? error.response?.status : undefined;
+        Swal.fire({ icon: 'error', title: `ผิดพลาด (${st ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาด กรุณาลองใหม่', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      }
+    });
+  };
+
+  /* ค้นหา: ชื่อ / HN / AN / เตียง */
+  const q = searchText.trim();
+  const matches = (p: PatientRecord) => !q || nameOf(p).includes(q) || (p.hn || '').includes(q) || (p.an || '').includes(q) || bedOf(p) === q;
+
+  const today = dayjs();
+  const isNew = (p: PatientRecord) => { const a = admitOf(p); return !!a && a.isSame(today, 'day'); };
+  const isLong = (p: PatientRecord) => { const a = admitOf(p); return !!a && dayOfStay(a, today) >= 7; };
+  const newCount = patients.filter(isNew).length;
+  const longCount = patients.filter(isLong).length;
+
   const filteredPatients = patients
-    .filter(p =>
-      (p.name || p.patient_name || '').includes(searchText) ||
-      (p.hn || '').includes(searchText) ||
-      (p.an || '').includes(searchText)
-    )
-    .sort((a, b) => (a.bed || a.bedno || '').localeCompare(b.bed || b.bedno || '', undefined, { numeric: true }));
-
-  const columns: ColumnsType<PatientRecord> = [
-    {
-      title: 'ลำดับ',
-      key: 'index',
-      width: 70,
-      align: 'center',
-      render: (_: unknown, __: PatientRecord, index: number) => index + 1,
-    },
-    { title: 'HN', dataIndex: 'hn', key: 'hn', width: 100 },
-    { title: 'AN', dataIndex: 'an', key: 'an', width: 100 },
-    {
-      title: 'ชื่อ-สกุล',
-      key: 'name',
-      render: (_, r) => {
-        const displayName = r.name || r.patient_name || '';
-        return (
-          <div className="flex items-center gap-2">
-            <Avatar style={{ backgroundColor: '#006b5f', flexShrink: 0 }} size="small">
-              {displayName?.charAt(0) || '?'}
-            </Avatar>
-            <span className="font-semibold text-[var(--brand-text)]">{displayName}</span>
-          </div>
-        );
-      }
-    },
-    { title: 'เตียง', key: 'bed', width: 100, render: (_, r) => r.bed || r.bedno || '-' },
-    {
-      title: 'วันที่ Admit',
-      key: 'admitDate',
-      width: 150,
-      render: (_, r) => {
-        const dt = r.admitDateTimeIso || r.reg_datetime;
-        return dt ? dayjs(dt).format('DD/MM/YYYY HH:mm') : (r.admitDate || '-');
-      }
-    },
-    { title: 'ประเภท', key: 'admission_type_name', width: 120, render: (_, r) => r.admission_type_name || '-' },
-    { title: 'แผนก', key: 'spclty_name', width: 120, render: (_, r) => r.spcltyName || r.spclty_name || '-' },
-    { title: 'แพทย์เจ้าของไข้', key: 'incharge_doctor', width: 250, render: (_, r) => r.doctorName || r.incharge_doctor || '-' },
-    {
-      title: 'ดำเนินการ',
-      key: 'action',
-      align: 'center',
-      width: 300,
-
-      render: (_, record) => (
-        <Space>
-          <Button
-            className="text-blue-600 border-blue-600 hover:bg-blue-50 flex items-center justify-center"
-            icon={<PiFolderOpenBold className="text-lg" />}
-            title="สรุปข้อมูลผู้ป่วย"
-            onClick={() => window.open(`/ipd/summary/${record.an}`, '_blank')}
-          />
-          <Dropdown
-            menu={{
-              items: [
-                { key: 'admit', icon: <PiClipboardTextBold className="text-[var(--brand-text)] text-base" />, label: 'การบันทึกการรับผู้ป่วย' },
-                { key: 'vital', icon: <PiHeartbeatBold className="text-red-500 text-base" />, label: 'สัญญาณชีพ (Vital Signs)' },
-                { key: 'graphic', icon: <PiChartLineBold className="text-blue-600 text-base" />, label: 'ฟอร์มปรอท / I/O (Graphic sheet)' },
-                { key: 'nursing', icon: <PiNotePencilBold className="text-blue-600 text-base" />, label: 'บันทึกทางการพยาบาล (Progress Notes)' },
-                { key: 'careplan', icon: <PiListChecksBold className="text-green-600 text-base" />, label: 'แผนการพยาบาล (Care Plan)' },
-                { key: 'mar', icon: <PiPillBold className="text-purple-500 text-base" />, label: 'บันทึกการให้ยา (MAR)' },
-                { key: 'special', icon: <PiStarBold className="text-amber-500 text-base" />, label: 'การดูแลพิเศษ (Special Care)' },
-                { key: 'education', icon: <PiBookOpenBold className="text-indigo-500 text-base" />, label: 'การให้ความรู้ (Patient Education)' },
-                { key: 'handover', icon: <PiArrowsLeftRightBold className="text-orange-500 text-base" />, label: 'การส่งเวร (Handover / SBAR)' },
-                { key: 'discharge', icon: <PiSignOutBold className="text-rose-600 text-base" />, label: 'การจำหน่าย (Discharge)' },
-                { type: 'divider' },
-                { key: 'chart', icon: <PiPrinterBold className="text-slate-600 text-base" />, label: 'พิมพ์เวชระเบียนทั้งชุด (PDF)' },
-              ],
-              onClick: ({ key }) => window.open(`/ipd/nursing-records/${key}/${record.an}`, '_blank'),
-              className: '[&_.ant-dropdown-menu]:rounded-xl [&_.ant-dropdown-menu]:shadow-2xl [&_.ant-dropdown-menu]:border [&_.ant-dropdown-menu]:border-gray-100 [&_.ant-dropdown-menu-item]:rounded-lg [&_.ant-dropdown-menu-item]:mx-1 [&_.ant-dropdown-menu-item:hover]:bg-teal-50',
-            }}
-            trigger={['click']}
-          >
-            <Button
-              type="primary"
-              className="bg-[#006b5f] hover:bg-[#00554c] flex items-center justify-center"
-              icon={<PiClipboardTextBold className="text-lg" />}
-            >
-              แบบบันทึก
-            </Button>
-          </Dropdown>
-          <Dropdown
-            menu={{
-              items: [
-                { key: 'fall-risk', icon: <PiPersonSimpleBold className="text-orange-500 text-base" />, label: 'ความเสี่ยงพลัดตกหกล้ม (Fall Risk)' },
-                { key: 'braden', icon: <PiShieldWarningBold className="text-yellow-600 text-base" />, label: 'แผลกดทับ (Braden Scale)' },
-                { key: 'pain', icon: <PiThermometerBold className="text-red-400 text-base" />, label: 'ความปวด (Pain Assessment)' },
-                { key: 'wound-care', icon: <PiScissorsBold className="text-pink-500 text-base" />, label: 'การทำแผล (Wound Care)' },
-                { key: 'restraint', icon: <PiLinkBold className="text-gray-600 text-base" />, label: 'การผูกยึด (Restraint)' },
-                { key: 'gcs', icon: <PiBrainBold className="text-violet-600 text-base" />, label: 'ระดับความรู้สึกตัว (GCS)' },
-                { key: 'mental-health', icon: <PiSmileyNervousBold className="text-teal-500 text-base" />, label: 'สุขภาพจิต/ความวิตกกังวล' },
-              ],
-              onClick: ({ key }) => window.open(`/ipd/nursing-records/${key}/${record.an}`, '_blank'),
-              className: '[&_.ant-dropdown-menu]:rounded-xl [&_.ant-dropdown-menu]:shadow-2xl [&_.ant-dropdown-menu]:border [&_.ant-dropdown-menu]:border-gray-100 [&_.ant-dropdown-menu-item]:rounded-lg [&_.ant-dropdown-menu-item]:mx-1 [&_.ant-dropdown-menu-item:hover]:bg-teal-50',
-            }}
-            trigger={['click']}
-          >
-            <Button
-              className="text-orange-600 border-orange-400 hover:bg-orange-50 flex items-center justify-center"
-              icon={<PiShieldWarningBold className="text-lg" />}
-            >
-              แบบประเมิน
-            </Button>
-          </Dropdown>
-          <Button
-            className="text-yellow-600 border-yellow-600 hover:bg-yellow-50"
-            onClick={() => openEditDrawer(record)}
-          >
-            แก้ไข
-          </Button>
-          <Button
-            type="primary"
-            className="bg-[#006b5f] hover:bg-[#00554c]"
-            onClick={() => {
-              setSelectedPatient(record);
-              setIsDrawerOpen(true);
-              const rawDt = record.admitDateTimeIso || record.reg_datetime;
-              const admit = rawDt ? (() => { const d = dayjs(rawDt); return d.year() > 2500 ? d.year(d.year() - 543) : d; })() : null;
-              const now = dayjs();
-              setAdmitDateTime(admit);
-              setDischargeDate(now);
-              setShiftTypeId(getShiftIdFromTime(now));
-            }}
-          >
-            จำหน่าย/ย้าย
-          </Button>
-        </Space>
-      ),
-    },
-  ];
+    .filter(matches)
+    .filter(p => quick === 'new' ? isNew(p) : quick === 'long' ? isLong(p) : true)
+    .sort((a, b) => bedOf(a).localeCompare(bedOf(b), undefined, { numeric: true }));
+  const filteredDischargedPatients = dischargedPatients.filter(matches);
 
   const currentWardName = wards.find(w => w.his_code === selectedWard)?.ward_name || '-';
 
-  const filteredDischargedPatients = dischargedPatients
-    .filter(p =>
-      (p.name || p.patient_name || '').includes(searchText) ||
-      (p.hn || '').includes(searchText) ||
-      (p.an || '').includes(searchText)
-    );
+  /* ---- คอลัมน์ร่วม ---- */
+  const bedCol: ColumnsType<PatientRecord>[number] = {
+    title: 'เตียง', key: 'bed', width: 76, align: 'center',
+    render: (_, r) => (
+      <span className="inline-flex min-w-11 items-center justify-center rounded-lg border border-teal-200 bg-teal-50 px-2 py-1 text-base font-bold text-teal-800 tabular-nums">
+        {bedOf(r) || '–'}
+      </span>
+    ),
+  };
+  const patientCol = (muted = false): ColumnsType<PatientRecord>[number] => ({
+    title: 'ผู้ป่วย', key: 'name',
+    render: (_, r) => (
+      <div className="min-w-0">
+        <div className={`font-semibold ${muted ? 'text-gray-600' : 'text-gray-900'}`}>
+          {nameOf(r) || '-'}
+          {r.age != null && <span className="ml-2 text-xs font-normal text-gray-500">{r.age} ปี</span>}
+        </div>
+        <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-gray-500 tabular-nums">
+          <span>HN <b className="font-semibold text-gray-700">{r.hn}</b></span>
+          <span>AN <b className="font-semibold text-gray-700">{r.an}</b></span>
+        </div>
+      </div>
+    ),
+  });
+  const careCol: ColumnsType<PatientRecord>[number] = {
+    title: 'แผนก / แพทย์', key: 'care', width: 230,
+    render: (_, r) => (
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-1">
+          {(r.spcltyName || r.spclty_name) && <Tag color="cyan" className="m-0">{r.spcltyName || r.spclty_name}</Tag>}
+          {r.admission_type_name && <span className="text-xs text-gray-500">{r.admission_type_name}</span>}
+        </div>
+        <div className="mt-0.5 flex items-center gap-1 truncate text-xs text-gray-600">
+          <PiStethoscopeBold className="shrink-0 text-gray-400" aria-hidden />
+          <span className="truncate">{r.doctorName || r.incharge_doctor || '-'}</span>
+        </div>
+      </div>
+    ),
+  };
 
-  const dischargedColumns: ColumnsType<PatientRecord> = [
+  const columns: ColumnsType<PatientRecord> = [
+    bedCol,
+    patientCol(),
     {
-      title: 'ลำดับ',
-      key: 'index',
-      width: 70,
-      align: 'center',
-      render: (_: unknown, __: PatientRecord, index: number) => index + 1,
-    },
-    { title: 'HN', dataIndex: 'hn', key: 'hn', width: 100,align: 'center' },
-    { title: 'AN', dataIndex: 'an', key: 'an', width: 100,align: 'center' },
-    {
-      title: 'ชื่อ-สกุล',
-      key: 'name',
+      title: 'Admit', key: 'admitDate', width: 150,
       render: (_, r) => {
-        const displayName = r.name || r.patient_name || '';
+        const a = admitOf(r);
+        if (!a) return r.admitDate || '-';
+        const day = dayOfStay(a, today);
         return (
-          <div className="flex items-center gap-2">
-            <Avatar style={{ backgroundColor: '#888', flexShrink: 0 }} size="small">
-              {displayName?.charAt(0) || '?'}
-            </Avatar>
-            <span className="font-semibold text-gray-600">{displayName}</span>
+          <div>
+            <div className="text-sm tabular-nums">{beShort(a)}</div>
+            <Tag className="m-0 mt-0.5" color={isNew(r) ? 'green' : day >= 7 ? 'orange' : 'default'}>
+              {isNew(r) ? 'รับใหม่วันนี้' : `นอนวันที่ ${day}`}
+            </Tag>
           </div>
         );
-      }
+      },
     },
-    { title: 'เตียง',align: 'center', key: 'bed', width: 100, render: (_, r) => r.bed || r.bedno || '-' },
+    careCol,
     {
-      title: 'วันที่ Admit',
-      key: 'admitDate',
-      width: 150,
-      align: 'center',
-      render: (_, r) => {
-        const dt = r.admitDateTimeIso || r.reg_datetime;
-        return dt ? dayjs(dt).format('DD/MM/YYYY HH:mm') : (r.admitDate || '-');
-      }
-    },
-    { title: 'แผนก', key: 'spclty_name',align: 'center', width: 120, render: (_, r) => r.spcltyName || r.spclty_name || '-' },
-    { title: 'แพทย์เจ้าของไข้', key: 'incharge_doctor', width: 250, render: (_, r) => r.doctorName || r.incharge_doctor || '-' },
-    { title: 'ประเภทการจำหน่าย', dataIndex: 'discharge_type_name', key: 'discharge_type_name',align: 'center', width: 150, render: (text) => text || '-' },
-    {
-      title: 'ดำเนินการ',
-      key: 'action',
-      align: 'center',
-      width: 200,
+      title: 'ดำเนินการ', key: 'action', align: 'right', width: 520,
       render: (_, record) => (
-        <Space>
-          <Button
-            className="text-blue-600 border-blue-600 hover:bg-blue-50 flex items-center justify-center"
-            icon={<PiFolderOpenBold className="text-lg" />}
-            title="สรุปข้อมูลผู้ป่วย"
-            onClick={() => window.open(`/ipd/summary/${record.an}`, '_blank')}
-          />
-          <Button
-            type="primary"
-            danger
-            onClick={() => {
-              Swal.fire({
-                title: 'ยกเลิกจำหน่าย',
-                text: `ยืนยันยกเลิกจำหน่ายผู้ป่วย ${record.name || record.patient_name} (AN: ${record.an}) ?`,
-                icon: 'warning',
-                showCancelButton: true,
-                confirmButtonColor: '#006b5f',
-                cancelButtonColor: '#d33',
-                confirmButtonText: 'ยืนยัน',
-                cancelButtonText: 'ปิด',
-              }).then(async (result) => {
-                if (result.isConfirmed) {
-                  try {
-                    const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
-                    const headers = token ? { Authorization: `Bearer ${token}` } : {};
-                    await axios.patch(`/api/v1/patients/cancel-discharge/${record.admission_list_id}`, null, { headers });
-                    Swal.fire({ icon: 'success', title: 'สำเร็จ', text: 'ยกเลิกจำหน่ายสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
-                    fetchPatients();
-                    fetchDischargedPatients();
-                  } catch (error: any) {
-                    const st = error?.response?.status;
-                    Swal.fire({ icon: 'error', title: `ผิดพลาด (${st ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาด กรุณาลองใหม่', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
-                  }
-                }
-              });
-            }}
-          >
-            ยกเลิกจำหน่าย
-          </Button>
-        </Space>
+        <div className="flex items-center justify-end gap-1.5 *:shrink-0">
+          <Dropdown trigger={['click']} menu={{ items: RECORD_MENU, onClick: ({ key }) => openRecord(key, record.an), className: MENU_CLASS }}>
+            <Button type="primary" icon={<PiClipboardTextBold />}>แบบบันทึก <PiCaretDownBold className="text-xs" /></Button>
+          </Dropdown>
+          <Dropdown trigger={['click']} menu={{ items: ASSESS_MENU, onClick: ({ key }) => openRecord(key, record.an), className: MENU_CLASS }}>
+            <Button className="border-orange-300! text-orange-700!" icon={<PiShieldWarningBold />}>แบบประเมิน <PiCaretDownBold className="text-xs" /></Button>
+          </Dropdown>
+          <Tooltip title="สรุปข้อมูลผู้ป่วย">
+            <Button icon={<PiFolderOpenBold className="text-base" />} aria-label="สรุปข้อมูลผู้ป่วย" onClick={() => window.open(`/ipd/summary/${record.an}`, '_blank')} />
+          </Tooltip>
+          <Tooltip title="แก้ไขข้อมูลการรับเข้า">
+            <Button icon={<PiPencilSimpleBold className="text-base" />} aria-label="แก้ไขข้อมูลการรับเข้า" onClick={() => openEditDrawer(record)} />
+          </Tooltip>
+          <Button icon={<PiSignOutBold />} className="border-rose-300! text-rose-700!" onClick={() => openDischarge(record)}>จำหน่าย/ย้าย</Button>
+        </div>
       ),
     },
   ];
+
+  const dischargedColumns: ColumnsType<PatientRecord> = [
+    bedCol,
+    patientCol(true),
+    {
+      title: 'Admit → จำหน่าย', key: 'dates', width: 210,
+      render: (_, r) => {
+        const a = admitOf(r);
+        const d = r.discharge_datetime ? dayjs(r.discharge_datetime) : null;
+        return (
+          <div className="text-sm tabular-nums">
+            <div className="text-gray-500">{a ? beShort(a) : '-'}</div>
+            <div className="font-semibold">{d ? beShort(d) : '-'}
+              {a && d && <span className="ml-1.5 text-xs font-normal text-gray-500">({Math.max(0, d.startOf('day').diff(a.startOf('day'), 'day'))} วัน)</span>}
+            </div>
+          </div>
+        );
+      },
+    },
+    careCol,
+    {
+      title: 'ประเภทการจำหน่าย', dataIndex: 'discharge_type_name', key: 'discharge_type_name', width: 150,
+      render: (text?: string) => text ? <Tag className="m-0" color={/ย้าย/.test(text) ? 'blue' : /refer|ส่งต่อ/i.test(text) ? 'orange' : 'green'}>{text}</Tag> : '-',
+    },
+    {
+      title: 'ดำเนินการ', key: 'action', align: 'right', width: 200,
+      render: (_, record) => (
+        <div className="flex items-center justify-end gap-1.5">
+          <Tooltip title="สรุปข้อมูลผู้ป่วย">
+            <Button icon={<PiFolderOpenBold className="text-base" />} aria-label="สรุปข้อมูลผู้ป่วย" onClick={() => window.open(`/ipd/summary/${record.an}`, '_blank')} />
+          </Tooltip>
+          <Button danger onClick={() => cancelDischarge(record)}>ยกเลิกจำหน่าย</Button>
+        </div>
+      ),
+    },
+  ];
+
+  /* การ์ดสรุปด้านบน — กดเพื่อกรอง (กดซ้ำ = ทั้งหมด) */
+  const tiles: { key: 'all' | 'new' | 'long' | 'out'; label: string; value: number | string; icon: React.ReactNode; tone: string }[] = [
+    { key: 'all', label: 'ผู้ป่วยในหอ', value: selectedWard ? patients.length : '–', icon: <PiBedBold />, tone: 'bg-teal-100 text-teal-700' },
+    { key: 'new', label: 'รับใหม่วันนี้', value: selectedWard ? newCount : '–', icon: <PiUserPlusBold />, tone: 'bg-emerald-100 text-emerald-700' },
+    { key: 'long', label: 'นอน ≥ 7 วัน', value: selectedWard ? longCount : '–', icon: <PiClockBold />, tone: 'bg-orange-100 text-orange-700' },
+    { key: 'out', label: `จำหน่าย ${beShort(dischargedDateRange[0], false)}–${beShort(dischargedDateRange[1], false)}`, value: selectedWard ? dischargedPatients.length : '–', icon: <PiSignOutBold />, tone: 'bg-slate-100 text-slate-600' },
+  ];
+  const onTile = (k: typeof tiles[number]['key']) => {
+    if (k === 'out') { setActiveTab('discharged'); return; }
+    setActiveTab('current');
+    setQuick(cur => (cur === k ? 'all' : k));
+  };
+
+  const dischargeCfg = DISCHARGE_TYPES.find(t => t.value === dischargeType)!;
 
   return (
     <div className="bg-slate-50 min-h-screen font-sans">
       <Navbar />
-      <div className="p-6">
-        <Card className="shadow-xl rounded-2xl border-none">
-          <div className="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
-            <div className="flex items-center gap-2 w-full md:w-auto">
-               <h2 className="text-xl font-bold text-[var(--brand-text)] m-0 whitespace-nowrap">รายชื่อผู้ป่วย</h2>
+      <div className="p-4 sm:p-6 max-w-400 mx-auto">
+        {/* หัวหน้า + เลือกหอ */}
+        <div className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-4 min-w-0">
+            <div className="w-10 h-10 shrink-0 bg-white/20 rounded-xl flex items-center justify-center">
+              <PiUsersThreeBold className="text-white text-xl" />
             </div>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold text-white m-0 leading-snug">ทะเบียนผู้ป่วย</h1>
+              <div className="text-white/80 text-sm">
+                {selectedWard ? currentWardName : 'เลือกหอผู้ป่วยเพื่อดูรายชื่อ'} · {today.toDate().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+              </div>
+            </div>
+          </div>
+          <Select
+            value={selectedWard}
+            onChange={handleWardChange}
+            className="w-full sm:w-72"
+            size="large"
+            placeholder="เลือกหอผู้ป่วย..."
+            showSearch
+            optionFilterProp="children"
+            aria-label="หอผู้ป่วย"
+          >
+            {wards.map(w => <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>)}
+          </Select>
+        </div>
 
-            <div className="flex flex-wrap items-center gap-3 w-full md:w-auto justify-end">
-              <span className="text-gray-600">เลือกหอผู้ป่วย:</span>
-              <Select
-                value={selectedWard}
-                style={{ width: 200 }}
-                onChange={handleWardChange}
-                className="min-w-50"
-                placeholder="เลือกหอผู้ป่วย..."
-              >
-                {wards.map(w => <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>)}
-              </Select>
+        {/* การ์ดสรุป */}
+        <div className="mb-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {tiles.map(t => {
+            const on = t.key === 'out' ? activeTab === 'discharged' : activeTab === 'current' && quick === t.key && t.key !== 'all';
+            return (
+              <button key={t.key} type="button" aria-pressed={on} onClick={() => onTile(t.key)} disabled={!selectedWard}
+                className={`flex items-center gap-3 rounded-xl border bg-white px-4 py-3 text-left shadow-sm transition-colors cursor-pointer disabled:cursor-default ${on ? 'border-teal-600 ring-1 ring-teal-600' : 'border-gray-200 hover:border-teal-300'}`}>
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xl ${t.tone}`} aria-hidden>{t.icon}</span>
+                <span className="min-w-0">
+                  <span className="block text-2xl font-bold leading-tight tabular-nums">{t.value}</span>
+                  <span className="block truncate text-xs text-gray-500">{t.label}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-              <Input
-                prefix={<VscSearch className="text-gray-400" />}
-                placeholder="ค้นหา HN หรือ ชื่อ"
-                style={{ width: 200 }}
-                onChange={e => setSearchText(e.target.value)}
-              />
+        <Card className="shadow-sm rounded-xl border border-gray-100" styles={{ body: { padding: 12 } }}>
+          {/* แถบค้นหา */}
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <Input
+              prefix={<VscSearch className="text-gray-400" />}
+              placeholder="ค้นหา ชื่อ / HN / AN / เตียง"
+              allowClear
+              value={searchText}
+              onChange={e => setSearchText(e.target.value)}
+              /* antd ตั้ง width:100% นอก layer ของ Tailwind — ต้องใช้ ! */
+              className="w-full! sm:w-80!"
+              size="large"
+              aria-label="ค้นหาผู้ป่วย"
+            />
+            {quick !== 'all' && activeTab === 'current' && (
+              <Tag closable onClose={() => setQuick('all')} color="cyan" className="m-0 flex items-center gap-1 px-2 py-1 text-sm">
+                <PiCheckBold aria-hidden /> {quick === 'new' ? 'รับใหม่วันนี้' : 'นอน ≥ 7 วัน'}
+              </Tag>
+            )}
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {activeTab === 'discharged' && (
+                <DatePicker.RangePicker
+                  value={dischargedDateRange}
+                  onChange={(dates) => { if (dates && dates[0] && dates[1]) setDischargedDateRange([dates[0], dates[1]]); }}
+                  format="DD/MM/YYYY"
+                  allowClear={false}
+                  prefix={<PiCalendarBlankBold className="text-gray-400" />}
+                  aria-label="ช่วงวันที่จำหน่าย"
+                />
+              )}
+              <Button icon={<VscRefresh />} onClick={activeTab === 'current' ? fetchPatients : fetchDischargedPatients}
+                loading={activeTab === 'current' ? loading : dischargedLoading} disabled={!selectedWard}>
+                รีเฟรช
+              </Button>
             </div>
           </div>
 
@@ -626,41 +665,23 @@ export default function PatientList() {
             activeKey={activeTab}
             onChange={setActiveTab}
             type="card"
-            className="[&_.ant-tabs-tab-active]:bg-[#006b5f]! [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-white! [&_.ant-tabs-tab]:font-semibold [&_.ant-tabs-tab]:px-6 [&_.ant-tabs-tab]:py-2"
-            tabBarExtraContent={
-              activeTab === 'current' ? (
-                <Button icon={<VscRefresh />} onClick={fetchPatients} loading={loading}>
-                  รีเฟรช
-                </Button>
-              ) : (
-                <div className="flex items-center gap-3">
-                  <span className="text-gray-600">ช่วงวันที่จำหน่าย:</span>
-                  <DatePicker.RangePicker
-                    value={dischargedDateRange}
-                    onChange={(dates) => { if (dates && dates[0] && dates[1]) setDischargedDateRange([dates[0], dates[1]]); }}
-                    format="DD/MM/YYYY"
-                    allowClear={false}
-                  />
-                  <Button icon={<VscRefresh />} onClick={fetchDischargedPatients} loading={dischargedLoading}>
-                    รีเฟรช
-                  </Button>
-                </div>
-              )
-            }
+            className="[&_.ant-tabs-tab-active]:bg-[#006b5f]! [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-white! [&_.ant-tabs-tab]:font-semibold [&_.ant-tabs-tab]:px-5 [&_.ant-tabs-nav]:mb-0!"
             items={[
               {
                 key: 'current',
                 label: `ผู้ป่วยปัจจุบัน (${filteredPatients.length})`,
                 children: (
                   <Table
-                      columns={columns}
-                      dataSource={filteredPatients}
-                      rowKey="admission_list_id"
-                      pagination={{ pageSize: 10 }}
-                      size="middle"
-                      {...tableLoading(loading, filteredPatients, 'ไม่พบข้อมูล หรือยังไม่ได้เลือกหอผู้ป่วย')}
-                      className="[&_.ant-table-thead_.ant-table-cell]:bg-[#006b5f]! [&_.ant-table-thead_.ant-table-cell]:text-white! [&_.ant-table-thead_.ant-table-cell]:font-semibold!"
-                    />
+                    columns={columns}
+                    dataSource={filteredPatients}
+                    rowKey="admission_list_id"
+                    pagination={{ defaultPageSize: 50, showSizeChanger: true, pageSizeOptions: [20, 50, 100], hideOnSinglePage: true }}
+                    size="middle"
+                    scroll={{ x: 1100 }}
+                    sticky
+                    {...tableLoading(loading, filteredPatients, selectedWard ? (q || quick !== 'all' ? 'ไม่พบผู้ป่วยที่ตรงกับการค้นหา' : 'ไม่มีผู้ป่วยในหอนี้') : 'เลือกหอผู้ป่วยด้านบนก่อน')}
+                    className="[&_.ant-table-thead_.ant-table-cell]:bg-teal-50! [&_.ant-table-thead_.ant-table-cell]:text-teal-900! [&_.ant-table-thead_.ant-table-cell]:font-semibold!"
+                  />
                 ),
               },
               {
@@ -668,302 +689,167 @@ export default function PatientList() {
                 label: `ผู้ป่วยจำหน่าย (${filteredDischargedPatients.length})`,
                 children: (
                   <Table
-                      columns={dischargedColumns}
-                      dataSource={filteredDischargedPatients}
-                      rowKey="admission_list_id"
-                      pagination={{ pageSize: 10 }}
-                      size="middle"
-                      {...tableLoading(dischargedLoading, filteredDischargedPatients, 'ไม่พบข้อมูลผู้ป่วยจำหน่าย')}
-                      className="[&_.ant-table-thead_.ant-table-cell]:bg-gray-500! [&_.ant-table-thead_.ant-table-cell]:text-white! [&_.ant-table-thead_.ant-table-cell]:font-semibold!"
-                    />
+                    columns={dischargedColumns}
+                    dataSource={filteredDischargedPatients}
+                    rowKey="admission_list_id"
+                    pagination={{ defaultPageSize: 50, showSizeChanger: true, pageSizeOptions: [20, 50, 100], hideOnSinglePage: true }}
+                    size="middle"
+                    scroll={{ x: 1000 }}
+                    sticky
+                    {...tableLoading(dischargedLoading, filteredDischargedPatients, selectedWard ? 'ไม่พบผู้ป่วยจำหน่ายในช่วงวันที่นี้' : 'เลือกหอผู้ป่วยด้านบนก่อน')}
+                    className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-100! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold!"
+                  />
                 ),
               },
             ]}
           />
         </Card>
 
+        {/* ---------- ลิ้นชักจำหน่าย / ย้าย ---------- */}
         <Drawer
           title={<span className="text-white font-bold text-lg">จำหน่าย / ย้ายผู้ป่วย</span>}
           placement="right"
-          styles={{ wrapper: { width: 500 } }}
+          size="min(520px, 100vw)"
           onClose={handleCancelShift}
           open={isDrawerOpen}
           className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-close]:text-white font-sans"
+          footer={selectedPatient && (
+            <div className="flex items-center justify-end gap-2">
+              <Button onClick={handleCancelShift}>ยกเลิก</Button>
+              <Button type="primary" icon={dischargeCfg.icon} onClick={handleConfirmShift} loading={isSubmitting} size="large">
+                ยืนยัน{dischargeCfg.label}
+              </Button>
+            </div>
+          )}
         >
           {selectedPatient && (
-            <div className="space-y-6">
-              <div className="bg-linear-to-r from-teal-50 to-white dark:from-[#113536] dark:to-[#1f1f1f] p-4 rounded-xl border border-teal-100">
-                <div className="flex items-center gap-4">
-                  <div className="w-14 h-14 rounded-full bg-[#006b5f] flex items-center justify-center shrink-0">
-                    <PiUserBold className="w-7 h-7 text-white" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-gray-800 m-0">{selectedPatient.name || selectedPatient.patient_name}</h3>
-                    <div className="flex flex-wrap items-center gap-2 mt-2">
-                      <Tag color="blue" className="m-0">HN: {selectedPatient.hn}</Tag>
-                      <Tag color="orange" className="m-0">AN: {selectedPatient.an}</Tag>
-                    </div>
-                  </div>
-                </div>
-                <Divider className="my-3" />
-                <div className="grid grid-cols-2 gap-y-3 gap-x-2 text-sm">
-                  <div>
-                    <span className="text-gray-500 block text-xs">หอผู้ป่วยปัจจุบัน</span>
-                    <span className="font-semibold text-gray-800">{currentWardName}</span>
-                  </div>
-                  <div>
-                    <span className="text-gray-500 block text-xs">เตียง</span>
-                    <span className="font-semibold text-gray-800">{(selectedPatient.bed || selectedPatient.bedno) ? `เตียง ${selectedPatient.bed || selectedPatient.bedno}` : '-'}</span>
-                  </div>
-                </div>
-              </div>
+            <>
+              <PatientBanner p={selectedPatient} wardName={currentWardName} />
 
-              <div className="space-y-5">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    <span className="text-red-500 mr-1">*</span>
-                    ประเภทการจำหน่าย
-                  </label>
-                  <Radio.Group 
-                    onChange={(e) => setDischargeType(e.target.value)} 
-                    value={dischargeType}
-                    buttonStyle="solid"
-                    className="w-full flex"
-                  >
-                    {dischargeTypes.map(type => (
-                      <Radio.Button 
-                        key={type.value} 
-                        value={type.value}
-                        className="flex-1 flex justify-center items-center h-10 transition-colors"
-                      >
-                        <span className="flex items-center gap-2">{type.icon} {type.label}</span>
-                      </Radio.Button>
-                    ))}
-                  </Radio.Group>
+              {/* ประเภท: การ์ดใหญ่ 3 ใบ */}
+              <section className="mb-3 rounded-xl border border-gray-200 bg-gray-50/60 p-3" aria-label="ประเภทการจำหน่าย">
+                <SectionHead className="border-gray-200 bg-gray-100 text-gray-700" icon={<PiSignOutBold />} title="ประเภทการจำหน่าย" />
+                <div role="radiogroup" className="grid grid-cols-3 gap-2">
+                  {DISCHARGE_TYPES.map(t => {
+                    const on = dischargeType === t.value;
+                    return (
+                      <button key={t.value} type="button" role="radio" aria-checked={on} onClick={() => setDischargeType(t.value)}
+                        className={`flex flex-col items-center gap-1.5 rounded-xl border px-2 py-3 text-center transition-colors cursor-pointer ${on ? t.on : 'border-gray-200 bg-white hover:bg-gray-50'}`}>
+                        <span className={`flex h-9 w-9 items-center justify-center rounded-full text-lg ${on ? t.dot : 'bg-gray-100 text-gray-500'}`} aria-hidden>{t.icon}</span>
+                        <span className="text-sm font-semibold leading-tight">{t.label}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {dischargeType === 'transfer' && (
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      <span className="text-red-500 mr-1">*</span>
-                      <PiArrowRightBold className="inline w-4 h-4 mr-1" />
-                      หอผู้ป่วยปลายทาง
-                    </label>
-                    <Select
-                      placeholder="เลือกหอผู้ป่วยปลายทาง"
-                      value={move_to_ward}
-                      onChange={setMoveToWard}
-                      className="w-full"
-                      size="medium"
-                      showSearch
-                      optionFilterProp="children"
-                    >
-                      {wards
-                        .filter(w => w.his_code !== selectedWard)
-                        .map(w => (
-                          <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>
-                        ))
-                      }
+                  <div className="mt-3">
+                    <label htmlFor="move-to-ward" className="mb-1 block text-sm font-semibold"><span className="text-red-500 mr-1">*</span>หอผู้ป่วยปลายทาง</label>
+                    <Select id="move-to-ward" placeholder="เลือกหอผู้ป่วยปลายทาง" value={move_to_ward} onChange={setMoveToWard}
+                      className="w-full" size="large" showSearch optionFilterProp="children">
+                      {wards.filter(w => w.his_code !== selectedWard).map(w => <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>)}
                     </Select>
                   </div>
                 )}
-
                 {dischargeType === 'refer' && (
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      <span className="text-red-500 mr-1">*</span>
-                      <PiArrowRightBold className="inline w-4 h-4 mr-1" />
-                      โรงพยาบาลปลายทาง
-                    </label>
-                    <Input
-                      placeholder="ระบุชื่อโรงพยาบาลปลายทาง"
-                      value={referHospital}
-                      onChange={(e) => setReferHospital(e.target.value)}
-                      size="medium"
-                      className="w-full"
-                    />
+                  <div className="mt-3">
+                    <label htmlFor="refer-hosp" className="mb-1 block text-sm font-semibold"><span className="text-red-500 mr-1">*</span>โรงพยาบาลปลายทาง</label>
+                    <Input id="refer-hosp" placeholder="ระบุชื่อโรงพยาบาลปลายทาง" value={referHospital} onChange={(e) => setReferHospital(e.target.value)} size="large" />
                   </div>
                 )}
+              </section>
 
-                <div className="grid grid-cols-2 gap-4">
+              {/* เวลา + LOS */}
+              <section className="rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="วันเวลา">
+                <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiClockBold />} title="วันเวลา"
+                  right={shiftTypeId ? <Tag color="blue" className="m-0 font-bold">จำหน่ายเวร{SHIFT_NAME[shiftTypeId]}</Tag> : undefined} />
+                <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      <span className="text-red-500 mr-1">*</span>
-                      วันที่เวลารับเข้าตึก
-                    </label>
-                    <DatePicker 
-                      value={admitDateTime}
-                      onChange={setAdmitDateTime}
-                      className="w-full"
-                      size="medium"
-                      showTime
-                      disabled
-                      placeholder="เลือกวันและเวลา"
-                      format="DD/MM/YYYY HH:mm"
-                    />
+                    <div className="mb-1 text-xs font-semibold text-gray-600">รับเข้าตึก</div>
+                    <div className="flex h-10 items-center rounded-lg border border-gray-200 bg-white px-3 text-sm tabular-nums text-gray-700">
+                      {/* รูปแบบเดียวกับช่องเลือกวันจำหน่ายข้าง ๆ (ไม่ปน พ.ศ./ค.ศ. ในกล่องเดียวกัน) */}
+                      {admitDateTime ? admitDateTime.format('DD/MM/YYYY HH:mm') : '-'}
+                    </div>
                   </div>
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      <span className="text-red-500 mr-1">*</span>
-                      <PiCalendarCheckBold className="inline w-4 h-4 mr-1" />
-                      วันและเวลาที่จำหน่าย
-                    </label>
-                    <DatePicker 
-                      value={dischargeDate}
-                      onChange={handleDischargeDateChange}
-                      className="w-full"
-                      size="medium"
-                      showTime
-                      placeholder="เลือกวันและเวลา"
-                      format="DD/MM/YYYY HH:mm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      จำนวนวันนอน (LOS)
-                    </label>
-                    <Input
-                      value={`${los} วัน`}
-                      readOnly
-                      size="medium"
-                      className="bg-teal-50 text-center font-bold text-[var(--brand-text)] border-teal-200"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      จำหน่ายเวร
-                    </label>
-                    <Select 
-                      value={shiftTypeId}
-                      className="w-full"
-                      size="medium"
-                      placeholder="เวร"
-                      disabled
-                    >
-                      {shiftTypes.map(s => <Option key={s.admission_change_shift_type_id} value={s.admission_change_shift_type_id}>{s.shift_name}</Option>)}
-                    </Select>
+                    <label htmlFor="discharge-at" className="mb-1 block text-xs font-semibold text-gray-600"><span className="text-red-500 mr-1">*</span>จำหน่าย/ย้าย</label>
+                    <DatePicker id="discharge-at" value={dischargeDate} onChange={handleDischargeDateChange} className="w-full" size="large"
+                      showTime format="DD/MM/YYYY HH:mm" allowClear={false} />
                   </div>
                 </div>
-              </div>
-
-              <div className="flex justify-end gap-3 pt-4 border-t border-gray-100 mt-6">
-                <Button 
-                  size="medium"
-                  onClick={handleCancelShift}
-                >
-                  ยกเลิก
-                </Button>
-                <Button 
-                  type="primary"
-                  size="medium"
-                  icon={<PiArrowRightBold className="w-4 h-4" />}
-                  onClick={handleConfirmShift}
-                  loading={isSubmitting}
-                  className="bg-[#006b5f] hover:bg-[#00554c] border-[#006b5f] shadow-lg shadow-teal-900/20"
-                >
-                  ยืนยันการจำหน่าย
-                </Button>
-              </div>
-            </div>
+                <div className="mt-3 flex items-center justify-between rounded-lg border border-sky-200 bg-white px-3 py-2">
+                  <span className="text-sm text-gray-600">จำนวนวันนอน (LOS)</span>
+                  <span className="text-2xl font-bold text-sky-800 tabular-nums">{los} <span className="text-sm font-semibold">วัน</span></span>
+                </div>
+                <div className="mt-1 text-xs text-gray-500">เวรคิดจากเวลาที่จำหน่าย · LOS นับเศษตั้งแต่ 6 ชม. เป็น 1 วัน</div>
+              </section>
+            </>
           )}
         </Drawer>
 
-        {/* Edit Drawer */}
+        {/* ---------- ลิ้นชักแก้ไข ---------- */}
         <Drawer
-          title={<span className="text-white font-bold text-lg">แก้ไขข้อมูลผู้ป่วย</span>}
+          title={<span className="text-white font-bold text-lg">แก้ไขข้อมูลการรับเข้า</span>}
           placement="right"
-          styles={{ wrapper: { width: 500 } }}
+          size="min(520px, 100vw)"
           onClose={closeEditDrawer}
           open={isEditDrawerOpen}
           className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-close]:text-white"
-        >
-          {editPatient && (
-            <div className="mb-4 p-4 bg-teal-50 rounded-lg border border-teal-100">
-              <span className="text-lg font-bold text-[var(--brand-text)] block">{editPatient.name || editPatient.patient_name}</span>
-              <div className="flex gap-4 text-gray-600 mt-1">
-                <span>HN: <strong className="text-gray-800">{editPatient.hn}</strong></span>
-                <span>AN: <strong className="text-gray-800">{editPatient.an}</strong></span>
-              </div>
+          footer={(
+            <div className="flex items-center justify-end gap-2">
+              <Button onClick={closeEditDrawer}>ยกเลิก</Button>
+              <Button type="primary" icon={<VscSave />} loading={editSubmitting} onClick={() => editForm.submit()} size="large">บันทึกข้อมูล</Button>
             </div>
           )}
+        >
+          {editPatient && <PatientBanner p={editPatient} wardName={currentWardName} />}
 
-          <Form layout="vertical" form={editForm} onFinish={onEditFinish}>
-            <Form.Item label="รับเข้าตึก" name="wardId" rules={[{ required: true, message: 'กรุณาเลือกหอผู้ป่วย' }]}>
-              <Select placeholder="เลือกหอผู้ป่วย" showSearch optionFilterProp="children">
-                {wards.map(w => <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>)}
-              </Select>
-            </Form.Item>
-
-            <Form.Item label="ประเภทการรับเข้า" name="admissionTypeId" rules={[{ required: true, message: 'กรุณาเลือกประเภทการรับเข้า' }]}>
-              <Select placeholder="เลือกประเภท">
-                {admissionTypes.map(t => (
-                  <Option key={t.admission_type_id} value={t.admission_type_id}>{t.admission_type_name}</Option>
-                ))}
-              </Select>
-            </Form.Item>
-
-            {editAdmissionTypeIdValue === 2 && (
-              <Form.Item label="รับย้ายจากหอผู้ป่วย" name="referFromWardId" rules={[{ required: true, message: 'กรุณาเลือกหอผู้ป่วยต้นทาง' }]}>
+          <Form layout="vertical" form={editForm} onFinish={onEditFinish} className="[&_.ant-form-item]:mb-3!">
+            <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="การรับเข้า">
+              <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiUserPlusBold />} title="การรับเข้า" />
+              <Form.Item label="รับเข้าตึก" name="wardId" rules={[{ required: true, message: 'กรุณาเลือกหอผู้ป่วย' }]}>
                 <Select placeholder="เลือกหอผู้ป่วย" showSearch optionFilterProp="children">
                   {wards.map(w => <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>)}
                 </Select>
               </Form.Item>
-            )}
-
-            <Form.Item label="แผนกการรักษา" name="specialtyCode" rules={[{ required: true, message: 'กรุณาเลือกแผนก' }]}>
-              <Select placeholder="เลือกแผนก" showSearch optionFilterProp="children">
-                {specialties.map(s => <Option key={s.spclty} value={s.spclty}>{s.name}</Option>)}
-              </Select>
-            </Form.Item>
-
-            <Form.Item label="แพทย์เจ้าของไข้" name="doctor_name">
-              <Input placeholder="ระบุชื่อแพทย์" />
-            </Form.Item>
-
-            <Row gutter={16}>
-              <Col span={12}>
-                <Form.Item label="วันที่รับการรักษา" name="admitDate" rules={[{ required: true, message: 'กรุณาระบุวันที่' }]}>
-                  <DatePicker
-                    showTime
-                    format="DD/MM/YYYY HH:mm"
-                    className="w-full"
-                    placeholder="เลือกวันเวลา"
-                    onChange={handleAdmitDateChange}
-                  />
-                </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item label="เวร" name="shiftTypeId" rules={[{ required: true, message: 'กรุณาเลือกเวร' }]}>
-                  <Select placeholder="เลือกเวร" disabled>
-                    {shiftTypes.map(s => (
-                      <Option key={s.admission_change_shift_type_id} value={s.admission_change_shift_type_id}>
-                        {s.shift_name}
-                      </Option>
-                    ))}
+              <Form.Item label="ประเภทการรับเข้า" name="admissionTypeId" rules={[{ required: true, message: 'กรุณาเลือกประเภทการรับเข้า' }]}>
+                <Select placeholder="เลือกประเภท">
+                  {admissionTypes.map(t => <Option key={t.admission_type_id} value={t.admission_type_id}>{t.admission_type_name}</Option>)}
+                </Select>
+              </Form.Item>
+              {editAdmissionTypeIdValue === 2 && (
+                <Form.Item label="รับย้ายจากหอผู้ป่วย" name="referFromWardId" rules={[{ required: true, message: 'กรุณาเลือกหอผู้ป่วยต้นทาง' }]}>
+                  <Select placeholder="เลือกหอผู้ป่วย" showSearch optionFilterProp="children">
+                    {wards.map(w => <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>)}
                   </Select>
                 </Form.Item>
-              </Col>
-            </Row>
+              )}
+              <Form.Item label={<span>วันเวลารับเข้า {editShiftId ? <Tag color="blue" className="ml-1">เวร{SHIFT_NAME[editShiftId]}</Tag> : null}</span>}
+                name="admitDate" rules={[{ required: true, message: 'กรุณาระบุวันที่' }]} extra="เวรตั้งให้ตามเวลาที่เลือก" className="mb-0!">
+                <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" placeholder="เลือกวันเวลา" onChange={handleAdmitDateChange} allowClear={false} />
+              </Form.Item>
+              <Form.Item name="shiftTypeId" hidden rules={[{ required: true, message: 'กรุณาเลือกเวร' }]}><Input /></Form.Item>
+            </section>
 
-            <Row gutter={16}>
-              <Col span={12}>
-                <Form.Item label="เตียง" name="bed" rules={[{ required: true, message: 'ระบุเตียง' }]}>
-                  <Input placeholder="ระบุเลขเตียง" />
+            <section className="rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="การรักษาและเตียง">
+              <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiStethoscopeBold />} title="การรักษาและเตียง" />
+              <Form.Item label="แผนกการรักษา" name="specialtyCode" rules={[{ required: true, message: 'กรุณาเลือกแผนก' }]}>
+                <Select placeholder="เลือกแผนก" showSearch optionFilterProp="children">
+                  {specialties.map(s => <Option key={s.spclty} value={s.spclty}>{s.name}</Option>)}
+                </Select>
+              </Form.Item>
+              <Form.Item label="แพทย์เจ้าของไข้" name="doctor_name">
+                <Input placeholder="ระบุชื่อแพทย์" />
+              </Form.Item>
+              <div className="grid grid-cols-2 gap-3">
+                <Form.Item label="เตียง" name="bed" rules={[{ required: true, message: 'ระบุเตียง' }]} className="mb-0!">
+                  <Input placeholder="เลขเตียง" />
                 </Form.Item>
-              </Col>
-              <Col span={12}>
-                <Form.Item label="วันเกิด" name="birthDate">
+                <Form.Item label="วันเกิด" name="birthDate" className="mb-0!">
                   <DatePicker format="DD/MM/YYYY" className="w-full" placeholder="ไม่ระบุ" disabled />
                 </Form.Item>
-              </Col>
-            </Row>
-
-            <div className="flex justify-end gap-2 pt-4 border-t border-gray-100">
-              <Button onClick={closeEditDrawer}>ยกเลิก</Button>
-              <Button type="primary" htmlType="submit" icon={<VscSave />} loading={editSubmitting} className="bg-[#006b5f]">
-                บันทึกข้อมูล
-              </Button>
-            </div>
+              </div>
+            </section>
           </Form>
         </Drawer>
       </div>

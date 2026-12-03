@@ -1,17 +1,15 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Table, Card, Typography, Modal, DatePicker, Select, message, Spin, Button, Tooltip, Alert } from 'antd';
+import { Card, Modal, DatePicker, Select, message, Spin, Button, Tooltip, Alert } from 'antd';
 import { TableSkeleton } from '@/app/components/Skeletons';
-import type { ColumnsType } from 'antd/es/table';
-import { PiMagicWandBold } from 'react-icons/pi';
+import { PiMagicWandBold, PiCalendarCheckBold, PiCaretLeftBold, PiCaretRightBold, PiUsersThreeBold, PiClockBold, PiWarningBold } from 'react-icons/pi';
 import dayjs from 'dayjs';
 import 'dayjs/locale/th';
 import axios from 'axios';
 import Navbar from '@/app/components/Navbar';
 import { WardGroupNote, type WardGroupInfo } from '@/app/lib/wardGroup';
 
-const { Title } = Typography;
 const { Option } = Select;
 
 /** ร่างที่ตัวจัดเวรอัตโนมัติคืนมา — ยังไม่ได้บันทึกลงฐานข้อมูล */
@@ -426,317 +424,72 @@ export default function ShiftMatrix() {
   */
   const holidayOf = (day: number) => holidays[currentDate.date(day).format('YYYY-MM-DD')];
 
-  const columns: ColumnsType<StaffRecord> = [
-    {
-      title: 'ชื่อ-สกุล',
-      dataIndex: 'name',
-      key: 'name',
-      fixed: 'left',
-      width: 120,
-      render: (text, record: StaffRecord) => (
-        <div className="leading-tight">
-          <div className="font-bold text-xs truncate">{text}</div>
-          <div className="text-[10px] text-gray-400 truncate">{record.position}</div>
-        </div>
-      ),
-    },
-    ...daysArray.map(day => {
-      const weekend = isWeekend(day);
-      const holiday = holidayOf(day);
-      return {
-        title: holiday ? (
-          <Tooltip title={`${holiday.name} (${HOLIDAY_TYPE_LABEL[holiday.type] ?? holiday.type})`}>
-            <span className="text-rose-200 underline decoration-dotted underline-offset-2">{day}</span>
-          </Tooltip>
-        ) : weekend ? (
-          <span className="text-yellow-300">{day}</span>
-        ) : `${day}`,
-        dataIndex: 'day_' + day,
-        key: day,
-        align: 'center' as const,
-        className: holiday ? 'bg-rose-100/70' : weekend ? 'bg-slate-100/60' : '',
-        render: (_: any, record: StaffRecord) => {
-          const shifts = dutyData[record.id]?.[day] || [];
-          return (
-            <div
-              onClick={() => handleCellClick(record, day)}
-              className={`cursor-pointer h-8 flex flex-wrap justify-center items-center content-center transition-colors ${
-                holiday ? 'hover:bg-rose-200' : weekend ? 'hover:bg-slate-200' : 'hover:bg-blue-50'
-              }`}
-            >
-              {shifts.length > 0 ? (
-                shifts.map((s) => {
-                  const st = shiftTypes.find(t => t.code === s);
-                  const label = st ? st.name : s;
-                  const color = s.startsWith('M') ? 'text-blue-600'
-                    : s.startsWith('A') ? 'text-orange-500'
-                    : s.startsWith('N') ? 'text-purple-600'
-                    : 'text-blue-500'; // OFF
-                  return (
-                    <span key={s} className={`text-[10px] font-bold mx-0.5 whitespace-nowrap ${color}`}>
-                      {s === 'OFF' ? 'x' : label}
-                    </span>
-                  );
-                })
-              ) : (
-                <span className="text-gray-300 text-[10px]">-</span>
-              )}
-            </div>
-          );
-        },
-      };
-    }),
-    {
-      title: 'เช้า',
-      key: 'M',
-      width: 45,
-      align: 'center',
-      className: 'bg-blue-50 text-blue-600 font-bold',
-      render: (_, record) => Object.values(dutyData[record.id] || {}).flat().filter(s => s === 'M').length || '-',
-    },
-    {
-      title: 'บ่าย',
-      key: 'A',
-      width: 45,
-      align: 'center',
-      className: 'bg-orange-50 text-orange-600 font-bold',
-      render: (_, record) => Object.values(dutyData[record.id] || {}).flat().filter(s => s === 'A').length || '-',
-    },
-    {
-      title: 'ดึก',
-      key: 'N',
-      width: 45,
-      align: 'center',
-      className: 'bg-purple-50 text-purple-600 font-bold',
-      render: (_, record) => Object.values(dutyData[record.id] || {}).flat().filter(s => s === 'N').length || '-',
-    },
-    {
-      title: 'OFF',
-      key: 'OFF',
-      width: 45,
-      align: 'center',
-      className: 'bg-gray-100 text-gray-500',
-      render: (_, record) => Object.values(dutyData[record.id] || {}).flat().filter(s => s === 'OFF').length || '-',
-    },
-    {
-      title: 'OT8',
-      key: 'OT8',
-      width: 45,
-      align: 'center',
-      className: 'bg-red-50 text-red-600 font-bold',
-      render: (_, record) => Object.values(dutyData[record.id] || {}).flat().filter(s => s.includes('_OT') && !s.includes('OT4')).length || '-',
-    },
-    {
-      title: 'OT4',
-      key: 'OT4',
-      width: 45,
-      align: 'center',
-      className: 'bg-red-50/70 text-red-400 font-bold',
-      render: (_, record) => Object.values(dutyData[record.id] || {}).flat().filter(s => s.includes('OT4')).length || '-',
-    },
-    {
-      title: 'รวม',
-      key: 'Total',
-      width: 45,
-      align: 'center',
-      className: 'font-bold bg-gray-200',
-      render: (_, record) =>
-        Object.values(dutyData[record.id] || {}).filter(shifts => shifts.some(s => s !== 'OFF')).length || '-',
-    },
-  ];
-
-  const summaryNode = (pageData: readonly StaffRecord[]) => {
-    const dayTotals: Record<string, Record<number, number>> = {
-      'M': {}, 'A': {}, 'N': {}, 'OFF': {}, 'OT8': {}, 'OT4': {}, 'total': {}
-    };
-
-    let grandTotalM = 0;
-    let grandTotalA = 0;
-    let grandTotalN = 0;
-    let grandTotalOFF = 0;
-    let grandTotalOT8 = 0;
-    let grandTotalOT4 = 0;
-    let grandTotalOverall = 0;
-
-    pageData.forEach((record) => {
-      const staffShifts = dutyData[record.id] || {};
-
-      daysArray.forEach((day) => {
-        const shifts = staffShifts[day] || [];
-        const mCount = shifts.filter(s => s === 'M').length;
-        const aCount = shifts.filter(s => s === 'A').length;
-        const nCount = shifts.filter(s => s === 'N').length;
-        const offCount = shifts.filter(s => s === 'OFF').length;
-        const ot8Count = shifts.filter(s => s.includes('_OT') && !s.includes('OT4')).length;
-        const ot4Count = shifts.filter(s => s.includes('OT4')).length;
-        const hasShift = shifts.some(s => s !== 'OFF');
-        const totalCount = hasShift ? 1 : 0;
-
-        dayTotals['M'][day] = (dayTotals['M'][day] || 0) + mCount;
-        dayTotals['A'][day] = (dayTotals['A'][day] || 0) + aCount;
-        dayTotals['N'][day] = (dayTotals['N'][day] || 0) + nCount;
-        dayTotals['OFF'][day] = (dayTotals['OFF'][day] || 0) + offCount;
-        dayTotals['OT8'][day] = (dayTotals['OT8'][day] || 0) + ot8Count;
-        dayTotals['OT4'][day] = (dayTotals['OT4'][day] || 0) + ot4Count;
-        dayTotals['total'][day] = (dayTotals['total'][day] || 0) + totalCount;
-      });
-
-      const allShifts = Object.values(staffShifts).flat();
-      grandTotalM += allShifts.filter((s) => s === 'M').length;
-      grandTotalA += allShifts.filter((s) => s === 'A').length;
-      grandTotalN += allShifts.filter((s) => s === 'N').length;
-      grandTotalOFF += allShifts.filter((s) => s === 'OFF').length;
-      grandTotalOT8 += allShifts.filter((s) => s.includes('_OT') && !s.includes('OT4')).length;
-      grandTotalOT4 += allShifts.filter((s) => s.includes('OT4')).length;
-      grandTotalOverall += Object.values(staffShifts).filter((shifts) => shifts.some((s) => s !== 'OFF')).length;
-    });
-
-    return (
-      <Table.Summary fixed="bottom">
-        <Table.Summary.Row className="bg-blue-50/40 text-xs shadow-[0_-1px_2px_rgba(0,0,0,0.05)]">
-          <Table.Summary.Cell index={0} align="right">
-            <span className="text-blue-600 font-bold mr-2">รวมเช้า (M)</span>
-          </Table.Summary.Cell>
-          {daysArray.map((day, index) => (
-            <Table.Summary.Cell key={day} index={index + 1} align="center">
-              <span className={dayTotals['M'][day] > 0 ? "text-blue-600 font-bold" : "text-gray-300"}>
-                {dayTotals['M'][day] > 0 ? dayTotals['M'][day] : '-'}
-              </span>
-            </Table.Summary.Cell>
-          ))}
-          <Table.Summary.Cell index={daysInMonth + 1} align="center" className="bg-blue-50 text-blue-600 font-bold">{grandTotalM || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 2} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 3} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 4} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 5} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 6} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 7} align="center" className="text-gray-300">-</Table.Summary.Cell>
-        </Table.Summary.Row>
-
-        <Table.Summary.Row className="bg-orange-50/40 text-xs">
-          <Table.Summary.Cell index={0} align="right">
-            <span className="text-orange-500 font-bold mr-2">รวมบ่าย (A)</span>
-          </Table.Summary.Cell>
-          {daysArray.map((day, index) => (
-            <Table.Summary.Cell key={day} index={index + 1} align="center">
-              <span className={dayTotals['A'][day] > 0 ? "text-orange-500 font-bold" : "text-gray-300"}>
-                {dayTotals['A'][day] > 0 ? dayTotals['A'][day] : '-'}
-              </span>
-            </Table.Summary.Cell>
-          ))}
-          <Table.Summary.Cell index={daysInMonth + 1} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 2} align="center" className="bg-orange-50 text-orange-600 font-bold">{grandTotalA || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 3} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 4} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 5} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 6} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 7} align="center" className="text-gray-300">-</Table.Summary.Cell>
-        </Table.Summary.Row>
-
-        <Table.Summary.Row className="bg-purple-50/40 text-xs">
-          <Table.Summary.Cell index={0} align="right">
-            <span className="text-purple-600 font-bold mr-2">รวมดึก (N)</span>
-          </Table.Summary.Cell>
-          {daysArray.map((day, index) => (
-            <Table.Summary.Cell key={day} index={index + 1} align="center">
-              <span className={dayTotals['N'][day] > 0 ? "text-purple-600 font-bold" : "text-gray-300"}>
-                {dayTotals['N'][day] > 0 ? dayTotals['N'][day] : '-'}
-              </span>
-            </Table.Summary.Cell>
-          ))}
-          <Table.Summary.Cell index={daysInMonth + 1} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 2} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 3} align="center" className="bg-purple-50 text-purple-600 font-bold">{grandTotalN || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 4} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 5} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 6} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 7} align="center" className="text-gray-300">-</Table.Summary.Cell>
-        </Table.Summary.Row>
-
-        <Table.Summary.Row className="bg-slate-100/50 text-xs">
-          <Table.Summary.Cell index={0} align="right">
-            <span className="text-gray-500 font-bold mr-2">รวม OFF</span>
-          </Table.Summary.Cell>
-          {daysArray.map((day, index) => (
-            <Table.Summary.Cell key={day} index={index + 1} align="center">
-              <span className={dayTotals['OFF'][day] > 0 ? "text-gray-500 font-bold" : "text-gray-300"}>
-                {dayTotals['OFF'][day] > 0 ? dayTotals['OFF'][day] : '-'}
-              </span>
-            </Table.Summary.Cell>
-          ))}
-          <Table.Summary.Cell index={daysInMonth + 1} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 2} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 3} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 4} align="center" className="bg-gray-100 text-gray-500 font-bold">{grandTotalOFF || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 5} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 6} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 7} align="center" className="text-gray-300">-</Table.Summary.Cell>
-        </Table.Summary.Row>
-
-        <Table.Summary.Row className="bg-red-50/40 text-xs">
-          <Table.Summary.Cell index={0} align="right">
-            <span className="text-red-500 font-bold mr-2">รวม OT8</span>
-          </Table.Summary.Cell>
-          {daysArray.map((day, index) => (
-            <Table.Summary.Cell key={day} index={index + 1} align="center">
-              <span className={dayTotals['OT8'][day] > 0 ? "text-red-500 font-bold" : "text-gray-300"}>
-                {dayTotals['OT8'][day] > 0 ? dayTotals['OT8'][day] : '-'}
-              </span>
-            </Table.Summary.Cell>
-          ))}
-          <Table.Summary.Cell index={daysInMonth + 1} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 2} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 3} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 4} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 5} align="center" className="bg-red-50 text-red-600 font-bold">{grandTotalOT8 || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 6} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 7} align="center" className="text-gray-300">-</Table.Summary.Cell>
-        </Table.Summary.Row>
-
-        <Table.Summary.Row className="bg-red-50/30 text-xs">
-          <Table.Summary.Cell index={0} align="right">
-            <span className="text-red-400 font-bold mr-2">รวม OT4</span>
-          </Table.Summary.Cell>
-          {daysArray.map((day, index) => (
-            <Table.Summary.Cell key={day} index={index + 1} align="center">
-              <span className={dayTotals['OT4'][day] > 0 ? "text-red-400 font-bold" : "text-gray-300"}>
-                {dayTotals['OT4'][day] > 0 ? dayTotals['OT4'][day] : '-'}
-              </span>
-            </Table.Summary.Cell>
-          ))}
-          <Table.Summary.Cell index={daysInMonth + 1} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 2} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 3} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 4} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 5} align="center" className="text-gray-300">-</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 6} align="center" className="bg-red-50/70 text-red-400 font-bold">{grandTotalOT4 || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 7} align="center" className="text-gray-300">-</Table.Summary.Cell>
-        </Table.Summary.Row>
-
-        <Table.Summary.Row className="bg-teal-50/50 font-bold text-xs shadow-[0_-1px_2px_rgba(0,0,0,0.05)] border-t-2 border-white">
-          <Table.Summary.Cell index={0} align="right">
-            <span className="text-[var(--brand-text)] mr-2">รวมคนขึ้นเวร</span>
-          </Table.Summary.Cell>
-          {daysArray.map((day, index) => (
-            <Table.Summary.Cell key={day} index={index + 1} align="center">
-              {dayTotals['total'][day] > 0 ? (
-                <span className="text-[var(--brand-text)]">{dayTotals['total'][day]}</span>
-              ) : (
-                <span className="text-gray-400">-</span>
-              )}
-            </Table.Summary.Cell>
-          ))}
-          <Table.Summary.Cell index={daysInMonth + 1} align="center" className="bg-blue-50/50 text-blue-600">{grandTotalM || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 2} align="center" className="bg-orange-50/50 text-orange-600">{grandTotalA || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 3} align="center" className="bg-purple-50/50 text-purple-600">{grandTotalN || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 4} align="center" className="bg-gray-50 text-gray-500">{grandTotalOFF || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 5} align="center" className="bg-red-50/50 text-red-600">{grandTotalOT8 || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 6} align="center" className="bg-red-50/30 text-red-400">{grandTotalOT4 || '-'}</Table.Summary.Cell>
-          <Table.Summary.Cell index={daysInMonth + 7} align="center" className="bg-gray-200 text-[var(--brand-text)] text-[13px]">{grandTotalOverall || '-'}</Table.Summary.Cell>
-        </Table.Summary.Row>
-      </Table.Summary>
-    );
+  /* ---------------- ตารางเวร: ทุกช่องกว้าง/สูงเท่ากัน (table-fixed + colgroup) ---------------- */
+  type Kind = 'M' | 'A' | 'N' | 'OFF' | 'X';
+  /** ชนิดของรหัสเวร: เวรหลัก (จากตัวอักษรแรก) และเป็น OT8 / OT4 / ปกติ — นับแบบเดียวกับตัวเลขสรุปเดิม */
+  const kindOf = (code: string): { kind: Kind; ot: 'OT8' | 'OT4' | null } => ({
+    kind: code === 'OFF' ? 'OFF' : code.startsWith('M') ? 'M' : code.startsWith('A') ? 'A' : code.startsWith('N') ? 'N' : 'X',
+    ot: code.includes('OT4') ? 'OT4' : code.includes('_OT') ? 'OT8' : null,
+  });
+  /**
+   * สีป้ายเวรในช่อง: เวรปกติ = พื้นอ่อน · OT8 = พื้นทึบ · OT4 = ขอบสี พื้นขาว
+   * เขียน class เต็มทุกตัว (Tailwind หา class จากข้อความ) · ไม่ใส่ dark: (globals.css สลับสีให้แล้ว)
+   */
+  const PILL: Record<Kind, { base: string; ot8: string; ot4: string }> = {
+    M: { base: 'bg-sky-100 text-sky-800', ot8: 'bg-sky-600 text-white', ot4: 'border border-sky-500 bg-white text-sky-700' },
+    A: { base: 'bg-orange-100 text-orange-800', ot8: 'bg-orange-500 text-white', ot4: 'border border-orange-500 bg-white text-orange-700' },
+    N: { base: 'bg-violet-100 text-violet-800', ot8: 'bg-violet-600 text-white', ot4: 'border border-violet-500 bg-white text-violet-700' },
+    OFF: { base: 'bg-gray-100 text-gray-400', ot8: 'bg-gray-100 text-gray-400', ot4: 'bg-gray-100 text-gray-400' },
+    X: { base: 'bg-gray-100 text-gray-600', ot8: 'bg-gray-500 text-white', ot4: 'border border-gray-400 bg-white text-gray-600' },
   };
+  const pillClass = (code: string) => { const k = kindOf(code); return k.ot ? PILL[k.kind][k.ot === 'OT8' ? 'ot8' : 'ot4'] : PILL[k.kind].base; };
+  const shiftName = (code: string) => (code === 'OFF' ? '×' : shiftTypes.find(t => t.code === code)?.name ?? code);
+  /** เรียงป้ายในช่องตามลำดับเวรของวัน (ดึก → เช้า → บ่าย) ไม่ใช่ตามลำดับที่กด */
+  const ORDER: Record<Kind, number> = { N: 0, M: 1, A: 2, X: 3, OFF: 4 };
+  const sortShifts = (list: string[]) => [...list].sort((a, b) => ORDER[kindOf(a).kind] - ORDER[kindOf(b).kind]);
+
+  type Tot = { M: number; A: number; N: number; OFF: number; OT8: number; OT4: number; total: number };
+  const zero = (): Tot => ({ M: 0, A: 0, N: 0, OFF: 0, OT8: 0, OT4: 0, total: 0 });
+  /** นับเหมือนเดิม: M/A/N นับเฉพาะเวรปกติ (รหัสตรงตัว) · OT แยกนับ · รวม = จำนวนวันที่ขึ้นเวร (ไม่ใช่ OFF) */
+  const addDay = (t: Tot, shifts: string[]) => {
+    for (const s of shifts) {
+      if (s === 'M') t.M++; else if (s === 'A') t.A++; else if (s === 'N') t.N++; else if (s === 'OFF') t.OFF++;
+      if (s.includes('OT4')) t.OT4++; else if (s.includes('_OT')) t.OT8++;
+    }
+    if (shifts.some(s => s !== 'OFF')) t.total++;
+    return t;
+  };
+  const staffTot = (id: number) => daysArray.reduce((t, d) => addDay(t, dutyData[id]?.[d] ?? []), zero());
+  const dayTot = daysArray.map(d => dataSource.reduce((t, r) => addDay(t, dutyData[r.id]?.[d] ?? []), zero()));
+  const grand = dataSource.reduce((t, r) => { const s = staffTot(r.id); (Object.keys(t) as (keyof Tot)[]).forEach(k => { t[k] += s[k]; }); return t; }, zero());
+  /** มีการจัดเวรในเดือนนี้แล้วหรือยัง — ยังไม่จัดเลย ไม่ต้องเตือน "ไม่มีคนเวรนี้" ทุกวัน */
+  const anyScheduled = grand.total > 0;
+  const today = dayjs();
+  const isToday = (day: number) => currentDate.date(day).isSame(today, 'day');
+
+  /** คอลัมน์สรุปท้ายแถว: ชื่อ · คีย์ · สีหัว · สีตัวเลข */
+  const SUM_COLS: { key: keyof Tot; label: string; head: string; ink: string }[] = [
+    { key: 'M', label: 'เช้า', head: 'bg-sky-100 text-sky-800', ink: 'text-sky-700' },
+    { key: 'A', label: 'บ่าย', head: 'bg-orange-100 text-orange-800', ink: 'text-orange-700' },
+    { key: 'N', label: 'ดึก', head: 'bg-violet-100 text-violet-800', ink: 'text-violet-700' },
+    { key: 'OFF', label: 'OFF', head: 'bg-gray-100 text-gray-600', ink: 'text-gray-500' },
+    { key: 'OT8', label: 'OT8', head: 'bg-red-100 text-red-800', ink: 'text-red-600' },
+    { key: 'OT4', label: 'OT4', head: 'bg-red-50 text-red-700', ink: 'text-red-500' },
+    { key: 'total', label: 'รวม', head: 'bg-teal-100 text-teal-900', ink: 'text-teal-800' },
+  ];
+  /** แถวสรุปท้ายตาราง (รายวัน) — แถวเวรหลักเตือนสีแดงเมื่อวันนั้นไม่มีคนขึ้นเวรนั้นเลย */
+  const FOOT_ROWS: { key: keyof Tot; label: string; ink: string; warnEmpty?: boolean }[] = [
+    { key: 'M', label: 'เช้า (M)', ink: 'text-sky-700', warnEmpty: true },
+    { key: 'A', label: 'บ่าย (A)', ink: 'text-orange-700', warnEmpty: true },
+    { key: 'N', label: 'ดึก (N)', ink: 'text-violet-700', warnEmpty: true },
+    { key: 'OFF', label: 'OFF', ink: 'text-gray-500' },
+    { key: 'OT8', label: 'OT8', ink: 'text-red-600' },
+    { key: 'OT4', label: 'OT4', ink: 'text-red-500' },
+    { key: 'total', label: 'คนขึ้นเวร', ink: 'text-teal-800' },
+  ];
+  const NAME_W = 196, DAY_W = 42, SUM_W = 44;
+  const dayBg = (day: number) => (holidayOf(day) ? 'bg-rose-50' : isWeekend(day) ? 'bg-slate-50' : '');
+  const initials = (name: string) => name.replace(/^(นาย|นางสาว|นาง|น\.ส\.)\s*/, '').trim().charAt(0) || '?';
 
   // icon ตาม prefix ของ shift code
   const getShiftIcon = (code: string) => {
@@ -800,62 +553,88 @@ export default function ShiftMatrix() {
     <div className="bg-slate-50 min-h-screen font-sans">
       {contextHolder}
       <Navbar />
-      <div className="p-6">
-        <Card className="shadow-xl rounded-2xl border-none">
-          <div className="flex justify-between items-center mb-6">
-            <div className="flex items-center gap-4">
-              <Title level={4} className="mb-0! text-[var(--brand-text)]!">
-                ตารางเวร {currentDate.format('MMMM')} {currentDate.year() + 543}
-              </Title>
-              <Select
-                placeholder="เลือกหอผู้ป่วย"
-                style={{ width: 220 }}
-                value={selectedWard}
-                onChange={handleWardChange}
-                showSearch
-                optionFilterProp="children"
-              >
-                {wards.map(w => <Option key={w.primary_code} value={w.primary_code}>{w.label}</Option>)}
-              </Select>
-              <DatePicker
-                picker="month"
-                value={currentDate}
-                onChange={(date) => date && setCurrentDate(date)}
-                allowClear={false}
-              />
-              <Tooltip title={selectedWard ? 'สร้างร่างตารางเวรจากอัตรากำลังที่ตั้งไว้' : 'เลือกหอผู้ป่วยก่อน'}>
-                <Button
-                  icon={<PiMagicWandBold />}
-                  disabled={!selectedWard || generating}
-                  loading={generating}
-                  onClick={handleGenerate}
-                >
-                  จัดเวรอัตโนมัติ
-                </Button>
-              </Tooltip>
+      <div className="p-4 sm:p-6 max-w-[1920px] mx-auto">
+        {/* หัวหน้า: ชื่อ · หอ · เดือน (ปุ่มเลื่อนเดือน) · จัดเวรอัตโนมัติ */}
+        <div className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0 mr-auto">
+            <div className="w-10 h-10 shrink-0 bg-white/20 rounded-xl flex items-center justify-center">
+              <PiCalendarCheckBold className="text-white text-xl" />
             </div>
-            <div className="flex gap-3">
-              <span className="text-xs text-blue-600 font-bold">ช: เช้า</span>
-              <span className="text-xs text-orange-500 font-bold">บ: บ่าย</span>
-              <span className="text-xs text-purple-600 font-bold">ด: ดึก</span>
-              <span className="text-xs text-red-500 font-bold">OT8: ล่วงเวลา 8 ชม.</span>
-              <span className="text-xs text-red-400 font-bold">OT4: ล่วงเวลา 4 ชม.</span>
-              <span className="text-xs text-gray-500 font-bold flex items-center gap-1">
-                <span className="inline-block w-3 h-3 rounded-sm bg-slate-200 border border-slate-300" />
-                เสาร์–อาทิตย์
-              </span>
-              <span className="text-xs text-rose-500 font-bold flex items-center gap-1">
-                <span className="inline-block w-3 h-3 rounded-sm bg-rose-200 border border-rose-300" />
-                วันหยุด
-              </span>
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold text-white m-0 leading-snug">ตารางเวรเจ้าหน้าที่</h1>
+              <div className="text-white/80 text-sm">{selectedUnit?.label ?? 'เลือกหอผู้ป่วย'} · {currentDate.format('MMMM')} {currentDate.year() + 543}</div>
             </div>
           </div>
+          <Select
+            placeholder="เลือกหอผู้ป่วย"
+            className="w-full sm:w-64"
+            size="large"
+            value={selectedWard}
+            onChange={handleWardChange}
+            showSearch
+            optionFilterProp="children"
+            aria-label="หอผู้ป่วย"
+          >
+            {wards.map(w => <Option key={w.primary_code} value={w.primary_code}>{w.label}</Option>)}
+          </Select>
+          <div className="flex items-center rounded-lg bg-white/15 p-1">
+            <button type="button" aria-label="เดือนก่อน" onClick={() => setCurrentDate(d => d.subtract(1, 'month'))}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-white hover:bg-white/20"><PiCaretLeftBold /></button>
+            <DatePicker picker="month" value={currentDate} onChange={(date) => date && setCurrentDate(date)} allowClear={false}
+              format={v => `${v.format('MMM')} ${v.year() + 543}`} variant="borderless" suffixIcon={null}
+              className="w-28 [&_input]:text-center! [&_input]:font-semibold! [&_input]:text-white!" aria-label="เดือน" />
+            <button type="button" aria-label="เดือนถัดไป" onClick={() => setCurrentDate(d => d.add(1, 'month'))}
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-md text-white hover:bg-white/20"><PiCaretRightBold /></button>
+          </div>
+          <Tooltip title={selectedWard ? 'สร้างร่างตารางเวรจากอัตรากำลังที่ตั้งไว้ (ยังไม่บันทึกจนกว่าจะยืนยัน)' : 'เลือกหอผู้ป่วยก่อน'}>
+            <Button size="large" icon={<PiMagicWandBold />} disabled={!selectedWard || generating} loading={generating} onClick={handleGenerate}>
+              จัดเวรอัตโนมัติ
+            </Button>
+          </Tooltip>
+        </div>
 
-          <WardGroupNote
-            group={selectedUnit}
-            what="ตารางเวรนี้"
-            detail={`ใช้พยาบาลทีมเดียวกัน รายชื่อรวมคนประจำทุกหอในหน่วย · เวรที่เคยลงไว้ที่ ${selectedUnit?.members.slice(1).map(m => m.ward_name).join(', ')} ก็แสดงและแก้ได้ที่นี่`}
-          />
+        <WardGroupNote
+          group={selectedUnit}
+          what="ตารางเวรนี้"
+          detail={`ใช้พยาบาลทีมเดียวกัน รายชื่อรวมคนประจำทุกหอในหน่วย · เวรที่เคยลงไว้ที่ ${selectedUnit?.members.slice(1).map(m => m.ward_name).join(', ')} ก็แสดงและแก้ได้ที่นี่`}
+        />
+
+        {/* สรุปเดือน */}
+        {selectedWard && dataSource.length > 0 && (
+          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+            {[
+              { label: 'เจ้าหน้าที่ในตาราง', value: dataSource.length, unit: 'คน', icon: <PiUsersThreeBold />, tone: 'bg-teal-100 text-teal-700' },
+              { label: 'เวรที่จัดแล้ว (ช/บ/ด)', value: grand.M + grand.A + grand.N, unit: 'เวร', icon: <PiCalendarCheckBold />, tone: 'bg-sky-100 text-sky-700' },
+              { label: 'OT ทั้งเดือน (8 / 4 ชม.)', value: `${grand.OT8} / ${grand.OT4}`, unit: 'เวร', icon: <PiClockBold />, tone: 'bg-red-100 text-red-700' },
+              { label: 'วันที่ยังไม่มีคนบางเวร', value: anyScheduled ? dayTot.filter(t => !t.M || !t.A || !t.N).length : '–', unit: 'วัน', icon: <PiWarningBold />, tone: 'bg-amber-100 text-amber-700' },
+            ].map(t => (
+              <div key={t.label} className="flex items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 shadow-sm">
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-xl ${t.tone}`} aria-hidden>{t.icon}</span>
+                <span className="min-w-0">
+                  <span className="block text-2xl font-bold leading-tight tabular-nums">{t.value} <span className="text-sm font-normal text-gray-500">{t.unit}</span></span>
+                  <span className="block truncate text-xs text-gray-500">{t.label}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <Card className="shadow-sm rounded-xl border border-gray-100" styles={{ body: { padding: 12 } }}>
+          {/* คำอธิบายป้าย */}
+          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-600">
+            {(['M', 'A', 'N'] as const).map(k => (
+              <span key={k} className="flex items-center gap-1.5">
+                <span className={`inline-flex h-5 min-w-7 items-center justify-center rounded px-1 font-bold ${PILL[k].base}`}>{k === 'M' ? 'ช' : k === 'A' ? 'บ' : 'ด'}</span>
+                {k === 'M' ? 'เช้า' : k === 'A' ? 'บ่าย' : 'ดึก'}
+              </span>
+            ))}
+            <span className="flex items-center gap-1.5"><span className={`inline-flex h-5 min-w-7 items-center justify-center rounded px-1 font-bold ${PILL.M.ot8}`}>OT</span>ล่วงเวลา 8 ชม. (พื้นทึบ)</span>
+            <span className="flex items-center gap-1.5"><span className={`inline-flex h-5 min-w-7 items-center justify-center rounded px-1 font-bold ${PILL.M.ot4}`}>OT</span>ล่วงเวลา 4 ชม. (ขอบสี)</span>
+            <span className="flex items-center gap-1.5"><span className={`inline-flex h-5 min-w-7 items-center justify-center rounded px-1 font-bold ${PILL.OFF.base}`}>×</span>OFF</span>
+            <span className="flex items-center gap-1.5"><span className="inline-block h-4 w-4 rounded border border-slate-300 bg-slate-100" />เสาร์–อาทิตย์</span>
+            <span className="flex items-center gap-1.5"><span className="inline-block h-4 w-4 rounded border border-rose-300 bg-rose-100" />วันหยุด (ชี้ที่วันที่เพื่อดูชื่อ)</span>
+            <span className="flex items-center gap-1.5"><span className="inline-block h-4 w-4 rounded bg-teal-600" />วันนี้</span>
+          </div>
 
           {!selectedWard ? (
             <div className="text-center py-16 text-gray-400 bg-white rounded-lg border border-dashed border-gray-300">
@@ -868,26 +647,111 @@ export default function ShiftMatrix() {
               ไม่พบรายชื่อเจ้าหน้าที่ในหอผู้ป่วยนี้
             </div>
           ) : (
-            <Table
-              dataSource={dataSource}
-              columns={columns}
-              pagination={false}
-              scroll={{ x: 'max-content' }}
-              bordered
-              size="small"
-              rowKey="id"
-              summary={summaryNode}
-              className="
-                [&_.ant-table-thead_.ant-table-cell]:bg-[#006b5f]!
-                [&_.ant-table-thead_.ant-table-cell]:text-white!
-                [&_.ant-table-thead_.ant-table-cell]:font-semibold!
-                [&_.ant-table-thead_.ant-table-cell]:border-r-white/20!
-                [&_.ant-table-cell]:px-0.5!
-                [&_.ant-table-cell]:py-1.5!
-                text-xs
-                shadow-sm
-              "
-            />
+            /* เลื่อนในกรอบ: หัว (วันที่) ติดบน · ชื่อติดซ้าย · สรุปท้ายแถวติดขวา · สรุปรายวันติดล่าง */
+            <div className="max-h-[calc(100vh-300px)] min-h-80 overflow-auto rounded-lg border border-gray-200">
+              <table className="table-fixed border-separate border-spacing-0 text-xs" style={{ width: NAME_W + daysInMonth * DAY_W + SUM_COLS.length * SUM_W }}>
+                <colgroup>
+                  <col style={{ width: NAME_W }} />
+                  {daysArray.map(d => <col key={d} style={{ width: DAY_W }} />)}
+                  {SUM_COLS.map(c => <col key={c.key} style={{ width: SUM_W }} />)}
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th className="sticky left-0 top-0 z-30 border-b border-r border-gray-200 bg-white px-3 text-left text-xs font-semibold text-gray-600">
+                      เจ้าหน้าที่ <span className="font-normal text-gray-400">({dataSource.length})</span>
+                    </th>
+                    {daysArray.map(day => {
+                      const h = holidayOf(day);
+                      const t = isToday(day);
+                      const cell = (
+                        <div className={`mx-auto flex h-11 w-9 flex-col items-center justify-center rounded-lg leading-tight ${t ? 'bg-teal-600 text-white' : h ? 'text-rose-700' : isWeekend(day) ? 'text-slate-500' : 'text-gray-700'}`}>
+                          <span className="text-[10px] font-normal">{currentDate.date(day).format('dd')}</span>
+                          <span className="text-sm font-bold tabular-nums">{day}</span>
+                        </div>
+                      );
+                      return (
+                        <th key={day} className={`sticky top-0 z-20 border-b border-gray-200 p-0.5 ${h ? 'bg-rose-50' : isWeekend(day) ? 'bg-slate-50' : 'bg-white'}`}>
+                          {h ? <Tooltip title={`${h.name} (${HOLIDAY_TYPE_LABEL[h.type] ?? h.type})`}>{cell}</Tooltip> : cell}
+                        </th>
+                      );
+                    })}
+                    {SUM_COLS.map((c, i) => (
+                      <th key={c.key} className={`sticky top-0 z-20 border-b border-gray-200 text-[11px] font-bold ${c.head} ${i === 0 ? 'border-l' : ''}`}
+                        style={{ right: (SUM_COLS.length - 1 - i) * SUM_W }}>
+                        {c.label}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {dataSource.map(record => {
+                    const tot = staffTot(record.id);
+                    return (
+                      <tr key={record.id} className="group">
+                        <td className="sticky left-0 z-10 border-b border-r border-gray-200 bg-white px-2 group-hover:bg-teal-50">
+                          <div className="flex h-11 items-center gap-2">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-teal-100 text-xs font-bold text-teal-800">{initials(record.name)}</span>
+                            <span className="min-w-0 leading-tight">
+                              <span className="block truncate text-xs font-semibold">{record.name}</span>
+                              <span className="block truncate text-[10px] text-gray-500">{record.position}</span>
+                            </span>
+                          </div>
+                        </td>
+                        {daysArray.map(day => {
+                          const shifts = sortShifts(dutyData[record.id]?.[day] ?? []);
+                          return (
+                            <td key={day} className={`border-b border-gray-100 p-0.5 ${dayBg(day)} ${isToday(day) ? 'bg-teal-50/60' : ''}`}>
+                              <button type="button" onClick={() => handleCellClick(record, day)}
+                                aria-label={`${record.name} วันที่ ${day}: ${shifts.length ? shifts.map(shiftName).join(' ') : 'ยังไม่ได้จัด'}`}
+                                className="flex h-11 w-full cursor-pointer flex-col items-stretch justify-center gap-0.5 rounded-md p-0.5 transition-colors hover:bg-teal-100/70 focus-visible:outline-2 focus-visible:outline-teal-600">
+                                {shifts.length ? shifts.slice(0, 3).map(s => (
+                                  <span key={s} className={`flex flex-1 items-center justify-center rounded text-[11px] font-bold leading-none whitespace-nowrap ${pillClass(s)} ${shifts.length === 1 ? 'max-h-7' : ''}`}>
+                                    {shiftName(s)}
+                                  </span>
+                                )) : <span className="text-center text-gray-300">·</span>}
+                              </button>
+                            </td>
+                          );
+                        })}
+                        {SUM_COLS.map((c, i) => (
+                          <td key={c.key} className={`sticky z-10 border-b border-gray-200 bg-white text-center text-xs font-bold tabular-nums group-hover:bg-teal-50 ${c.ink} ${i === 0 ? 'border-l' : ''}`}
+                            style={{ right: (SUM_COLS.length - 1 - i) * SUM_W }}>
+                            {tot[c.key] || <span className="font-normal text-gray-300">–</span>}
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  {FOOT_ROWS.map((f, fi) => (
+                    <tr key={f.key}>
+                      <td className={`sticky left-0 z-20 border-r border-gray-200 bg-slate-50 px-3 text-right text-[11px] font-bold ${f.ink} ${fi === 0 ? 'border-t-2 border-t-gray-300' : ''}`}
+                        style={{ bottom: (FOOT_ROWS.length - 1 - fi) * 24 }}>
+                        <div className="flex h-6 items-center justify-end">{f.label}</div>
+                      </td>
+                      {daysArray.map((day, di) => {
+                        const v = dayTot[di][f.key];
+                        const warn = f.warnEmpty && anyScheduled && v === 0;
+                        return (
+                          <td key={day} className={`sticky z-10 text-center text-[11px] font-bold tabular-nums ${warn ? 'bg-red-50 text-red-600' : `bg-slate-50 ${f.ink}`} ${fi === 0 ? 'border-t-2 border-t-gray-300' : ''}`}
+                            style={{ bottom: (FOOT_ROWS.length - 1 - fi) * 24 }}
+                            title={warn ? `วันที่ ${day} ยังไม่มีคนขึ้นเวร${f.label}` : undefined}>
+                            {warn ? '0' : v || <span className="font-normal text-gray-300">–</span>}
+                          </td>
+                        );
+                      })}
+                      {SUM_COLS.map((c, i) => (
+                        <td key={c.key} className={`sticky z-20 bg-slate-50 text-center text-[11px] font-bold tabular-nums ${c.ink} ${i === 0 ? 'border-l border-gray-200' : ''} ${fi === 0 ? 'border-t-2 border-t-gray-300' : ''}`}
+                          style={{ right: (SUM_COLS.length - 1 - i) * SUM_W, bottom: (FOOT_ROWS.length - 1 - fi) * 24 }}>
+                          {c.key === f.key ? (grand[c.key] || '–') : ''}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tfoot>
+              </table>
+            </div>
           )}
 
           <Modal

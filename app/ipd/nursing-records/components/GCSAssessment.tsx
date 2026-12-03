@@ -1,20 +1,22 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { Card, Form, Select, DatePicker, Button, Row, Col, Tag, Table, Popconfirm, Tabs, Radio } from 'antd';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Card, Form, DatePicker, Button, Tag, Table, Popconfirm, Alert } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
+import SectionHead from '@/app/components/SectionHead';
 import type { ColumnsType } from 'antd/es/table';
 import Input from 'antd/es/input';
 import axios from 'axios';
-import dayjs from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
 import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash } from 'react-icons/vsc';
-import { PiBrainBold, PiListBulletsBold, PiChartLineUpBold } from 'react-icons/pi';
+import { PiBrainBold, PiListBulletsBold, PiChartLineUpBold, PiPencilSimpleBold, PiClockBold, PiEyeBold, PiCaretDownFill, PiNotePencilBold, PiCopyBold } from 'react-icons/pi';
+import ScoreTrendCharts from './ScoreTrendCharts';
+import { ChoiceButtons, type Choice } from './formKit';
 
-const { Option } = Select;
 const { TextArea } = Input;
 
 interface PatientInfo {
@@ -51,36 +53,27 @@ interface GCSRecord extends SignatureMeta {
   nurse_name?: string;
 }
 
-const gcsItems = {
+const GCS_KEYS = ['eye_opening', 'verbal_response', 'motor_response'] as const;
+type GcsKey = typeof GCS_KEYS[number];
+
+/** คะแนนต่ำ = แย่ → ป้ายคะแนนสีแดง ไล่ไปเขียวเมื่อคะแนนเต็ม */
+const scoreTone = (v: number, max: number) => (v === max ? 'bg-emerald-100 text-emerald-700' : v === 1 ? 'bg-red-100 text-red-700' : v <= max / 2 ? 'bg-orange-100 text-orange-700' : 'bg-amber-100 text-amber-700');
+const opt = (value: number, label: string, sub: string, max: number): Choice<number> => ({ value, label, sub, badge: value, badgeTone: scoreTone(value, max) });
+
+const gcsItems: Record<GcsKey, { letter: string; label: string; short: string; max: number; options: Choice<number>[] }> = {
   eye_opening: {
-    label: 'E - Eye Opening (การลืมตา)',
-    options: [
-      { value: 4, label: '4 - ลืมตาเอง (Spontaneous)' },
-      { value: 3, label: '3 - ลืมตาเมื่อเรียก (To voice)' },
-      { value: 2, label: '2 - ลืมตาเมื่อเจ็บ (To pain)' },
-      { value: 1, label: '1 - ไม่ลืมตา (None)' },
-    ],
+    letter: 'E', label: 'การลืมตา (Eye opening)', short: 'E', max: 4,
+    options: [opt(4, 'ลืมตาเอง', 'Spontaneous', 4), opt(3, 'ลืมตาเมื่อเรียก', 'To voice', 4), opt(2, 'ลืมตาเมื่อเจ็บ', 'To pain', 4), opt(1, 'ไม่ลืมตา', 'None', 4)],
   },
   verbal_response: {
-    label: 'V - Verbal Response (การพูด)',
-    options: [
-      { value: 5, label: '5 - พูดรู้เรื่อง (Oriented)' },
-      { value: 4, label: '4 - พูดสับสน (Confused)' },
-      { value: 3, label: '3 - พูดไม่เป็นประโยค (Inappropriate words)' },
-      { value: 2, label: '2 - ส่งเสียงไม่เป็นคำ (Incomprehensible sounds)' },
-      { value: 1, label: '1 - ไม่ส่งเสียง (None)' },
-    ],
+    letter: 'V', label: 'การพูด (Verbal response)', short: 'V', max: 5,
+    options: [opt(5, 'พูดรู้เรื่อง', 'Oriented', 5), opt(4, 'พูดสับสน', 'Confused', 5), opt(3, 'พูดไม่เป็นประโยค', 'Inappropriate words', 5),
+      opt(2, 'ส่งเสียงไม่เป็นคำ', 'Incomprehensible sounds', 5), opt(1, 'ไม่ส่งเสียง', 'None', 5)],
   },
   motor_response: {
-    label: 'M - Motor Response (การเคลื่อนไหว)',
-    options: [
-      { value: 6, label: '6 - ทำตามคำสั่ง (Obeys commands)' },
-      { value: 5, label: '5 - ชี้ตำแหน่งเจ็บ (Localizing pain)' },
-      { value: 4, label: '4 - ดึงหนี (Withdrawal)' },
-      { value: 3, label: '3 - งอแขนผิดปกติ (Abnormal flexion)' },
-      { value: 2, label: '2 - เหยียดแขนผิดปกติ (Extension)' },
-      { value: 1, label: '1 - ไม่เคลื่อนไหว (None)' },
-    ],
+    letter: 'M', label: 'การเคลื่อนไหว (Motor response)', short: 'M', max: 6,
+    options: [opt(6, 'ทำตามคำสั่ง', 'Obeys commands', 6), opt(5, 'ชี้ตำแหน่งเจ็บ', 'Localizes pain', 6), opt(4, 'ดึงหนี', 'Withdrawal', 6),
+      opt(3, 'งอแขนผิดปกติ', 'Abnormal flexion', 6), opt(2, 'เหยียดแขนผิดปกติ', 'Extension', 6), opt(1, 'ไม่เคลื่อนไหว', 'None', 6)],
   },
 };
 
@@ -90,74 +83,93 @@ const getGCSLevel = (score: number): string => {
   if (score <= 12) return 'moderate';
   return 'mild';
 };
-
-const gcsLevelConfig: Record<string, { label: string; color: string; bgColor: string; textColor: string; border: string; bg: string }> = {
-  coma_deep: {
-    label: 'Deep Coma (3)',
-    color: 'red',
-    bgColor: 'bg-red-50 border-red-200',
-    textColor: 'text-red-700',
-    border: '#dc2626',
-    bg: '#fca5a5',
-  },
-  severe: {
-    label: 'Severe (4-8)',
-    color: 'volcano',
-    bgColor: 'bg-orange-50 border-orange-200',
-    textColor: 'text-orange-700',
-    border: '#ea580c',
-    bg: '#fdba74',
-  },
-  moderate: {
-    label: 'Moderate (9-12)',
-    color: 'orange',
-    bgColor: 'bg-amber-50 border-amber-200',
-    textColor: 'text-amber-700',
-    border: '#d97706',
-    bg: '#fde68a',
-  },
-  mild: {
-    label: 'Mild (13-15)',
-    color: 'green',
-    bgColor: 'bg-green-50 border-green-200',
-    textColor: 'text-green-700',
-    border: '#16a34a',
-    bg: '#86efac',
-  },
+const gcsLevelConfig: Record<string, { label: string; color: string; textColor: string }> = {
+  coma_deep: { label: 'Deep Coma (3)', color: 'red', textColor: 'text-red-700' },
+  severe: { label: 'Severe (4-8)', color: 'volcano', textColor: 'text-red-700' },
+  moderate: { label: 'Moderate (9-12)', color: 'orange', textColor: 'text-orange-700' },
+  mild: { label: 'Mild (13-15)', color: 'green', textColor: 'text-green-700' },
 };
-
-const pupilSizes = ['1 mm', '2 mm', '3 mm', '4 mm', '5 mm', '6 mm', '7 mm', '8 mm', 'Pinpoint'];
-const pupilReactions = [
-  { value: 'brisk', label: 'ไวปกติ (Brisk)' },
-  { value: 'sluggish', label: 'ช้า (Sluggish)' },
-  { value: 'fixed', label: 'ไม่หด (Fixed)' },
+/** สีกล่องผลตามระดับ (none = ยังเลือกไม่ครบ) */
+const RISK_TONE: Record<string, { sec: string; head: string; num: string; cell: string }> = {
+  coma_deep: { sec: 'border-red-200 bg-red-50/60', head: 'border-red-200 bg-red-100 text-red-800', num: 'text-red-700', cell: 'bg-red-500' },
+  severe: { sec: 'border-red-200 bg-red-50/60', head: 'border-red-200 bg-red-100 text-red-800', num: 'text-red-700', cell: 'bg-red-400' },
+  moderate: { sec: 'border-orange-200 bg-orange-50/60', head: 'border-orange-200 bg-orange-100 text-orange-800', num: 'text-orange-700', cell: 'bg-orange-300' },
+  mild: { sec: 'border-emerald-200 bg-emerald-50/60', head: 'border-emerald-200 bg-emerald-100 text-emerald-800', num: 'text-emerald-700', cell: 'bg-emerald-400' },
+  none: { sec: 'border-gray-200 bg-gray-50', head: 'border-gray-200 bg-gray-100 text-gray-600', num: 'text-gray-400', cell: 'bg-gray-300' },
+};
+const GCS_ZONES = [
+  { from: 3, to: 8, label: 'Severe', color: '#dc2626' },
+  { from: 9, to: 12, label: 'Moderate', color: '#ea580c' },
+  { from: 13, to: 15, label: 'Mild', color: '#16a34a' },
 ];
 
+const PUPIL_SIZES = ['1 mm', '2 mm', '3 mm', '4 mm', '5 mm', '6 mm', '7 mm', '8 mm', 'Pinpoint'];
+const pupilSizeChoices: Choice<string>[] = PUPIL_SIZES.map(s => ({ value: s, label: s === 'Pinpoint' ? 'P' : s.replace(' mm', '') }));
+const REACTIONS: Choice<string>[] = [
+  { value: 'brisk', label: 'ไวปกติ', sub: 'Brisk', onTone: 'border-emerald-600 bg-emerald-600 text-white' },
+  { value: 'sluggish', label: 'ช้า', sub: 'Sluggish', onTone: 'border-orange-500 bg-orange-500 text-white' },
+  { value: 'fixed', label: 'ไม่หด', sub: 'Fixed', onTone: 'border-red-600 bg-red-600 text-white' },
+];
+const REACTION_TH: Record<string, string> = { brisk: 'ไว', sluggish: 'ช้า', fixed: 'ไม่หด' };
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
+const SHIFT_TIME: Record<string, string> = { 'ดึก': '00–08', 'เช้า': '08–16', 'บ่าย': '16–24' };
+const shiftOfTime = (d: Dayjs) => (d.hour() < 8 ? 'ดึก' : d.hour() < 16 ? 'เช้า' : 'บ่าย');
+/** ช่องเวลาบนฟอร์มปรอท (ช่องละ 4 ชม. เหมือนสัญญาณชีพ) */
+const slotOf = (d: Dayjs) => Math.floor(d.hour() / 4);
+const defaultNurse = () => (getUserProfile()?.fullname || getUserProfile()?.name) || '';
+const toFormValues = (r: GCSRecord | null, at: Dayjs) => ({
+  record_datetime: r ? dayjs(r.record_datetime) : at,
+  ...Object.fromEntries(GCS_KEYS.map(k => [k, r ? r[k] : undefined])),
+  pupil_left: r?.pupil_left ?? undefined, pupil_right: r?.pupil_right ?? undefined,
+  pupil_reaction_left: r?.pupil_reaction_left ?? undefined, pupil_reaction_right: r?.pupil_reaction_right ?? undefined,
+  additional_notes: r?.additional_notes ?? undefined,
+  nurse_name: r?.nurse_name || defaultNurse(),
+});
+const latestInSlot = (rows: GCSRecord[], at: Dayjs) => rows
+  .filter(r => { const d = dayjs(r.record_datetime); return d.isSame(at, 'day') && slotOf(d) === slotOf(at); })
+  .sort((a, b) => dayjs(a.record_datetime).unix() - dayjs(b.record_datetime).unix()).pop();
 
-export default function GCSAssessment({ an }: { an: string }) {
+/**
+ * embedded = เปิดในลิ้นชักของฟอร์มปรอท (ไม่มี Navbar/หัวหน้า)
+ * initialAt = เวลาของช่องที่คลิกมา — ช่องนั้นประเมินแล้ว เปิดรายการล่าสุดของช่องมาแก้
+ * onSaved = ให้ฟอร์มปรอทโหลดใหม่หลังบันทึก/แก้/ลบ
+ */
+export default function GCSAssessment({ an, embedded = false, onSaved, initialAt }: {
+  an: string; embedded?: boolean; onSaved?: () => void; initialAt?: Dayjs;
+}) {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
   const [records, setRecords] = useState<GCSRecord[]>([]);
-  const [rightTab, setRightTab] = useState('trend');
-  const [liveScore, setLiveScore] = useState(15);
+  const [editing, setEditing] = useState<GCSRecord | null>(null);
+  const formTop = useRef<HTMLSpanElement>(null);
+
+  /* คะแนนรวมขึ้นเมื่อเลือกครบ E V M — ข้อที่ยังไม่เลือกไม่นับ (เดิมนับเป็นค่าสูงสุด หน้าจอขึ้น 15 ตั้งแต่ยังไม่ประเมิน) */
+  const watched = (Form.useWatch([], { form, preserve: true }) ?? {}) as Partial<Record<GcsKey, number>> & {
+    record_datetime?: Dayjs; pupil_left?: string; pupil_right?: string; pupil_reaction_left?: string; pupil_reaction_right?: string;
+  };
+  const answered = GCS_KEYS.filter(k => !!watched[k]).length;
+  const complete = answered === 3;
+  const liveScore = GCS_KEYS.reduce((s, k) => s + (Number(watched[k]) || 0), 0);
+  const shiftNow = watched.record_datetime ? shiftOfTime(dayjs(watched.record_datetime)) : undefined;
 
   const getHeaders = useCallback(() => {
     const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
     return token ? { Authorization: `Bearer ${token}` } : {};
   }, []);
 
-  const fetchRecords = useCallback(async () => {
+  const fetchRecords = useCallback(async (): Promise<GCSRecord[]> => {
     try {
-      const headers = getHeaders();
-      const res = await axios.get(`/api/v1/nursing-records/gcs/${an}`, { headers });
-      if (res.data?.success) setRecords(res.data.data || []);
+      const res = await axios.get(`/api/v1/nursing-records/gcs/${an}`, { headers: getHeaders() });
+      const rows: GCSRecord[] = res.data?.success ? (res.data.data || []) : [];
+      setRecords(rows);
+      return rows;
     } catch (error) {
       setRecords([]);
       Swal.fire({ icon: 'error', title: 'โหลดบันทึกไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      return [];
     }
   }, [an, getHeaders]);
 
@@ -165,13 +177,17 @@ export default function GCSAssessment({ an }: { an: string }) {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const headers = getHeaders();
-        const patientRes = await axios.post('/api/v1/patients/patient-by-an', { an }, { headers });
+        const patientRes = await axios.post('/api/v1/patients/patient-by-an', { an }, { headers: getHeaders() });
         if (patientRes.data?.success && patientRes.data.data) {
           const p = Array.isArray(patientRes.data.data) ? patientRes.data.data[0] : patientRes.data.data;
           setPatient(p);
         }
-        await fetchRecords();
+        const rows = await fetchRecords();
+        // เปิดจากช่องเวลาบนฟอร์มปรอท: ช่องนั้นประเมินแล้ว → เปิดรายการล่าสุดของช่องมาแก้
+        if (initialAt) {
+          const hit = latestInSlot(rows, initialAt);
+          if (hit) setEditing(hit);
+        }
       } catch (error) {
         console.error('Error fetching data:', error);
       } finally {
@@ -179,40 +195,41 @@ export default function GCSAssessment({ an }: { an: string }) {
       }
     };
     fetchData();
-  }, [an, getHeaders, fetchRecords]);
+  }, [an, getHeaders, fetchRecords, initialAt]);
 
-  /*
-    คะแนนรวมขึ้นเมื่อเลือกครบ E V M เท่านั้น
-    เดิมช่องที่ยังไม่เลือกถูกนับเป็นค่าสูงสุด (E4 V5 M6) หน้าจอจึงขึ้น "15 Mild" ตั้งแต่ยังไม่ประเมิน
-    และกดบันทึกได้เลยโดยได้ 15 ลงประวัติ ทั้งที่ผู้ป่วยอาจไม่รู้สึกตัว
-  */
-  const [complete, setComplete] = useState(false);
-  const recalcScore = () => {
-    const values = form.getFieldsValue();
-    const done = !!values.eye_opening && !!values.verbal_response && !!values.motor_response;
-    setComplete(done);
-    if (done) setLiveScore(values.eye_opening + values.verbal_response + values.motor_response);
+  const startEdit = (r: GCSRecord) => {
+    setEditing(r);
+    form.resetFields();
+    form.setFieldsValue(toFormValues(r, dayjs()));
+    formTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+  const startNew = () => {
+    setEditing(null);
+    form.resetFields();
+    form.setFieldsValue(toFormValues(null, initialAt ?? dayjs()));
+  };
+  /** รูม่านตาขวาเหมือนซ้าย (กรณีปกติ กดครั้งเดียว) */
+  const copyLeftToRight = () => form.setFieldsValue({ pupil_right: form.getFieldValue('pupil_left'), pupil_reaction_right: form.getFieldValue('pupil_reaction_left') });
 
-  const onFinish = async (values: any) => {
+  const onFinish = async (values: Partial<Record<GcsKey, number>> & {
+    record_datetime?: Dayjs; pupil_left?: string; pupil_right?: string; pupil_reaction_left?: string; pupil_reaction_right?: string;
+    additional_notes?: string; nurse_name?: string;
+  }) => {
+    const totalScore = GCS_KEYS.reduce((s, k) => s + Number(values[k] ?? 0), 0);
     setSaving(true);
-    const totalScore = (values.eye_opening || 4) + (values.verbal_response || 5) + (values.motor_response || 6);
-    const level = getGCSLevel(totalScore);
-
     try {
       const headers = getHeaders();
+      const at = values.record_datetime ? dayjs(values.record_datetime) : dayjs();
       const payload = {
         an, admission_list_id: patient?.admission_list_id,
         ward_code: patient?.ward || getUserProfile()?.ward_code || '',
         ward_name: patient?.wardName || getUserProfile()?.ward_name || '',
         staff_id: getUserProfile()?.staff_id || '',
-        record_datetime: values.record_datetime ? dayjs(values.record_datetime).format('YYYY-MM-DD HH:mm:ss') : dayjs().format('YYYY-MM-DD HH:mm:ss'),
-        shift: values.shift || null,
-        eye_opening: values.eye_opening || 4,
-        verbal_response: values.verbal_response || 5,
-        motor_response: values.motor_response || 6,
+        record_datetime: at.format('YYYY-MM-DD HH:mm:ss'),
+        shift: shiftOfTime(at),
+        ...Object.fromEntries(GCS_KEYS.map(k => [k, Number(values[k])])),
         total_score: totalScore,
-        level,
+        level: getGCSLevel(totalScore),
         pupil_left: values.pupil_left || null,
         pupil_right: values.pupil_right || null,
         pupil_reaction_left: values.pupil_reaction_left || null,
@@ -220,15 +237,20 @@ export default function GCSAssessment({ an }: { an: string }) {
         additional_notes: values.additional_notes || null,
         nurse_name: values.nurse_name || null,
       };
-      await axios.post('/api/v1/nursing-records/gcs', payload, { headers });
-      Swal.fire({ icon: 'success', title: 'สำเร็จ', text: 'บันทึกการประเมินสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
-      form.resetFields();
-      form.setFieldsValue({ record_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' });
-      setLiveScore(15);
-      setComplete(false);
-      await fetchRecords();
-    } catch (error: any) {
-      const status = error?.response?.status;
+      if (editing) {
+        const res = await withAmendReason(reason =>
+          axios.put(`/api/v1/nursing-records/gcs/${editing.id}`, { ...payload, amend_reason: reason }, { headers }));
+        if (!res) return;
+      } else await axios.post('/api/v1/nursing-records/gcs', payload, { headers });
+      Swal.fire({ icon: 'success', title: 'สำเร็จ', text: editing ? 'แก้ไขการประเมินสำเร็จ' : 'บันทึกการประเมินสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      const rows = await fetchRecords();
+      if (embedded) {
+        const same = latestInSlot(rows, at);
+        if (same) startEdit(same); else startNew();
+      } else startNew();
+      onSaved?.();
+    } catch (error: unknown) {
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาด'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
@@ -240,7 +262,9 @@ export default function GCSAssessment({ an }: { an: string }) {
       const res = await deleteWithReason(`/api/v1/nursing-records/gcs/${id}`);
       if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      if (editing?.id === id) startNew();
       await fetchRecords();
+      onSaved?.();
     } catch (error) {
       Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
@@ -248,35 +272,36 @@ export default function GCSAssessment({ an }: { an: string }) {
 
   const liveLevel = getGCSLevel(liveScore);
   const liveCfg = gcsLevelConfig[liveLevel];
-
+  const tone = RISK_TONE[complete ? liveLevel : 'none'];
   const sortedRecords = [...records].sort((a, b) => dayjs(b.record_datetime).unix() - dayjs(a.record_datetime).unix());
   const latestRecord = sortedRecords[0];
+  const trendPoints = records.map(r => ({
+    id: r.id, at: r.record_datetime, shift: r.shift, total: r.total_score, nurse: r.nurse_name,
+    items: { eye_opening: r.eye_opening, verbal_response: r.verbal_response, motor_response: r.motor_response },
+  }));
+  const pupilText = (size?: string, reaction?: string) => (size ? `${size.replace(' mm', '')}${reaction ? ` ${REACTION_TH[reaction] ?? reaction}` : ''}` : '-');
 
   const columns: ColumnsType<GCSRecord> = [
-    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? dayjs(v).format('DD/MM/YY HH:mm') : '-' },
+    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? <span className="whitespace-nowrap tabular-nums">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
     { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 60, align: 'center', render: (v) => v ? <Tag color={shiftColor[v] || 'default'} className="m-0 text-xs">{v}</Tag> : '-' },
-    { title: 'E', dataIndex: 'eye_opening', key: 'eye_opening', width: 40, align: 'center' },
-    { title: 'V', dataIndex: 'verbal_response', key: 'verbal_response', width: 40, align: 'center' },
-    { title: 'M', dataIndex: 'motor_response', key: 'motor_response', width: 40, align: 'center' },
     {
-      title: 'GCS', dataIndex: 'total_score', key: 'total_score', width: 60, align: 'center',
-      render: (v) => <span className="font-bold text-lg">{v}</span>,
+      title: 'GCS', key: 'total', width: 120, align: 'center',
+      render: (_, r) => <span className="whitespace-nowrap tabular-nums"><span className="text-xs text-gray-500">E{r.eye_opening}V{r.verbal_response}M{r.motor_response} = </span><b className={`text-base ${gcsLevelConfig[r.level]?.textColor ?? ''}`}>{r.total_score}</b></span>,
     },
     {
-      title: 'ระดับ', dataIndex: 'level', key: 'level', width: 110, align: 'center',
-      render: (v) => <Tag color={gcsLevelConfig[v]?.color} className="m-0 font-bold text-xs">{gcsLevelConfig[v]?.label}</Tag>,
+      title: 'Pupil ซ้าย / ขวา', key: 'pupils', width: 140, align: 'center',
+      render: (_, r) => <span className={`whitespace-nowrap text-xs ${r.pupil_reaction_left === 'fixed' || r.pupil_reaction_right === 'fixed' ? 'font-bold text-red-700' : ''}`}>{pupilText(r.pupil_left, r.pupil_reaction_left)} / {pupilText(r.pupil_right, r.pupil_reaction_right)}</span>,
     },
+    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 120, ellipsis: true },
     {
-      title: 'Pupil L/R', key: 'pupils', width: 100, align: 'center',
-      render: (_, r) => r.pupil_left ? `${r.pupil_left}/${r.pupil_right || '-'}` : '-',
-    },
-    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 100 },
-    {
-      title: '', key: 'action', width: 50, align: 'center',
+      title: '', key: 'action', width: 80, align: 'center',
       render: (_, r) => (
-        <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(r.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
-          <Button type="text" danger size="small" icon={<VscTrash />} />
-        </Popconfirm>
+        <span className="inline-flex">
+          <Button type="text" size="small" icon={<PiPencilSimpleBold />} aria-label="แก้ไข" onClick={() => startEdit(r)} />
+          <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(r.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
+            <Button type="text" danger size="small" icon={<VscTrash />} aria-label="ลบ" />
+          </Popconfirm>
+        </span>
       ),
     },
   ];
@@ -284,13 +309,29 @@ export default function GCSAssessment({ an }: { an: string }) {
   const patientName = patient?.ptname || patient?.name || patient?.patient_name || '-';
   const admitDate = patient?.admitDateTimeIso || patient?.reg_datetime || patient?.regdate;
   const formattedAdmitDate = admitDate ? dayjs(admitDate).format('DD/MM/YYYY HH:mm') : '-';
+  const scale = Array.from({ length: 13 }, (_, i) => 3 + i);
+
+  /** กล่องรูม่านตาข้างเดียว: ขนาด (ปุ่มเล็ก 9 ค่า) + ปฏิกิริยา */
+  const pupilSide = (side: 'left' | 'right', title: string) => (
+    <div className="min-w-0 rounded-lg border border-sky-100 bg-white p-2.5">
+      <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold">
+        {title}
+        <span className="ml-auto text-xs font-bold text-sky-800">{pupilText(watched[`pupil_${side}`], watched[`pupil_reaction_${side}`])}</span>
+      </div>
+      <Form.Item name={`pupil_${side}`} className="mb-2!">
+        <ChoiceButtons<string> options={pupilSizeChoices} cols={5} size="sm" allowClear onTone="border-sky-600 bg-sky-600 text-white" />
+      </Form.Item>
+      <Form.Item name={`pupil_reaction_${side}`}>
+        <ChoiceButtons<string> options={REACTIONS} cols={3} size="sm" allowClear />
+      </Form.Item>
+    </div>
+  );
 
   return (
-    <div className="bg-slate-50 min-h-screen font-sans">
-      <Navbar />
-      <div className="p-4 max-w-7xl mx-auto">
-        {/* Header */}
-        <div className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div className={embedded ? 'font-sans @container' : 'bg-slate-50 min-h-screen font-sans'}>
+      {!embedded && <Navbar />}
+      <div className={embedded ? '' : 'p-4 max-w-7xl mx-auto'}>
+        <div hidden={embedded} className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4 min-w-0">
             <div className="w-10 h-10 shrink-0 bg-white/20 rounded-xl flex items-center justify-center">
               <PiBrainBold className="text-white text-xl" />
@@ -306,239 +347,133 @@ export default function GCSAssessment({ an }: { an: string }) {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            {latestRecord && (
-              <div className={`rounded-lg px-4 py-1.5 text-center ${latestRecord.total_score <= 8 ? 'bg-red-500/30' : latestRecord.total_score <= 12 ? 'bg-orange-400/30' : 'bg-green-500/30'}`}>
-                <div className="text-white/70 text-xs">ล่าสุด</div>
-                <div className="text-white font-bold text-lg">E{latestRecord.eye_opening}V{latestRecord.verbal_response}M{latestRecord.motor_response} = {latestRecord.total_score}</div>
-              </div>
-            )}
-          </div>
+          {latestRecord && (
+            <div className={`rounded-lg px-4 py-1.5 text-center ${latestRecord.total_score <= 8 ? 'bg-red-500/30' : latestRecord.total_score <= 12 ? 'bg-orange-400/30' : 'bg-green-500/30'}`}>
+              <div className="text-white/70 text-xs">ล่าสุด</div>
+              <div className="text-white font-bold text-lg">E{latestRecord.eye_opening}V{latestRecord.verbal_response}M{latestRecord.motor_response} = {latestRecord.total_score}</div>
+            </div>
+          )}
         </div>
 
         {loading ? (
           <FormSkeleton />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-            {/* Form - Left 2 cols */}
-            <Card size="small" className="shadow-sm rounded-xl border border-gray-100 lg:col-span-2"
-              title={<span className="text-indigo-600 font-bold text-sm">ประเมิน Glasgow Coma Scale</span>}>
-              <Form form={form} layout="vertical" onFinish={onFinish} size="small"
-                initialValues={{ record_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' }}
-                onValuesChange={recalcScore}
-                className="[&_.ant-form-item]:mb-2 [&_.ant-form-item-label]:pb-0 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600"
-              >
-                <Row gutter={8}>
-                  <Col span={14}>
-                    <Form.Item label="วันที่/เวลา" name="record_datetime" rules={[{ required: true }]}>
-                      <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" />
-                    </Form.Item>
-                  </Col>
-                  <Col span={10}>
-                    <Form.Item label="เวร" name="shift">
-                      <Select placeholder="เลือกเวร">
-                        <Option value="ดึก">ดึก (00-08)</Option>
-                        <Option value="เช้า">เช้า (08-16)</Option>
-                        <Option value="บ่าย">บ่าย (16-24)</Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                </Row>
+          <div className={embedded ? 'grid grid-cols-1 @3xl:grid-cols-5 gap-4' : 'grid grid-cols-1 lg:grid-cols-5 gap-4'}>
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}
+              title={<span ref={formTop} className={`font-bold text-sm ${editing ? 'text-blue-700' : 'text-indigo-700'}`}>{editing ? 'แก้ไขการประเมิน GCS' : 'ประเมิน Glasgow Coma Scale'}</span>}>
+              {editing && (
+                <Alert type="info" showIcon className="mb-2!"
+                  title={<span className="text-sm">กำลังแก้การประเมิน <b>{dayjs(editing.record_datetime).format('DD/MM/YYYY HH:mm')}</b> · บันทึกจะทับรายการเดิม</span>}
+                  description={<span className="text-xs text-gray-600">ประเมินโดย {editing.nurse_name || '-'}</span>}
+                  action={<Button size="small" onClick={startNew}>ลงครั้งใหม่</Button>} />
+              )}
+              <Form form={form} layout="vertical" onFinish={onFinish}
+                initialValues={toFormValues(editing, initialAt ?? dayjs())}
+                className="[&_.ant-form-item]:mb-0! [&_.ant-form-item-label]:pb-0.5 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600">
+                <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่ประเมิน">
+                  <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่ประเมิน"
+                    right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
+                  <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}
+                    extra={<span className="text-xs">ฟอร์มปรอทแสดงครั้งล่าสุดของแต่ละช่องเวลา (ช่องละ 4 ชม.)</span>}>
+                    <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ประเมิน" />
+                  </Form.Item>
+                </section>
 
-                {/* GCS Items */}
-                {Object.entries(gcsItems).map(([key, item], idx) => {
-                  const colors = ['indigo', 'blue', 'sky'];
-                  const c = colors[idx];
-                  return (
-                    <div key={key} className={`bg-${c}-50 rounded-lg px-3 pt-2 pb-1 mb-2 border border-${c}-100`}>
-                      <div className={`text-xs text-${c}-600 font-bold mb-2`}>{item.label}</div>
-                      <Form.Item name={key} className="mb-1!" rules={[{ required: true, message: 'กรุณาเลือกข้อนี้' }]}>
-                        <Radio.Group className="score-options flex flex-col gap-1">
-                          {item.options.map(opt => (
-                            <Radio key={opt.value} value={opt.value} className="text-xs">
-                              {opt.label}
-                            </Radio>
-                          ))}
-                        </Radio.Group>
-                      </Form.Item>
+                <section className="mb-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3" aria-label="Glasgow Coma Scale">
+                  <SectionHead className="border-indigo-200 bg-indigo-100 text-indigo-800" icon={<PiBrainBold />} title="Glasgow Coma Scale"
+                    right={`เลือกแล้ว ${answered}/3`} />
+                  <div className="space-y-2">
+                    {GCS_KEYS.map(key => {
+                      const item = gcsItems[key];
+                      const v = watched[key];
+                      return (
+                        <div key={key} className="rounded-lg border border-indigo-100 bg-white p-2.5">
+                          <div className="mb-2 flex items-center gap-2">
+                            <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-sm font-bold ${v ? 'bg-indigo-600 text-white' : 'bg-indigo-100 text-indigo-700'}`}>{item.letter}</span>
+                            <span className="text-sm font-semibold">{item.label}</span>
+                            <span className={`ml-auto rounded-md px-1.5 text-sm font-bold tabular-nums leading-6 ${v ? scoreTone(v, item.max) : 'text-gray-400'}`}>{v ? `${item.letter}${v}` : '–'}</span>
+                          </div>
+                          <Form.Item name={key} rules={[{ required: true, message: `กรุณาเลือก ${item.letter}` }]}>
+                            <ChoiceButtons<number> options={item.options} cols={2} />
+                          </Form.Item>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="รูม่านตา">
+                  <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiEyeBold />} title="รูม่านตา (Pupils)"
+                    right={<button type="button" onClick={copyLeftToRight} className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs font-semibold hover:bg-sky-200/60"><PiCopyBold aria-hidden /> ขวาเท่าซ้าย</button>} />
+                  <div className="grid grid-cols-1 gap-2 @md:grid-cols-2">
+                    {pupilSide('left', 'ซ้าย (L)')}
+                    {pupilSide('right', 'ขวา (R)')}
+                  </div>
+                  <div className="mt-1.5 text-xs text-gray-500">ตัวเลข = ขนาด mm · P = Pinpoint · กดซ้ำเพื่อล้าง</div>
+                </section>
+
+                <section className={`mb-3 rounded-xl border p-3 ${tone.sec}`} aria-label="ผลการประเมิน" aria-live="polite">
+                  <SectionHead className={tone.head} icon={<PiBrainBold />} title="ผลการประเมิน"
+                    right={complete ? liveCfg.label : `ยังขาด ${3 - answered} ข้อ`} />
+                  <div className="flex items-center gap-4">
+                    <div className="w-24 shrink-0 text-center">
+                      <div className={`text-4xl font-bold leading-none tabular-nums ${tone.num}`}>{complete ? liveScore : '–'}</div>
+                      <div className="mt-1 text-xs text-gray-500 tabular-nums">{complete ? `E${watched.eye_opening}V${watched.verbal_response}M${watched.motor_response}` : 'คะแนน'}</div>
                     </div>
-                  );
-                })}
-
-                {/* Live Score */}
-                <div className={`rounded-xl p-3 mb-3 text-center border ${complete ? liveCfg.bgColor : 'bg-gray-50 border-gray-200'}`}>
-                  <div className="text-sm text-gray-500">GCS Score</div>
-                  {complete ? (
-                    <>
-                      <div className={`text-3xl font-bold ${liveCfg.textColor}`}>
-                        E{form.getFieldValue('eye_opening')}V{form.getFieldValue('verbal_response')}M{form.getFieldValue('motor_response')} = {liveScore}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex gap-px">
+                        {scale.map(n => (
+                          <div key={n} className="relative flex-1">
+                            <div className="h-4">{complete && n === liveScore && <PiCaretDownFill className="absolute left-1/2 top-0 -translate-x-1/2 text-base text-gray-700" aria-hidden />}</div>
+                            <div className={`h-2.5 ${RISK_TONE[getGCSLevel(n)].cell} ${n === 3 ? 'rounded-l-full' : ''} ${n === 15 ? 'rounded-r-full' : ''} ${complete && n !== liveScore ? 'opacity-60' : ''}`} />
+                            <div className="mt-1 h-4 text-center text-[11px] tabular-nums text-gray-500">{[3, 8, 12, 15].includes(n) ? n : ''}</div>
+                          </div>
+                        ))}
                       </div>
-                      <Tag color={liveCfg.color} className="m-0 mt-1 text-sm font-bold px-3 py-0.5">{liveCfg.label}</Tag>
-                    </>
-                  ) : (
-                    <>
-                      <div className="text-3xl font-bold text-gray-400">–</div>
-                      <div className="text-xs text-gray-500 mt-1">เลือกให้ครบ E, V และ M ก่อน จึงจะคิดคะแนน</div>
-                    </>
-                  )}
-                </div>
+                      {!complete && <div className="text-xs text-gray-500">เลือก E V M ให้ครบก่อน จึงจะคิดคะแนน</div>}
+                    </div>
+                  </div>
+                </section>
 
-                {/* Pupil Assessment */}
-                <div className="bg-gray-50 rounded-lg px-3 pt-2 pb-1 mb-2 border border-gray-200">
-                  <div className="text-xs text-gray-600 font-bold mb-2">Pupil Assessment</div>
-                  <Row gutter={8}>
-                    <Col span={12}>
-                      <Form.Item label="Pupil ซ้าย" name="pupil_left">
-                        <Select placeholder="ขนาด" allowClear>
-                          {pupilSizes.map(s => <Option key={s} value={s}>{s}</Option>)}
-                        </Select>
-                      </Form.Item>
-                    </Col>
-                    <Col span={12}>
-                      <Form.Item label="Pupil ขวา" name="pupil_right">
-                        <Select placeholder="ขนาด" allowClear>
-                          {pupilSizes.map(s => <Option key={s} value={s}>{s}</Option>)}
-                        </Select>
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                  <Row gutter={8}>
-                    <Col span={12}>
-                      <Form.Item label="Reaction ซ้าย" name="pupil_reaction_left">
-                        <Select placeholder="เลือก" allowClear>
-                          {pupilReactions.map(r => <Option key={r.value} value={r.value}>{r.label}</Option>)}
-                        </Select>
-                      </Form.Item>
-                    </Col>
-                    <Col span={12}>
-                      <Form.Item label="Reaction ขวา" name="pupil_reaction_right">
-                        <Select placeholder="เลือก" allowClear>
-                          {pupilReactions.map(r => <Option key={r.value} value={r.value}>{r.label}</Option>)}
-                        </Select>
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                </div>
+                <section className="mb-3 rounded-xl border border-gray-200 bg-gray-50/60 p-3" aria-label="บันทึกเพิ่มเติม">
+                  <SectionHead className="border-gray-200 bg-gray-100 text-gray-700" icon={<PiNotePencilBold />} title="บันทึกเพิ่มเติม" />
+                  <Form.Item name="additional_notes">
+                    <TextArea autoSize={{ minRows: 2, maxRows: 8 }} placeholder="เช่น อาการชัก แขนขาอ่อนแรงข้างใด ได้รับยาระงับประสาท (ทำให้ประเมิน V ไม่ได้)..." />
+                  </Form.Item>
+                </section>
 
-                <Form.Item label="หมายเหตุเพิ่มเติม" name="additional_notes">
-                  <TextArea rows={2} placeholder="ระบุรายละเอียดเพิ่มเติม..." />
-                </Form.Item>
-
-                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ" className="mb-2!">
                   <Input disabled />
                 </Form.Item>
 
-                {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
                 <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
-                  <div className="text-xs text-center mb-1.5 font-semibold text-gray-600">{complete ? `GCS ${liveScore} · ${liveCfg.label}` : 'ยังตอบไม่ครบ — คะแนนจะขึ้นเมื่อตอบครบทุกข้อ'}</div>
-                  <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving}
-                    className="bg-indigo-500 hover:bg-indigo-600 w-full shadow-md" size="middle">
-                    บันทึกการประเมิน
+                  <div className="text-xs text-center mb-1.5 font-semibold text-gray-600">{complete ? `GCS ${liveScore} (E${watched.eye_opening}V${watched.verbal_response}M${watched.motor_response}) · ${liveCfg.label}` : `เลือกแล้ว ${answered}/3 — คะแนนจะขึ้นเมื่อเลือกครบ E V M`}</div>
+                  <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving} className="w-full shadow-md" size="large">
+                    {editing ? 'บันทึกการแก้ไข' : 'บันทึกการประเมิน'}
                   </Button>
                 </div>
               </Form>
             </Card>
 
-            {/* Trend + Table - Right 3 cols */}
-            <Card size="small" className="shadow-sm rounded-xl border border-gray-100 lg:col-span-3 [&_.ant-card-body]:p-0">
-              <Tabs activeKey={rightTab} onChange={setRightTab} type="card"
-                className="[&_.ant-tabs-nav]:mb-0 [&_.ant-tabs-nav]:px-3 [&_.ant-tabs-nav]:pt-2 [&_.ant-tabs-tab-active]:bg-indigo-500! [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-white! [&_.ant-tabs-tab]:font-semibold [&_.ant-tabs-tab]:text-sm"
-                items={[
-                  {
-                    key: 'trend',
-                    label: <span className="flex items-center gap-1.5"><PiChartLineUpBold /> แนวโน้ม ({records.length})</span>,
-                    children: (
-                      <div className="p-3 space-y-3 max-h-[calc(100vh-220px)] overflow-y-auto">
-                        {records.length === 0 && (
-                          <div className="py-12 text-center text-sm text-gray-500">
-                            ยังไม่มีบันทึกของผู้ป่วยรายนี้
-                            <div className="text-xs text-gray-400 mt-1">บันทึกครั้งแรกแล้ว ผลจะแสดงที่นี่</div>
-                          </div>
-                        )}
-                        {sortedRecords.length > 0 && (
-                          <div className="bg-white border border-gray-100 rounded-xl p-4">
-                            <div className="text-xs font-bold text-gray-500 mb-3">แนวโน้ม GCS Score</div>
-                            <div className="flex items-end gap-1 h-32">
-                              {[...sortedRecords].reverse().map((rec) => {
-                                const heightPct = Math.max((rec.total_score / 15) * 100, 5);
-                                const cfg = gcsLevelConfig[rec.level];
-                                return (
-                                  <div key={rec.id} className="flex-1 flex flex-col items-center gap-1">
-                                    <span className="text-xs font-bold" style={{ color: cfg.border }}>{rec.total_score}</span>
-                                    <div className="w-full rounded-t-lg" style={{ height: `${heightPct}%`, backgroundColor: cfg.bg, border: `2px solid ${cfg.border}` }} />
-                                    <span className="text-xs text-gray-400 whitespace-nowrap">{dayjs(rec.record_datetime).format('DD/MM')}</span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                            <div className="flex gap-2 mt-3 justify-center flex-wrap">
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-red-200 border border-red-500" /> Deep Coma (3)</div>
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-orange-200 border border-orange-500" /> Severe (4-8)</div>
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-amber-200 border border-amber-500" /> Moderate (9-12)</div>
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-green-200 border border-green-500" /> Mild (13-15)</div>
-                            </div>
-                          </div>
-                        )}
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
+              title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiChartLineUpBold aria-hidden /> แนวโน้ม GCS <span className="font-normal text-gray-500">({records.length} ครั้ง)</span></span>}>
+              <ScoreTrendCharts points={trendPoints} zones={GCS_ZONES} min={3} max={15} totalTitle="GCS รวม"
+                items={GCS_KEYS.map(k => ({ key: k, label: gcsItems[k].label.split(' (')[0], min: 1, max: gcsItems[k].max }))}
+                onPick={id => { const r = records.find(x => x.id === id); if (r) startEdit(r); }} selectedId={editing?.id ?? null} />
 
-                        {sortedRecords.map(rec => {
-                          const cfg = gcsLevelConfig[rec.level];
-                          return (
-                            <div key={rec.id} className="bg-white border-l-4 rounded-xl p-4 border border-gray-100 hover:shadow-md transition-shadow"
-                              style={{ borderLeftColor: cfg.border }}>
-                              <div className="flex items-center justify-between mb-2">
-                                <div className="flex items-center gap-2">
-                                  <Tag color={shiftColor[rec.shift || ''] || 'default'} className="m-0 text-xs">{rec.shift || '-'}</Tag>
-                                  <span className="text-xs text-gray-400">{dayjs(rec.record_datetime).format('DD/MM/YYYY HH:mm')}</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <span className={`text-2xl font-bold ${cfg.textColor}`}>
-                                    E{rec.eye_opening}V{rec.verbal_response}M{rec.motor_response} = {rec.total_score}
-                                  </span>
-                                  <Tag color={cfg.color} className="m-0 font-bold">{cfg.label}</Tag>
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap gap-1 mb-2">
-                                <Tag color="indigo" className="m-0 text-xs">E: {rec.eye_opening} - {gcsItems.eye_opening.options.find(o => o.value === rec.eye_opening)?.label.split(' - ')[1]}</Tag>
-                                <Tag color="blue" className="m-0 text-xs">V: {rec.verbal_response} - {gcsItems.verbal_response.options.find(o => o.value === rec.verbal_response)?.label.split(' - ')[1]}</Tag>
-                                <Tag color="cyan" className="m-0 text-xs">M: {rec.motor_response} - {gcsItems.motor_response.options.find(o => o.value === rec.motor_response)?.label.split(' - ')[1]}</Tag>
-                              </div>
-
-                              {(rec.pupil_left || rec.pupil_right) && (
-                                <div className="bg-gray-50 rounded-lg px-3 py-1.5 text-xs text-gray-600 mb-1">
-                                  <span className="font-bold text-gray-500">Pupils:</span>{' '}
-                                  L: {rec.pupil_left || '-'} ({rec.pupil_reaction_left || '-'}) | R: {rec.pupil_right || '-'} ({rec.pupil_reaction_right || '-'})
-                                </div>
-                              )}
-
-                              {rec.additional_notes && (
-                                <div className="bg-blue-50 rounded-lg px-3 py-1.5 text-xs text-blue-700">
-                                  <span className="font-bold">หมายเหตุ:</span> {rec.additional_notes}
-                                </div>
-                              )}
-
-                              <div className="mt-2 pt-2 border-t border-gray-50 flex justify-end">
-                                <SignatureLine rec={rec} table="assessments" id={rec.id} label="ประเมินโดย" />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: 'table',
-                    label: <span className="flex items-center gap-1.5"><PiListBulletsBold /> ตาราง</span>,
-                    children: (
-                      <div className="p-3">
-                        <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
-                          pagination={{ pageSize: 10, size: 'small' }} scroll={{ x: 900 }} locale={{ emptyText: 'ยังไม่มีการประเมิน' }}
-                          className="[&_.ant-table-thead_.ant-table-cell]:bg-indigo-50! [&_.ant-table-thead_.ant-table-cell]:text-indigo-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
-                      </div>
-                    ),
-                  },
-                ]}
-              />
+              <div className="mb-2 mt-4 flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการประเมิน</div>
+              <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
+                pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 560 }} locale={{ emptyText: 'ยังไม่มีการประเมิน' }}
+                rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
+                expandable={{
+                  expandedRowRender: r => (
+                    <div className="flex flex-wrap items-start justify-between gap-3 text-xs">
+                      <div className="min-w-0 whitespace-pre-line text-gray-700"><span className="font-bold">บันทึก: </span>{r.additional_notes || '-'}</div>
+                      <SignatureLine rec={r} table="assessments" id={r.id} label="ประเมินโดย" />
+                    </div>
+                  ),
+                }}
+                className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-50! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
             </Card>
           </div>
         )}

@@ -7,6 +7,7 @@ import { FormSkeleton } from '@/app/components/Skeletons';
 import Navbar from '../../components/Navbar';
 import { RX_OCR_ITEM } from '../../lib/menu';
 import { useMenuAccess } from '../../lib/useMenuAccess';
+import HnReadStats from './HnReadStats';
 
 const { Text, Title } = Typography;
 
@@ -99,7 +100,7 @@ export default function RxOcrPage() {
     return (
         <>
             <Navbar />
-            <div className="p-4 flex flex-col gap-4 max-w-3xl mx-auto">
+            <div className="p-4 flex flex-col gap-4 max-w-5xl mx-auto">
                 <Card size="small">
                     <div className="flex flex-wrap items-center gap-3">
                         <Title level={4} className="m-0! flex items-center gap-2">
@@ -158,6 +159,8 @@ export default function RxOcrPage() {
                         )}
                     </div>
                 </Card>
+
+                <HnReadStats />
             </div>
         </>
     );

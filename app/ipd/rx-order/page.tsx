@@ -496,10 +496,18 @@ export default function RxOrderPage() {
      */
     const readEntry = useCallback(async (uid: string, file: File, pageText = '') => {
         patchEntry(uid, { reading: true, matches: [], read: [], readNote: '' });
+        /* สถิติ: เวลาที่เครื่องนี้ใช้เตรียมภาพ และขั้นที่พัง (ดูว่าอ่านไม่ติดเพราะเครื่องไหน / เพราะ server) */
+        let stage: 'prepare' | 'request' = 'prepare';
+        let prepMs: number | null = null;
+        let info: { device_id: string; cores: number | null; mem_gb: number | null } | null = null;
+        const t0 = performance.now();
         try {
             /* โหลดตัวอ่านตอนใช้จริงเท่านั้น ไลบรารีอ่าน PDF กับบาร์โค้ดรวมกันหลายร้อย KB */
-            const { prepareHnRead } = await import('../../lib/hnReader');
+            const { prepareHnRead, clientInfo } = await import('../../lib/hnReader');
+            info = clientInfo();
             const prepared = await prepareHnRead(file);
+            prepMs = Math.round(performance.now() - t0);
+            stage = 'request';
 
             /*
               หน้าที่ถูกแยกออกมาเป็นภาพแล้ว ชั้นข้อความของมันหายไปกับการแปลง
@@ -519,6 +527,10 @@ export default function RxOrderPage() {
             }
             /* ให้เซิร์ฟเวอร์รู้ว่าเป็นหอไหน คนที่นอนหอนี้จะได้ขึ้นเป็นคำตอบแรก */
             if (ward) fd.append('ward', String(ward));
+            if (info.device_id) fd.append('device_id', info.device_id);
+            fd.append('client_prep_ms', String(prepMs));
+            if (info.cores) fd.append('client_cores', String(info.cores));
+            if (info.mem_gb) fd.append('client_mem_gb', String(info.mem_gb));
 
             const res = await axios.post('/api/v1/rx/read-hn', fd, { headers: authHeaders() });
             const data = res.data as HnRead;
@@ -555,9 +567,24 @@ export default function RxOrderPage() {
                                 ? `อ่านได้ ${(data.read ?? []).join(', ')} แต่ไม่ตรงกับ HN ใดใน HIS`
                                 : 'ไม่พบตัวเลขที่เป็นรูป HN ในหน้าแรกของไฟล์',
             });
-        } catch {
+        } catch (err) {
             /* อ่านไม่ได้ไม่ใช่เรื่องใหญ่ พยาบาลพิมพ์เองได้ตามเดิม จึงไม่ขึ้นกล่องแดงขัดจังหวะ */
             patchEntry(uid, { reading: false, readNote: 'อ่านไฟล์นี้ไม่สำเร็จ กรุณาพิมพ์ HN เอง' });
+            /*
+              รายงานให้ server เก็บสถิติ — กรณีนี้ server ไม่เคยเห็นคำขอ (เตรียมภาพพังในเครื่อง)
+              หรือตอบผิดพลาด ถ้าไม่รายงาน "บางเครื่องอ่านไม่ติด" จะไม่มีร่องรอย · รายงานไม่สำเร็จก็ช่างมัน
+            */
+            const e = err as { response?: { status?: number }; code?: string; name?: string; message?: string };
+            const error = (e?.response?.status ? `HTTP ${e.response.status}` : [e?.code, e?.name, e?.message].filter(Boolean).join(': ')) || 'unknown';
+            void axios.post('/api/v1/rx/read-hn-log', {
+                stage,
+                error: error.slice(0, 200),
+                ...(ward ? { ward: String(ward) } : {}),
+                ...(info?.device_id ? { device_id: info.device_id } : {}),
+                client_prep_ms: prepMs ?? Math.round(performance.now() - t0),
+                ...(info?.cores ? { client_cores: info.cores } : {}),
+                ...(info?.mem_gb ? { client_mem_gb: info.mem_gb } : {}),
+            }, { headers: authHeaders() }).catch(() => undefined);
         }
     }, [patchEntry, ward]);
 

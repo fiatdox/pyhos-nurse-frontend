@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, Form, Select, DatePicker, Button, Row, Col, Tag, Table, Popconfirm, Tabs, Radio, Alert } from 'antd';
+import { Card, Form, DatePicker, Button, Tag, Table, Popconfirm, Alert } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
 import type { ColumnsType } from 'antd/es/table';
 import Input from 'antd/es/input';
@@ -10,11 +10,15 @@ import dayjs, { type Dayjs } from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
+import SectionHead from '@/app/components/SectionHead';
+import ScoreTrendCharts from './ScoreTrendCharts';
 import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash } from 'react-icons/vsc';
-import { PiWarningBold, PiListBulletsBold, PiChartLineUpBold, PiPencilSimpleBold } from 'react-icons/pi';
+import {
+  PiWarningBold, PiListBulletsBold, PiChartLineUpBold, PiPencilSimpleBold, PiListChecksBold,
+  PiShieldCheckBold, PiCaretDownFill, PiCheckBold, PiPlusBold, PiClockBold,
+} from 'react-icons/pi';
 
-const { Option } = Select;
 const { TextArea } = Input;
 
 interface PatientInfo {
@@ -52,24 +56,28 @@ interface FallRiskRecord extends SignatureMeta {
   ward_code?: string;
 }
 
-// Morse Fall Scale scoring
-const morseItems = {
+type MorseOption = { value: number; label: string; score: number };
+const MORSE_KEYS = ['history_of_falling', 'secondary_diagnosis', 'ambulatory_aid', 'iv_heparin_lock', 'gait', 'mental_status'] as const;
+type MorseKey = typeof MORSE_KEYS[number];
+
+/** Morse Fall Scale · label = คำถามเต็ม · short = ชื่อย่อในประวัติ/ตาราง */
+const morseItems: Record<MorseKey, { label: string; short: string; options: MorseOption[] }> = {
   history_of_falling: {
-    label: '1. ประวัติการหกล้ม (ในช่วง 3 เดือนที่ผ่านมา)',
+    label: 'ประวัติการหกล้ม (ในช่วง 3 เดือนที่ผ่านมา)', short: 'ประวัติล้ม',
     options: [
       { value: 0, label: 'ไม่มี', score: 0 },
       { value: 25, label: 'มี', score: 25 },
     ],
   },
   secondary_diagnosis: {
-    label: '2. การวินิจฉัยรอง (มากกว่า 1 โรค)',
+    label: 'การวินิจฉัยรอง (มากกว่า 1 โรค)', short: 'วินิจฉัยรอง',
     options: [
       { value: 0, label: 'ไม่มี', score: 0 },
       { value: 15, label: 'มี', score: 15 },
     ],
   },
   ambulatory_aid: {
-    label: '3. การใช้อุปกรณ์ช่วยเดิน',
+    label: 'การใช้อุปกรณ์ช่วยเดิน', short: 'อุปกรณ์',
     options: [
       { value: 0, label: 'ไม่ใช้ / นอนเตียง / มีพยาบาลดูแล', score: 0 },
       { value: 15, label: 'ใช้ไม้เท้า / ไม้ค้ำ / Walker', score: 15 },
@@ -77,14 +85,14 @@ const morseItems = {
     ],
   },
   iv_heparin_lock: {
-    label: '4. มีสาย IV / Heparin lock',
+    label: 'มีสาย IV / Heparin lock', short: 'IV',
     options: [
       { value: 0, label: 'ไม่มี', score: 0 },
       { value: 20, label: 'มี', score: 20 },
     ],
   },
   gait: {
-    label: '5. ลักษณะการเดิน (Gait)',
+    label: 'ลักษณะการเดิน (Gait)', short: 'Gait',
     options: [
       { value: 0, label: 'ปกติ / นอนเตียง / ใช้ Wheelchair', score: 0 },
       { value: 10, label: 'อ่อนแรง (Weak)', score: 10 },
@@ -92,13 +100,14 @@ const morseItems = {
     ],
   },
   mental_status: {
-    label: '6. สภาพจิต (Mental Status)',
+    label: 'สภาพจิต (Mental Status)', short: 'สภาพจิต',
     options: [
       { value: 0, label: 'รู้ตัวดี / รู้ขีดจำกัดของตนเอง', score: 0 },
-      { value: 15, label: 'ลืม/ประเมินความสามารถตนเองไม่ได้', score: 15 },
+      { value: 15, label: 'ลืม / ประเมินความสามารถตนเองไม่ได้', score: 15 },
     ],
   },
 };
+const MAX_SCORE = 125;
 
 const getRiskLevel = (score: number): 'low' | 'moderate' | 'high' => {
   if (score <= 24) return 'low';
@@ -106,32 +115,41 @@ const getRiskLevel = (score: number): 'low' | 'moderate' | 'high' => {
   return 'high';
 };
 
-const riskConfig: Record<string, { label: string; color: string; bgColor: string; textColor: string; interventions: string }> = {
-  low: {
-    label: 'Low Risk (0-24)',
-    color: 'green',
-    bgColor: 'bg-green-50 border-green-200',
-    textColor: 'text-green-700',
-    interventions: '• มาตรฐานการป้องกันการพลัดตกหกล้มทั่วไป\n• ให้ความรู้ผู้ป่วยและญาติ\n• ดูแลสิ่งแวดล้อมให้ปลอดภัย',
-  },
-  moderate: {
-    label: 'Moderate Risk (25-44)',
-    color: 'orange',
-    bgColor: 'bg-orange-50 border-orange-200',
-    textColor: 'text-orange-700',
-    interventions: '• ติดสัญลักษณ์ Fall Risk ที่เตียง\n• ยกไม้กั้นเตียงขึ้นทั้ง 2 ข้าง\n• ล็อคล้อเตียง\n• ให้สวมรองเท้ากันลื่น\n• วางของใช้ให้อยู่ในระยะเอื้อมถึง\n• สอนใช้ Call bell / ขอความช่วยเหลือ\n• ประเมินซ้ำทุกเวร',
-  },
-  high: {
-    label: 'High Risk (≥45)',
-    color: 'red',
-    bgColor: 'bg-red-50 border-red-200',
-    textColor: 'text-red-700',
-    interventions: '• ทุกข้อของ Moderate Risk +\n• จัดเตียงใกล้ Nurse Station\n• ปรับเตียงให้ต่ำสุด\n• เปิดไฟกลางคืน\n• จัดให้มีผู้ดูแลตลอด 24 ชม.\n• พิจารณาใช้ Alarm sensor\n• ปรึกษาแพทย์ทบทวนยาที่มีผลต่อการทรงตัว\n• ประเมินซ้ำทุก 8 ชม.',
-  },
+const riskConfig: Record<string, { label: string; color: string; bgColor: string; textColor: string }> = {
+  low: { label: 'Low Risk (0-24)', color: 'green', bgColor: 'bg-green-50 border-green-200', textColor: 'text-green-700' },
+  moderate: { label: 'Moderate Risk (25-44)', color: 'orange', bgColor: 'bg-orange-50 border-orange-200', textColor: 'text-orange-700' },
+  high: { label: 'High Risk (≥45)', color: 'red', bgColor: 'bg-red-50 border-red-200', textColor: 'text-red-700' },
 };
+/** สีกล่องผลการประเมินตามระดับ (none = ยังตอบไม่ครบ) · เขียน class เต็มทุกตัวให้ Tailwind หาเจอ · ไม่ใส่ dark: (globals.css สลับสีให้แล้ว) */
+const RISK_TONE: Record<'low' | 'moderate' | 'high' | 'none', { sec: string; head: string; num: string }> = {
+  low: { sec: 'border-emerald-200 bg-emerald-50/60', head: 'border-emerald-200 bg-emerald-100 text-emerald-800', num: 'text-emerald-700' },
+  moderate: { sec: 'border-orange-200 bg-orange-50/60', head: 'border-orange-200 bg-orange-100 text-orange-800', num: 'text-orange-700' },
+  high: { sec: 'border-red-200 bg-red-50/60', head: 'border-red-200 bg-red-100 text-red-800', num: 'text-red-700' },
+  none: { sec: 'border-gray-200 bg-gray-50', head: 'border-gray-200 bg-gray-100 text-gray-600', num: 'text-gray-400' },
+};
+/** โซนความเสี่ยงบนกราฟเส้น */
+const FALL_ZONES = [
+  { from: 0, to: 24, label: 'Low', color: '#16a34a' },
+  { from: 25, to: 44, label: 'Moderate', color: '#ea580c' },
+  { from: 45, to: 125, label: 'High', color: '#dc2626' },
+];
+
+/* มาตรการมาตรฐานตามระดับ — กดเลือกแล้วเติมลงช่องมาตรการ (เก็บเป็นข้อความเหมือนเดิม แก้/พิมพ์เพิ่มเองได้) */
+const IV_LOW = ['มาตรฐานการป้องกันการพลัดตกหกล้มทั่วไป', 'ให้ความรู้ผู้ป่วยและญาติ', 'ดูแลสิ่งแวดล้อมให้ปลอดภัย'];
+const IV_MOD = ['ติดสัญลักษณ์ Fall Risk ที่เตียง', 'ยกไม้กั้นเตียงขึ้นทั้ง 2 ข้าง', 'ล็อคล้อเตียง', 'ให้สวมรองเท้ากันลื่น',
+  'วางของใช้ให้อยู่ในระยะเอื้อมถึง', 'สอนใช้ Call bell / ขอความช่วยเหลือ', 'ประเมินซ้ำทุกเวร'];
+const IV_HIGH = ['จัดเตียงใกล้ Nurse Station', 'ปรับเตียงให้ต่ำสุด', 'เปิดไฟกลางคืน', 'จัดให้มีผู้ดูแลตลอด 24 ชม.',
+  'พิจารณาใช้ Alarm sensor', 'ปรึกษาแพทย์ทบทวนยาที่มีผลต่อการทรงตัว'];
+const IV_GROUPS: Record<'low' | 'moderate' | 'high', { title: string; items: string[] }[]> = {
+  low: [{ title: 'มาตรการ Low risk', items: IV_LOW }],
+  moderate: [{ title: 'มาตรการ Moderate risk', items: IV_MOD }],
+  high: [{ title: 'มาตรการ Moderate risk (ทุกข้อ)', items: IV_MOD }, { title: 'High risk เพิ่มเติม', items: IV_HIGH }],
+};
+/** บรรทัดในช่องมาตรการ → ข้อความล้วน (ตัด • - * หน้าบรรทัด) */
+const ivLine = (l: string) => l.replace(/^\s*[•\-*]\s*/, '').trim();
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
-const MORSE_KEYS = ['history_of_falling', 'secondary_diagnosis', 'ambulatory_aid', 'iv_heparin_lock', 'gait', 'mental_status'] as const;
+const SHIFT_TIME: Record<string, string> = { 'ดึก': '00–08', 'เช้า': '08–16', 'บ่าย': '16–24' };
 const shiftOfTime = (d: Dayjs) => (d.hour() < 8 ? 'ดึก' : d.hour() < 16 ? 'เช้า' : 'บ่าย');
 const defaultNurse = () => (getUserProfile()?.fullname || getUserProfile()?.name) || '';
 /**
@@ -145,6 +163,30 @@ const toFormValues = (r: FallRiskRecord | null, at: Dayjs) => ({
   interventions: r?.interventions ?? undefined,
   nurse_name: r?.nurse_name || defaultNurse(),
 });
+
+/** ปุ่มคำตอบขนาดใหญ่ (แทน radio เล็ก) · 2 ตัวเลือกวางคู่กัน · 3 ตัวเลือกเรียงลง (ข้อความยาว) · ใช้เป็นลูกของ Form.Item */
+function ScoreOptions({ value, onChange, options, id }: { value?: number; onChange?: (v: number) => void; options: MorseOption[]; id?: string }) {
+  return (
+    <div id={id} role="radiogroup" className={`grid gap-1.5 ${options.length === 2 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+      {options.map(o => {
+        const on = value === o.value;
+        return (
+          <button key={o.value} type="button" role="radio" aria-checked={on} onClick={() => onChange?.(o.value)}
+            className={`flex min-h-10 items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-sm transition-colors cursor-pointer ${on
+              ? 'border-indigo-600 bg-indigo-600 text-white shadow-sm'
+              : 'border-gray-200 bg-white hover:border-indigo-300 hover:bg-indigo-50'}`}>
+            {on && <PiCheckBold className="shrink-0" aria-hidden />}
+            <span className="min-w-0 flex-1 leading-snug">{o.label}</span>
+            <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-bold tabular-nums ${on
+              ? 'bg-white/25 text-white' : o.score > 0 ? 'bg-orange-100 text-orange-700' : 'bg-gray-100 text-gray-500'}`}>
+              {o.score}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /**
  * embedded = เปิดอยู่ในลิ้นชักของฟอร์มปรอท ไม่มี Navbar/หัวหน้า
@@ -162,9 +204,13 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
   /** รายการที่กำลังแก้ (null = ลงรายการใหม่) */
   const [editing, setEditing] = useState<FallRiskRecord | null>(null);
   const formTop = useRef<HTMLSpanElement>(null);
-  const [rightTab, setRightTab] = useState('trend');
-  const [liveScore, setLiveScore] = useState(0);
-  const [complete, setComplete] = useState(false);
+
+  /* คะแนน/ความครบ/มาตรการ คิดจากค่าที่กำลังกรอก (ไม่เก็บ state ซ้ำ) */
+  const watched = (Form.useWatch([], { form, preserve: true }) ?? {}) as Partial<Record<MorseKey, number>> & { shift?: string; interventions?: string };
+  const answered = MORSE_KEYS.filter(k => watched[k] !== undefined && watched[k] !== null).length;
+  const complete = answered === MORSE_KEYS.length;
+  const liveScore = MORSE_KEYS.reduce((sum, k) => sum + (Number(watched[k]) || 0), 0);
+  const ivPicked = new Set((watched.interventions ?? '').split('\n').map(ivLine).filter(Boolean));
 
   const getHeaders = useCallback(() => {
     const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
@@ -203,11 +249,7 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
         // เปิดจากฟอร์มปรอท: วันนั้นประเมินแล้ว → เปิดรายการนั้นมาให้ดู/แก้ (ตั้งก่อน setLoading(false) ฟอร์มจึงขึ้นพร้อมค่า)
         if (initialAt) {
           const hit = rows.find(r => dayjs(r.record_datetime).isSame(initialAt, 'day'));
-          if (hit) {
-            setEditing(hit);
-            setComplete(true);
-            setLiveScore(hit.total_score);
-          }
+          if (hit) setEditing(hit);
         }
       } catch (error) {
         console.error('Error fetching data:', error);
@@ -223,8 +265,6 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
     setEditing(r);
     form.resetFields();
     form.setFieldsValue(toFormValues(r, dayjs()));
-    setComplete(true);
-    setLiveScore(r.total_score);
     formTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   /** ลงรายการใหม่ (วันที่คลิกมา หรือเวลาปัจจุบัน) */
@@ -232,19 +272,25 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
     setEditing(null);
     form.resetFields();
     form.setFieldsValue(toFormValues(null, initialAt ?? dayjs()));
-    setComplete(false);
-    setLiveScore(0);
   };
 
-  /* คะแนนรวมและระดับความเสี่ยงขึ้นเมื่อตอบครบ 6 ข้อ (คำตอบ 0 คะแนนนับว่าตอบแล้ว) */
-  const recalcScore = () => {
-    const values = form.getFieldsValue();
-    const keys = ['history_of_falling', 'secondary_diagnosis', 'ambulatory_aid', 'iv_heparin_lock', 'gait', 'mental_status'];
-    setComplete(keys.every(k => values[k] !== undefined && values[k] !== null));
-    setLiveScore(keys.reduce((sum, k) => sum + (values[k] || 0), 0));
+  /** กดมาตรการ: ยังไม่มี → เติมบรรทัด "• ..." ท้ายช่อง · มีแล้ว → เอาบรรทัดนั้นออก (ข้อความที่พิมพ์เองไม่ถูกแตะ) */
+  const toggleIv = (item: string) => {
+    const cur: string = form.getFieldValue('interventions') ?? '';
+    const lines = cur.split('\n');
+    const at = lines.findIndex(l => ivLine(l) === item);
+    const next = at >= 0 ? lines.filter((_, i) => i !== at) : [...(cur.trim() ? cur.replace(/\s+$/, '').split('\n') : []), `• ${item}`];
+    const text = next.join('\n');
+    form.setFieldValue('interventions', text.trim() ? text : undefined);
+  };
+  const pickAllIv = (items: string[]) => {
+    const cur: string = (form.getFieldValue('interventions') ?? '').replace(/\s+$/, '');
+    const have = new Set(cur.split('\n').map(ivLine));
+    const add = items.filter(i => !have.has(i)).map(i => `• ${i}`);
+    if (add.length) form.setFieldValue('interventions', [...(cur ? [cur] : []), ...add].join('\n'));
   };
 
-  const onFinish = async (values: { record_datetime?: Dayjs; shift?: string; interventions?: string; nurse_name?: string } & Partial<Record<typeof MORSE_KEYS[number], number>>) => {
+  const onFinish = async (values: { record_datetime?: Dayjs; shift?: string; interventions?: string; nurse_name?: string } & Partial<Record<MorseKey, number>>) => {
     setSaving(true);
     const totalScore =
       (values.history_of_falling || 0) +
@@ -324,19 +370,21 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
 
   const liveRisk = getRiskLevel(liveScore);
   const liveRiskCfg = riskConfig[liveRisk];
+  const resultTone = RISK_TONE[complete ? liveRisk : 'none'];
+  const shiftNow = watched.shift;
 
   const sortedRecords = [...records].sort((a, b) => dayjs(b.record_datetime).unix() - dayjs(a.record_datetime).unix());
   const latestRecord = sortedRecords[0];
+  /** จุดของกราฟเส้น (คะแนนรวม + รายข้อ) · แกน y ของกราฟรวมสูงพอดีคะแนนสูงสุด (ไม่ใช้ 125 ตลอด เส้นจะแบนติดพื้น) */
+  const trendPoints = records.map(r => ({
+    id: r.id, at: r.record_datetime, shift: r.shift, total: r.total_score, nurse: r.nurse_name,
+    items: Object.fromEntries(MORSE_KEYS.map(k => [k, r[k]])),
+  }));
+  const fallYMax = Math.min(MAX_SCORE, Math.max(60, Math.ceil((Math.max(0, ...records.map(r => r.total_score)) + 10) / 10) * 10));
 
   const columns: ColumnsType<FallRiskRecord> = [
-    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? dayjs(v).format('DD/MM/YY HH:mm') : '-' },
+    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? <span className="whitespace-nowrap tabular-nums">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
     { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 60, align: 'center', render: (v) => v ? <Tag color={shiftColor[v] || 'default'} className="m-0 text-xs">{v}</Tag> : '-' },
-    { title: 'ประวัติล้ม', dataIndex: 'history_of_falling', key: 'history_of_falling', width: 70, align: 'center' },
-    { title: 'วินิจฉัยรอง', dataIndex: 'secondary_diagnosis', key: 'secondary_diagnosis', width: 70, align: 'center' },
-    { title: 'อุปกรณ์', dataIndex: 'ambulatory_aid', key: 'ambulatory_aid', width: 70, align: 'center' },
-    { title: 'IV', dataIndex: 'iv_heparin_lock', key: 'iv_heparin_lock', width: 50, align: 'center' },
-    { title: 'Gait', dataIndex: 'gait', key: 'gait', width: 50, align: 'center' },
-    { title: 'จิต', dataIndex: 'mental_status', key: 'mental_status', width: 50, align: 'center' },
     {
       title: 'คะแนน', dataIndex: 'total_score', key: 'total_score', width: 70, align: 'center',
       render: (v) => <span className="font-bold text-lg">{v}</span>,
@@ -345,7 +393,7 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
       title: 'ระดับ', dataIndex: 'risk_level', key: 'risk_level', width: 110, align: 'center',
       render: (v) => <Tag color={riskConfig[v]?.color} className="m-0 font-bold">{riskConfig[v]?.label?.split(' ')[0]} {riskConfig[v]?.label?.split(' ')[1]}</Tag>,
     },
-    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 100 },
+    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 120, ellipsis: true },
     {
       title: '', key: 'action', width: 80, align: 'center',
       render: (_, r) => (
@@ -409,204 +457,170 @@ export default function FallRiskAssessment({ an, embedded = false, onSaved, init
                   description={<span className="text-xs text-gray-600">ประเมินล่าสุด {dayjs(editing.record_datetime).format('HH:mm')} น. โดย {editing.nurse_name || '-'}</span>}
                   action={!initialAt ? <Button size="small" onClick={startNew}>ลงวันใหม่</Button> : undefined} />
               )}
-              <Form form={form} layout="vertical" onFinish={onFinish} size="small"
+              <Form form={form} layout="vertical" onFinish={onFinish}
                 /* ไม่เลือกคำตอบไว้ให้ก่อน เดิมทุกข้อถูกตั้งเป็น "ไม่มี 0 คะแนน" กดบันทึกทันทีก็ได้ "เสี่ยงต่ำ" ทั้งที่ไม่ได้ประเมิน */
                 initialValues={toFormValues(editing, initialAt ?? dayjs())}
-                onValuesChange={recalcScore}
-                className="[&_.ant-form-item]:mb-2 [&_.ant-form-item-label]:pb-0 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600"
+                /* เวรตั้งตามเวลาที่ประเมินเอง ไม่ต้องเลือก */
+                onValuesChange={(changed: { record_datetime?: Dayjs | null }) => {
+                  if (changed.record_datetime) form.setFieldValue('shift', shiftOfTime(dayjs(changed.record_datetime)));
+                }}
+                className="[&_.ant-form-item]:mb-0! [&_.ant-form-item-label]:pb-0.5 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600"
               >
-                <Row gutter={8}>
-                  <Col span={14}>
-                    <Form.Item label="วันที่/เวลา" name="record_datetime" rules={[{ required: true }]}>
-                      <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" />
-                    </Form.Item>
-                  </Col>
-                  <Col span={10}>
-                    <Form.Item label="เวร" name="shift">
-                      <Select placeholder="เลือกเวร">
-                        <Option value="ดึก">ดึก (00-08)</Option>
-                        <Option value="เช้า">เช้า (08-16)</Option>
-                        <Option value="บ่าย">บ่าย (16-24)</Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                </Row>
+                {/* ── เวลาประเมิน ── */}
+                <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่ประเมิน">
+                  <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่ประเมิน"
+                    right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
+                  <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}
+                    extra={<span className="text-xs">เวรตั้งให้ตามเวลาที่เลือก</span>}>
+                    <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ประเมิน" />
+                  </Form.Item>
+                  <Form.Item name="shift" hidden><Input /></Form.Item>
+                </section>
 
-                {/* Morse Scale Items */}
-                <div className="bg-orange-50 rounded-lg px-3 pt-2 pb-1 mb-2 border border-orange-100">
-                  <div className="text-xs text-orange-600 font-bold mb-2">Morse Fall Scale</div>
-                  {Object.entries(morseItems).map(([key, item]) => (
-                    <Form.Item key={key} label={item.label} name={key} className="mb-2!" rules={[{ required: true, message: 'กรุณาเลือกข้อนี้' }]}>
-                      <Radio.Group className="score-options flex flex-col gap-1">
-                        {item.options.map(opt => (
-                          <Radio key={opt.value} value={opt.value} className="text-xs">
-                            {opt.label} <Tag className="m-0 ml-1 text-xs" color={opt.score > 0 ? 'orange' : 'default'}>{opt.score} คะแนน</Tag>
-                          </Radio>
-                        ))}
-                      </Radio.Group>
-                    </Form.Item>
-                  ))}
-                </div>
-
-                {/* Live Score */}
-                <div className={`rounded-xl p-3 mb-3 text-center border ${complete ? liveRiskCfg.bgColor : 'bg-gray-50 border-gray-200'}`}>
-                  <div className="text-sm text-gray-500">คะแนนรวม</div>
-                  {complete ? (
-                    <>
-                      <div className={`text-3xl font-bold ${liveRiskCfg.textColor}`}>{liveScore}</div>
-                      <Tag color={liveRiskCfg.color} className="m-0 mt-1 text-sm font-bold px-3 py-0.5">{liveRiskCfg.label}</Tag>
-                    </>
-                  ) : (
-                    <>
-                      <div className="text-3xl font-bold text-gray-400">–</div>
-                      <div className="text-xs text-gray-500 mt-1">ตอบให้ครบทั้ง 6 ข้อก่อน จึงจะคิดคะแนน</div>
-                    </>
-                  )}
-                </div>
-
-                {/* Suggested interventions — ขึ้นเมื่อตอบครบแล้วเท่านั้น */}
-                {complete && (
-                  <div className="bg-gray-50 rounded-lg px-3 py-2 mb-2 border border-gray-200 text-xs">
-                    <div className="font-bold text-gray-500 mb-1">แนวทางการดูแล (แนะนำ)</div>
-                    <div className="text-gray-600 whitespace-pre-line">{liveRiskCfg.interventions}</div>
+                {/* ── คำถาม 6 ข้อ ── */}
+                <section className="mb-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3" aria-label="Morse Fall Scale">
+                  <SectionHead className="border-indigo-200 bg-indigo-100 text-indigo-800" icon={<PiListChecksBold />} title="Morse Fall Scale"
+                    right={`ตอบแล้ว ${answered}/${MORSE_KEYS.length}`} />
+                  <div className="space-y-2">
+                    {MORSE_KEYS.map((key, i) => {
+                      const item = morseItems[key];
+                      const v = watched[key];
+                      const done = v !== undefined && v !== null;
+                      return (
+                        <div key={key} className="rounded-lg border border-indigo-100 bg-white p-2.5">
+                          <div className="mb-2 flex items-start gap-2">
+                            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${done ? 'bg-indigo-600 text-white' : 'bg-indigo-100 text-indigo-700'}`}>
+                              {done ? <PiCheckBold aria-hidden /> : i + 1}
+                            </span>
+                            <span className="text-sm font-semibold leading-6">{item.label}</span>
+                            <span className={`ml-auto shrink-0 text-sm font-bold tabular-nums leading-6 ${done && v ? 'text-orange-600' : 'text-gray-400'}`}>
+                              {done ? `+${v}` : '–'}
+                            </span>
+                          </div>
+                          <Form.Item name={key} rules={[{ required: true, message: 'กรุณาเลือกข้อนี้' }]}>
+                            <ScoreOptions options={item.options} />
+                          </Form.Item>
+                        </div>
+                      );
+                    })}
                   </div>
-                )}
+                </section>
 
-                <Form.Item label="มาตรการที่ดำเนินการ" name="interventions">
-                  <TextArea rows={3} placeholder="ระบุมาตรการที่ดำเนินการจริง..." />
-                </Form.Item>
+                {/* ── ผลการประเมิน (สีตามระดับ) ── */}
+                <section className={`mb-3 rounded-xl border p-3 ${resultTone.sec}`} aria-label="ผลการประเมิน" aria-live="polite">
+                  <SectionHead className={resultTone.head} icon={<PiWarningBold />} title="ผลการประเมิน"
+                    right={complete ? liveRiskCfg.label : `ยังขาด ${MORSE_KEYS.length - answered} ข้อ`} />
+                  <div className="flex items-center gap-4">
+                    <div className="w-20 shrink-0 text-center">
+                      <div className={`text-4xl font-bold leading-none tabular-nums ${resultTone.num}`}>{complete ? liveScore : '–'}</div>
+                      <div className="mt-1 text-xs text-gray-500">คะแนน</div>
+                    </div>
+                    {/* แถบระดับ 0–125 · ลูกศรชี้คะแนนตอนนี้ */}
+                    <div className="min-w-0 flex-1">
+                      <div className="relative h-4">
+                        {complete && (
+                          <PiCaretDownFill className="absolute top-0 -translate-x-1/2 text-base text-gray-700" aria-hidden
+                            style={{ left: `${(Math.min(liveScore, MAX_SCORE) / MAX_SCORE) * 100}%` }} />
+                        )}
+                      </div>
+                      <div className="flex h-2.5 overflow-hidden rounded-full">
+                        <div className="bg-emerald-400" style={{ width: `${(25 / MAX_SCORE) * 100}%` }} />
+                        <div className="bg-orange-400" style={{ width: `${(20 / MAX_SCORE) * 100}%` }} />
+                        <div className="flex-1 bg-red-400" />
+                      </div>
+                      <div className="relative mt-1 h-4 text-[11px] tabular-nums text-gray-500">
+                        <span className="absolute left-0">0</span>
+                        <span className="absolute -translate-x-1/2" style={{ left: `${(25 / MAX_SCORE) * 100}%` }}>25</span>
+                        <span className="absolute -translate-x-1/2" style={{ left: `${(45 / MAX_SCORE) * 100}%` }}>45</span>
+                        <span className="absolute right-0">{MAX_SCORE}</span>
+                      </div>
+                      {!complete && <div className="text-xs text-gray-500">ตอบให้ครบทั้ง 6 ข้อก่อน จึงจะคิดคะแนน</div>}
+                    </div>
+                  </div>
+                </section>
 
-                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                {/* ── มาตรการ: กดเลือกตามระดับ + พิมพ์เพิ่มเอง ── */}
+                <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="มาตรการที่ดำเนินการ">
+                  <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiShieldCheckBold />} title="มาตรการที่ดำเนินการ"
+                    right={ivPicked.size ? `${ivPicked.size} รายการ` : undefined} />
+                  {complete ? IV_GROUPS[liveRisk].map(g => (
+                    <div key={g.title} className="mb-2.5">
+                      <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-teal-800">
+                        {g.title}
+                        <button type="button" onClick={() => pickAllIv(g.items)}
+                          className="ml-auto cursor-pointer rounded px-1.5 py-0.5 text-xs font-semibold text-teal-700 hover:bg-teal-100">
+                          เลือกทั้งหมด
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {g.items.map(item => {
+                          const on = ivPicked.has(item);
+                          return (
+                            <button key={item} type="button" aria-pressed={on} onClick={() => toggleIv(item)}
+                              className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-left text-xs font-medium transition-colors ${on
+                                ? 'border-teal-600 bg-teal-600 text-white shadow-sm'
+                                : 'border-teal-200 bg-white text-teal-800 hover:bg-teal-50'}`}>
+                              {on ? <PiCheckBold aria-hidden /> : <PiPlusBold aria-hidden />}
+                              {item}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )) : (
+                    <div className="mb-2 text-xs text-gray-500">ตอบครบ 6 ข้อแล้ว จะมีมาตรการตามระดับความเสี่ยงให้กดเลือก</div>
+                  )}
+                  <Form.Item name="interventions" label="บันทึกมาตรการ (แก้ไข/พิมพ์เพิ่มได้)">
+                    <TextArea autoSize={{ minRows: 3, maxRows: 10 }} placeholder="กดเลือกจากรายการด้านบน หรือพิมพ์มาตรการที่ทำจริง..." />
+                  </Form.Item>
+                </section>
+
+                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ" className="mb-2!">
                   <Input disabled />
                 </Form.Item>
 
                 {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
                 <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
-                  <div className="text-xs text-center mb-1.5 font-semibold text-gray-600">{complete ? `${liveScore} คะแนน · ${liveRiskCfg.label}` : 'ยังตอบไม่ครบ — คะแนนจะขึ้นเมื่อตอบครบทุกข้อ'}</div>
+                  <div className="text-xs text-center mb-1.5 font-semibold text-gray-600">{complete ? `${liveScore} คะแนน · ${liveRiskCfg.label}` : `ตอบแล้ว ${answered}/6 ข้อ — คะแนนจะขึ้นเมื่อตอบครบทุกข้อ`}</div>
                   <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving}
-                    className="bg-orange-500 hover:bg-orange-600 w-full shadow-md" size="middle">
+                    className="bg-orange-500 hover:bg-orange-600 w-full shadow-md" size="large">
                     {editing ? 'บันทึกการแก้ไข' : 'บันทึกการประเมิน'}
                   </Button>
                 </div>
               </Form>
             </Card>
 
-            {/* Trend + Table - Right 3 cols */}
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 [&_.ant-card-body]:p-0 ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}>
-              <Tabs activeKey={rightTab} onChange={setRightTab} type="card"
-                className="[&_.ant-tabs-nav]:mb-0 [&_.ant-tabs-nav]:px-3 [&_.ant-tabs-nav]:pt-2 [&_.ant-tabs-tab-active]:bg-orange-500! [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-white! [&_.ant-tabs-tab]:font-semibold [&_.ant-tabs-tab]:text-sm"
-                items={[
-                  {
-                    key: 'trend',
-                    label: <span className="flex items-center gap-1.5"><PiChartLineUpBold /> แนวโน้ม ({records.length})</span>,
-                    children: (
-                      <div className="p-3 space-y-3 max-h-[calc(100vh-220px)] overflow-y-auto">
-                        {records.length === 0 && (
-                          <div className="py-12 text-center text-sm text-gray-500">
-                            ยังไม่มีบันทึกของผู้ป่วยรายนี้
-                            <div className="text-xs text-gray-400 mt-1">บันทึกครั้งแรกแล้ว ผลจะแสดงที่นี่</div>
+            {/* ขวา: แนวโน้ม (กราฟเส้นคะแนนรวม + กราฟรายข้อ) และประวัติ (ตาราง แก้/ลบ/ดูลงนาม) */}
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
+              title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiChartLineUpBold aria-hidden /> แนวโน้ม Morse Fall Scale <span className="font-normal text-gray-500">({records.length} ครั้ง)</span></span>}>
+              <ScoreTrendCharts points={trendPoints} zones={FALL_ZONES} min={0} max={fallYMax} totalTitle="คะแนนรวม"
+                items={MORSE_KEYS.map(k => ({ key: k, label: morseItems[k].short, min: 0, max: Math.max(...morseItems[k].options.map(o => o.score)) }))}
+                onPick={id => { const r = records.find(x => x.id === id); if (r) startEdit(r); }} selectedId={editing?.id ?? null} />
+
+              <div className="mb-2 mt-4 flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการประเมิน</div>
+              <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
+                pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 560 }} locale={{ emptyText: 'ยังไม่มีการประเมิน' }}
+                rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
+                /* กดเครื่องหมาย + หน้าแถว: คะแนนรายข้อ · มาตรการ · ผู้ลงนาม */
+                expandable={{
+                  expandedRowRender: r => (
+                    <div className="flex flex-wrap items-start justify-between gap-3 text-xs">
+                      <div className="grid w-full grid-cols-2 gap-1 @md:grid-cols-3">
+                        {MORSE_KEYS.map(k => (
+                          <div key={k} className={`flex items-center justify-between gap-2 rounded-md px-2 py-1 ${r[k] > 0 ? 'bg-orange-50 text-orange-800' : 'bg-gray-50 text-gray-500'}`}>
+                            <span className="truncate">{morseItems[k].short}</span>
+                            <b className="tabular-nums">{r[k]}</b>
                           </div>
-                        )}
-                        {/* Score Trend Visual */}
-                        {sortedRecords.length > 0 && (
-                          <div className="bg-white border border-gray-100 rounded-xl p-4">
-                            <div className="text-xs font-bold text-gray-500 mb-3">แนวโน้มคะแนน Morse Fall Scale</div>
-                            <div className="flex items-end gap-1 h-32">
-                              {[...sortedRecords].reverse().map((rec) => {
-                                const maxScore = 125;
-                                const heightPct = Math.max((rec.total_score / maxScore) * 100, 5);
-                                const cfg = riskConfig[rec.risk_level];
-                                return (
-                                  <div key={rec.id} className="flex-1 flex flex-col items-center gap-1">
-                                    <span className="text-xs font-bold" style={{ color: cfg.color === 'green' ? '#16a34a' : cfg.color === 'orange' ? '#ea580c' : '#dc2626' }}>
-                                      {rec.total_score}
-                                    </span>
-                                    <div
-                                      className="w-full rounded-t-lg transition-all"
-                                      style={{
-                                        height: `${heightPct}%`,
-                                        backgroundColor: cfg.color === 'green' ? '#86efac' : cfg.color === 'orange' ? '#fdba74' : '#fca5a5',
-                                        border: `2px solid ${cfg.color === 'green' ? '#16a34a' : cfg.color === 'orange' ? '#ea580c' : '#dc2626'}`,
-                                      }}
-                                    />
-                                    <span className="text-xs text-gray-400 whitespace-nowrap">{dayjs(rec.record_datetime).format('DD/MM')}</span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                            {/* Risk level zones */}
-                            <div className="flex gap-3 mt-3 justify-center">
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-green-200 border border-green-500" /> Low (0-24)</div>
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-orange-200 border border-orange-500" /> Moderate (25-44)</div>
-                              <div className="flex items-center gap-1 text-xs"><div className="w-3 h-3 rounded bg-red-200 border border-red-500" /> High (≥45)</div>
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Records list */}
-                        {sortedRecords.map(rec => {
-                          const cfg = riskConfig[rec.risk_level];
-                          return (
-                            <div key={rec.id} className={`bg-white border-l-4 rounded-xl p-4 border hover:shadow-md transition-shadow ${editing?.id === rec.id ? 'border-blue-400 ring-2 ring-blue-200' : 'border-gray-100'}`}
-                              style={{ borderLeftColor: cfg.color === 'green' ? '#16a34a' : cfg.color === 'orange' ? '#ea580c' : '#dc2626' }}>
-                              <div className="flex items-center justify-between mb-2">
-                                <div className="flex items-center gap-2">
-                                  <Tag color={shiftColor[rec.shift || ''] || 'default'} className="m-0 text-xs">{rec.shift || '-'}</Tag>
-                                  <span className="text-xs text-gray-400">{dayjs(rec.record_datetime).format('DD/MM/YYYY HH:mm')}</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <span className={`text-2xl font-bold ${cfg.textColor}`}>{rec.total_score}</span>
-                                  <Tag color={cfg.color} className="m-0 font-bold">{cfg.label}</Tag>
-                                </div>
-                              </div>
-
-                              {/* Score breakdown */}
-                              <div className="flex flex-wrap gap-1 mb-2">
-                                {[
-                                  { label: 'ประวัติล้ม', val: rec.history_of_falling },
-                                  { label: 'วินิจฉัยรอง', val: rec.secondary_diagnosis },
-                                  { label: 'อุปกรณ์', val: rec.ambulatory_aid },
-                                  { label: 'IV', val: rec.iv_heparin_lock },
-                                  { label: 'Gait', val: rec.gait },
-                                  { label: 'จิต', val: rec.mental_status },
-                                ].map(item => (
-                                  <Tag key={item.label} color={item.val > 0 ? 'orange' : 'default'} className="m-0 text-xs">
-                                    {item.label}: {item.val}
-                                  </Tag>
-                                ))}
-                              </div>
-
-                              {rec.interventions && (
-                                <div className="bg-gray-50 rounded-lg px-3 py-1.5 text-xs text-gray-600">
-                                  <span className="font-bold text-gray-500">มาตรการ:</span> {rec.interventions}
-                                </div>
-                              )}
-
-                              <div className="mt-2 pt-2 border-t border-gray-50 flex items-center justify-between gap-2">
-                                <Button size="small" icon={<PiPencilSimpleBold />} onClick={() => startEdit(rec)} disabled={editing?.id === rec.id}>
-                                  {editing?.id === rec.id ? 'กำลังแก้' : 'แก้ไข'}
-                                </Button>
-                                <SignatureLine rec={rec} table="assessments" id={rec.id} label="ประเมินโดย" />
-                              </div>
-                            </div>
-                          );
-                        })}
+                        ))}
                       </div>
-                    ),
-                  },
-                  {
-                    key: 'table',
-                    label: <span className="flex items-center gap-1.5"><PiListBulletsBold /> ตาราง</span>,
-                    children: (
-                      <div className="p-3">
-                        <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
-                          pagination={{ pageSize: 10, size: 'small' }} scroll={{ x: 1000 }} locale={{ emptyText: 'ยังไม่มีการประเมิน' }}
-                          className="[&_.ant-table-thead_.ant-table-cell]:bg-orange-50! [&_.ant-table-thead_.ant-table-cell]:text-orange-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
+                      <div className="min-w-0 whitespace-pre-line text-gray-700">
+                        <span className="font-bold text-teal-800">มาตรการ: </span>{r.interventions || '-'}
                       </div>
-                    ),
-                  },
-                ]}
-              />
+                      <SignatureLine rec={r} table="assessments" id={r.id} label="ประเมินโดย" />
+                    </div>
+                  ),
+                }}
+                className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-50! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
             </Card>
           </div>
         )}

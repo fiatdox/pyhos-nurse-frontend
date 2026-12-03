@@ -1,20 +1,21 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { Card, Form, Select, DatePicker, Button, Row, Col, Tag, Table, Popconfirm, Tabs } from 'antd';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Card, Form, DatePicker, Button, Tag, Table, Popconfirm, Alert } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
+import SectionHead from '@/app/components/SectionHead';
 import type { ColumnsType } from 'antd/es/table';
 import Input from 'antd/es/input';
 import axios from 'axios';
-import dayjs from 'dayjs';
+import dayjs, { type Dayjs } from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
 import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
-import { VscSave, VscTrash, VscEdit } from 'react-icons/vsc';
-import { PiBandaidsBold, PiListBulletsBold, PiCardsBold } from 'react-icons/pi';
+import { VscSave, VscTrash } from 'react-icons/vsc';
+import { PiBandaidsBold, PiListBulletsBold, PiPencilSimpleBold, PiClockBold, PiFirstAidKitBold, PiDropBold, PiFlagBold, PiMapPinBold } from 'react-icons/pi';
+import { ChoiceButtons, ChipSelect, asText, type Choice } from './formKit';
 
-const { Option } = Select;
 const { TextArea } = Input;
 
 interface PatientInfo {
@@ -33,23 +34,25 @@ interface PatientInfo {
   wardName?: string;
 }
 
+/** ฟิลด์ข้อความบางตัว backend รับได้ทั้งข้อความหรือรายการ (บันทึกเก่า) */
+type TL = string | string[];
 interface WoundRecord extends SignatureMeta {
   id: number;
   an: string;
   record_datetime: string;
   shift?: string;
-  wound_type: string;
-  wound_location: string;
+  wound_type: TL;
+  wound_location: TL;
   wound_size?: string;
   wound_stage?: string;
-  wound_appearance: string;
-  exudate_type?: string;
+  wound_appearance: TL;
+  exudate_type?: TL;
   exudate_amount?: string;
-  surrounding_skin?: string;
+  surrounding_skin?: TL;
   odor?: string;
   pain_score?: number;
-  cleansing_solution: string;
-  dressing_type: string;
+  cleansing_solution: TL;
+  dressing_type: TL;
   procedure_detail?: string;
   wound_status: string;
   next_dressing?: string;
@@ -61,87 +64,126 @@ const woundTypes = [
   'แผลไฟไหม้/น้ำร้อนลวก (Burn)', 'แผลฉีกขาด (Laceration)', 'แผลถลอก (Abrasion)',
   'แผลเจาะคอ (Tracheostomy)', 'แผล Drain site', 'แผล IV site', 'อื่นๆ',
 ];
-
 const woundLocations = [
   'ศีรษะ', 'หน้าผาก', 'หน้าอก', 'ท้อง', 'หลัง', 'ก้นกบ (Sacrum)', 'สะโพก',
   'แขนซ้าย', 'แขนขวา', 'มือซ้าย', 'มือขวา', 'ขาซ้าย', 'ขาขวา', 'เท้าซ้าย', 'เท้าขวา', 'อื่นๆ',
 ];
-
 const woundAppearances = [
-  { value: 'clean', label: 'สะอาด (Clean)', color: 'green' },
-  { value: 'granulation', label: 'Granulation tissue (แดง)', color: 'red' },
-  { value: 'slough', label: 'Slough (เหลือง)', color: 'gold' },
-  { value: 'necrotic', label: 'Necrotic tissue (ดำ)', color: 'default' },
-  { value: 'epithelializing', label: 'Epithelializing (ชมพู)', color: 'pink' },
-  { value: 'infected', label: 'ติดเชื้อ (Infected)', color: 'volcano' },
-  { value: 'mixed', label: 'แบบผสม (Mixed)', color: 'orange' },
+  { value: 'clean', label: 'สะอาด', onTone: 'border-emerald-600 bg-emerald-600 text-white' },
+  { value: 'granulation', label: 'Granulation (แดง)', onTone: 'border-red-500 bg-red-500 text-white' },
+  { value: 'slough', label: 'Slough (เหลือง)', onTone: 'border-amber-500 bg-amber-500 text-white' },
+  { value: 'necrotic', label: 'Necrotic (ดำ)', onTone: 'border-gray-800 bg-gray-800 text-white' },
+  { value: 'epithelializing', label: 'Epithelializing (ชมพู)', onTone: 'border-pink-500 bg-pink-500 text-white' },
+  { value: 'infected', label: 'ติดเชื้อ', onTone: 'border-orange-600 bg-orange-600 text-white' },
+  { value: 'mixed', label: 'แบบผสม', onTone: 'border-violet-600 bg-violet-600 text-white' },
 ];
-
-const woundStages = [
-  'Stage I - ผิวหนังแดง ไม่มีแผลเปิด',
-  'Stage II - แผลตื้น มีถลอก/พอง',
-  'Stage III - แผลลึกถึงชั้นไขมัน',
-  'Stage IV - แผลลึกถึงกล้ามเนื้อ/กระดูก',
-  'Unstageable',
-  'DTI (Deep Tissue Injury)',
+const APPEAR_TH: Record<string, string> = Object.fromEntries(woundAppearances.map(a => [a.value, a.label]));
+const woundStages = ['Stage I', 'Stage II', 'Stage III', 'Stage IV', 'Unstageable', 'DTI'];
+const STAGE_HINT = 'I ผิวแดงไม่มีแผลเปิด · II แผลตื้น/ถลอก/พอง · III ลึกถึงชั้นไขมัน · IV ลึกถึงกล้ามเนื้อ/กระดูก · DTI = Deep tissue injury';
+const exudateTypes = ['Serous', 'Sanguineous', 'Serosanguineous', 'Purulent'];
+const exudateAmounts = ['ไม่มี', 'เล็กน้อย', 'ปานกลาง', 'มาก'];
+const odors = [{ value: 'ไม่มี', label: 'ไม่มี' }, { value: 'มีกลิ่นเล็กน้อย', label: 'เล็กน้อย' }, { value: 'มีกลิ่นมาก', label: 'มาก' }];
+const cleansingSolutions = ['NSS (Normal Saline)', 'Betadine', 'Chlorhexidine', 'H2O2 (Hydrogen Peroxide)', 'Acetic acid', 'น้ำประปาสะอาด', 'อื่นๆ'];
+const dressingTypes = ['Dry dressing', 'Wet dressing', 'Foam dressing', 'Hydrocolloid', 'Hydrogel', 'Alginate', 'Silver dressing', 'Film dressing', 'Gauze packing', 'VAC dressing', 'อื่นๆ'];
+const NEXT_QUICK = ['พรุ่งนี้เช้า', 'วันละ 1 ครั้ง', 'วันละ 2 ครั้ง', 'วันเว้นวัน', 'เมื่อซึม/เปียก', 'ทุก 3 วัน'];
+const STATUS: Choice<string>[] = [
+  { value: 'improving', label: 'ดีขึ้น', sub: 'Improving', onTone: 'border-emerald-600 bg-emerald-600 text-white' },
+  { value: 'stable', label: 'คงที่', sub: 'Stable', onTone: 'border-sky-600 bg-sky-600 text-white' },
+  { value: 'worsening', label: 'แย่ลง', sub: 'Worsening', onTone: 'border-red-600 bg-red-600 text-white' },
+  { value: 'healed', label: 'หายแล้ว', sub: 'Healed', onTone: 'border-cyan-600 bg-cyan-600 text-white' },
 ];
-
-const cleansingSolutions = [
-  'NSS (Normal Saline)', 'Betadine', 'Chlorhexidine', 'H2O2 (Hydrogen Peroxide)',
-  'Acetic acid', 'น้ำประปาสะอาด', 'อื่นๆ',
-];
-
-const dressingTypes = [
-  'Dry dressing', 'Wet dressing', 'Foam dressing', 'Hydrocolloid', 'Hydrogel',
-  'Alginate', 'Silver dressing', 'Film dressing', 'Gauze packing', 'VAC dressing', 'อื่นๆ',
-];
-
-const woundStatuses = [
-  { value: 'improving', label: 'ดีขึ้น (Improving)', color: 'green' },
-  { value: 'stable', label: 'คงที่ (Stable)', color: 'blue' },
-  { value: 'worsening', label: 'แย่ลง (Worsening)', color: 'red' },
-  { value: 'healed', label: 'หายแล้ว (Healed)', color: 'cyan' },
-];
-
+const statusTag: Record<string, { label: string; color: string }> = {
+  improving: { label: 'ดีขึ้น', color: 'green' }, stable: { label: 'คงที่', color: 'blue' },
+  worsening: { label: 'แย่ลง', color: 'red' }, healed: { label: 'หายแล้ว', color: 'cyan' },
+};
+/** ความปวด 0-10: สีตามระดับ (0 เขียว · 1-3 เหลือง · 4-6 ส้ม · 7-10 แดง) */
+const painTone = (n: number) => (n === 0 ? 'bg-emerald-100 text-emerald-700' : n <= 3 ? 'bg-yellow-100 text-yellow-800' : n <= 6 ? 'bg-orange-100 text-orange-700' : 'bg-red-100 text-red-700');
+const PAIN: Choice<number>[] = Array.from({ length: 11 }, (_, n) => ({ value: n, label: n, badgeTone: painTone(n) }));
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
+const SHIFT_TIME: Record<string, string> = { 'ดึก': '00–08', 'เช้า': '08–16', 'บ่าย': '16–24' };
+const shiftOfTime = (d: Dayjs) => (d.hour() < 8 ? 'ดึก' : d.hour() < 16 ? 'เช้า' : 'บ่าย');
+const defaultNurse = () => (getUserProfile()?.fullname || getUserProfile()?.name) || '';
+const byTime = (a: WoundRecord, b: WoundRecord) => dayjs(a.record_datetime).unix() - dayjs(b.record_datetime).unix();
+/** ค่าเดียว (ฟอร์มใช้ chip เลือกข้อเดียว) จากข้อความหรือรายการ */
+const one = (v: TL | undefined | null) => (Array.isArray(v) ? v[0] : v) || undefined;
 
-export default function WoundCareRecord({ an }: { an: string }) {
+/**
+ * ค่าในฟอร์ม · ลงครั้งใหม่ของแผลเดิม: เติมชนิด ตำแหน่ง น้ำยา และวัสดุปิดแผลจากครั้งล่าสุด
+ * ลักษณะแผล สถานะ ความปวด ไม่คัดลอก (ต้องประเมินใหม่ทุกครั้ง)
+ */
+const toFormValues = (r: WoundRecord | null, at: Dayjs, prev?: WoundRecord | null) => {
+  const b = r ?? prev ?? null;
+  return {
+    record_datetime: r ? dayjs(r.record_datetime) : at,
+    wound_type: one(b?.wound_type), wound_location: one(b?.wound_location),
+    wound_size: r?.wound_size ?? undefined, wound_stage: b?.wound_stage ?? undefined,
+    wound_appearance: r ? one(r.wound_appearance) : undefined,
+    exudate_type: r ? one(r.exudate_type) : undefined, exudate_amount: r?.exudate_amount ?? undefined,
+    odor: r?.odor ?? undefined, surrounding_skin: r ? asText(r.surrounding_skin) || undefined : undefined,
+    cleansing_solution: one(b?.cleansing_solution), dressing_type: one(b?.dressing_type),
+    procedure_detail: r?.procedure_detail ?? undefined,
+    wound_status: r?.wound_status ?? undefined, pain_score: r?.pain_score ?? undefined,
+    next_dressing: r?.next_dressing ?? b?.next_dressing ?? undefined,
+    nurse_name: r?.nurse_name || defaultNurse(),
+  };
+};
+
+/**
+ * embedded = เปิดในลิ้นชักของฟอร์มปรอท · initialAt = วันที่คลิกมา (วันนั้นมีบันทึกแล้ว = เปิดครั้งล่าสุดของวันมาแก้)
+ * onSaved = ให้ฟอร์มปรอทโหลดใหม่
+ */
+export default function WoundCareRecord({ an, embedded = false, onSaved, initialAt }: {
+  an: string; embedded?: boolean; onSaved?: () => void; initialAt?: Dayjs;
+}) {
   const [form] = Form.useForm();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
   const [records, setRecords] = useState<WoundRecord[]>([]);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [rightTab, setRightTab] = useState('cards');
+  const [editing, setEditing] = useState<WoundRecord | null>(null);
+  /** ครั้งล่าสุดก่อนหน้า — ใช้เติมข้อมูลแผลเดิมตอนลงครั้งใหม่ */
+  const [prev, setPrev] = useState<WoundRecord | null>(null);
+  const formTop = useRef<HTMLSpanElement>(null);
+
+  const watched = (Form.useWatch([], { form, preserve: true }) ?? {}) as { record_datetime?: Dayjs; wound_type?: string; wound_location?: string };
+  const shiftNow = watched.record_datetime ? shiftOfTime(dayjs(watched.record_datetime)) : undefined;
+  const isPressure = /กดทับ|pressure/i.test(watched.wound_type ?? '');
 
   const getHeaders = useCallback(() => {
     const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
     return token ? { Authorization: `Bearer ${token}` } : {};
   }, []);
 
-  const fetchRecords = useCallback(async () => {
+  const fetchRecords = useCallback(async (): Promise<WoundRecord[]> => {
     try {
-      const headers = getHeaders();
-      const res = await axios.get(`/api/v1/nursing-records/wound-care/${an}`, { headers });
-      if (res.data?.success) setRecords(res.data.data || []);
+      const res = await axios.get(`/api/v1/nursing-records/wound-care/${an}`, { headers: getHeaders() });
+      const rows: WoundRecord[] = res.data?.success ? (res.data.data || []) : [];
+      setRecords(rows);
+      return rows;
     } catch (error) {
       setRecords([]);
       Swal.fire({ icon: 'error', title: 'โหลดบันทึกไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      return [];
     }
   }, [an, getHeaders]);
+
+  const latestBefore = (rows: WoundRecord[], at: Dayjs) => [...rows].filter(r => !dayjs(r.record_datetime).isAfter(at)).sort(byTime).pop() ?? null;
 
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const headers = getHeaders();
-        const patientRes = await axios.post('/api/v1/patients/patient-by-an', { an }, { headers });
+        const patientRes = await axios.post('/api/v1/patients/patient-by-an', { an }, { headers: getHeaders() });
         if (patientRes.data?.success && patientRes.data.data) {
           const p = Array.isArray(patientRes.data.data) ? patientRes.data.data[0] : patientRes.data.data;
           setPatient(p);
         }
-        await fetchRecords();
+        const rows = await fetchRecords();
+        const at = initialAt ?? dayjs();
+        const hit = initialAt ? rows.filter(r => dayjs(r.record_datetime).isSame(initialAt, 'day')).sort(byTime).pop() : undefined;
+        if (hit) setEditing(hit);
+        else setPrev(latestBefore(rows, at));
       } catch (error) {
         console.error('Error fetching data:', error);
       } finally {
@@ -149,62 +191,59 @@ export default function WoundCareRecord({ an }: { an: string }) {
       }
     };
     fetchData();
-  }, [an, getHeaders, fetchRecords]);
+  }, [an, getHeaders, fetchRecords, initialAt]);
 
-  const onFinish = async (values: any) => {
+  const startEdit = (r: WoundRecord) => {
+    setEditing(r);
+    form.resetFields();
+    form.setFieldsValue(toFormValues(r, dayjs()));
+    formTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const startNew = (rows = records) => {
+    const at = initialAt ?? dayjs();
+    const p = latestBefore(rows, at);
+    setEditing(null);
+    setPrev(p);
+    form.resetFields();
+    form.setFieldsValue(toFormValues(null, at, p));
+  };
+
+  const onFinish = async (values: Record<string, unknown> & { record_datetime?: Dayjs; pain_score?: number | null }) => {
     setSaving(true);
     try {
       const headers = getHeaders();
+      const at = values.record_datetime ? dayjs(values.record_datetime) : dayjs();
+      const s = (k: string) => (values[k] == null || values[k] === '' ? null : values[k]);
       const payload = {
         an, admission_list_id: patient?.admission_list_id,
         ward_code: patient?.ward || getUserProfile()?.ward_code || '',
         ward_name: patient?.wardName || getUserProfile()?.ward_name || '',
         staff_id: getUserProfile()?.staff_id || '',
-        record_datetime: values.record_datetime ? dayjs(values.record_datetime).format('YYYY-MM-DD HH:mm:ss') : dayjs().format('YYYY-MM-DD HH:mm:ss'),
-        shift: values.shift || null,
-        wound_type: values.wound_type,
-        wound_location: values.wound_location,
-        wound_size: values.wound_size || null,
-        wound_stage: values.wound_stage || null,
-        wound_appearance: values.wound_appearance,
-        exudate_type: values.exudate_type || null,
-        exudate_amount: values.exudate_amount || null,
-        surrounding_skin: values.surrounding_skin || null,
-        odor: values.odor || null,
+        record_datetime: at.format('YYYY-MM-DD HH:mm:ss'),
+        shift: shiftOfTime(at),
+        wound_type: values.wound_type, wound_location: values.wound_location,
+        wound_size: s('wound_size'), wound_stage: s('wound_stage'), wound_appearance: values.wound_appearance,
+        exudate_type: s('exudate_type'), exudate_amount: s('exudate_amount'), surrounding_skin: s('surrounding_skin'), odor: s('odor'),
         pain_score: values.pain_score ?? null,
-        cleansing_solution: values.cleansing_solution,
-        dressing_type: values.dressing_type,
-        procedure_detail: values.procedure_detail || null,
-        wound_status: values.wound_status,
-        next_dressing: values.next_dressing || null,
-        nurse_name: values.nurse_name || null,
+        cleansing_solution: values.cleansing_solution, dressing_type: values.dressing_type,
+        procedure_detail: s('procedure_detail'), wound_status: values.wound_status, next_dressing: s('next_dressing'),
+        nurse_name: s('nurse_name'),
       };
-
-      if (editingId) {
-        const res = await withAmendReason(reason => axios.put(`/api/v1/nursing-records/wound-care/${editingId}`, { ...payload, amend_reason: reason }, { headers }));
+      if (editing) {
+        const res = await withAmendReason(reason => axios.put(`/api/v1/nursing-records/wound-care/${editing.id}`, { ...payload, amend_reason: reason }, { headers }));
         if (!res) return;
-      } else {
-        await axios.post('/api/v1/nursing-records/wound-care', payload, { headers });
-      }
-      Swal.fire({ icon: 'success', title: 'สำเร็จ', text: editingId ? 'แก้ไขสำเร็จ' : 'บันทึกสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
-      form.resetFields();
-      form.setFieldsValue({ record_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' });
-      setEditingId(null);
-      await fetchRecords();
-    } catch (error: any) {
-      const status = error?.response?.status;
+      } else await axios.post('/api/v1/nursing-records/wound-care', payload, { headers });
+      Swal.fire({ icon: 'success', title: 'สำเร็จ', text: editing ? 'แก้ไขสำเร็จ' : 'บันทึกสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
+      const rows = await fetchRecords();
+      const same = embedded ? rows.filter(r => dayjs(r.record_datetime).isSame(at, 'day')).sort(byTime).pop() : undefined;
+      if (same) startEdit(same); else startNew(rows);
+      onSaved?.();
+    } catch (error: unknown) {
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาด'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
     }
-  };
-
-  const handleEdit = (record: WoundRecord) => {
-    setEditingId(record.id);
-    form.setFieldsValue({
-      ...record,
-      record_datetime: dayjs(record.record_datetime),
-    });
   };
 
   const handleDelete = async (id: number) => {
@@ -212,44 +251,42 @@ export default function WoundCareRecord({ an }: { an: string }) {
       const res = await deleteWithReason(`/api/v1/nursing-records/wound-care/${id}`);
       if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
-      await fetchRecords();
+      const rows = await fetchRecords();
+      if (editing?.id === id) startNew(rows);
+      onSaved?.();
     } catch (error) {
       Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   };
 
-  const sortedRecords = [...records].sort((a, b) => dayjs(b.record_datetime).unix() - dayjs(a.record_datetime).unix());
+  const sortedRecords = [...records].sort((a, b) => byTime(b, a));
+  /** แผลที่ดูแลอยู่: แยกตามตำแหน่ง + ชนิด · สถานะจากครั้งล่าสุด */
+  const woundsNow = (() => {
+    const m = new Map<string, { key: string; loc: string; type: string; last: WoundRecord; count: number }>();
+    for (const r of [...records].sort(byTime)) {
+      const loc = asText(r.wound_location), type = asText(r.wound_type);
+      const key = `${loc}|${type}`;
+      const cur = m.get(key);
+      m.set(key, { key, loc, type, last: r, count: (cur?.count ?? 0) + 1 });
+    }
+    return [...m.values()].sort((a, b) => byTime(b.last, a.last));
+  })();
 
   const columns: ColumnsType<WoundRecord> = [
-    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? dayjs(v).format('DD/MM/YY HH:mm') : '-' },
-    { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 60, align: 'center', render: (v) => v ? <Tag color={shiftColor[v] || 'default'} className="m-0 text-xs">{v}</Tag> : '-' },
-    { title: 'ชนิดแผล', dataIndex: 'wound_type', key: 'wound_type', width: 150, ellipsis: true },
-    { title: 'ตำแหน่ง', dataIndex: 'wound_location', key: 'wound_location', width: 100 },
-    { title: 'ขนาด', dataIndex: 'wound_size', key: 'wound_size', width: 80 },
-    {
-      title: 'ลักษณะ', dataIndex: 'wound_appearance', key: 'wound_appearance', width: 100,
-      render: (v) => {
-        const app = woundAppearances.find(a => a.value === v);
-        return app ? <Tag color={app.color} className="m-0 text-xs">{app.label}</Tag> : v;
-      },
-    },
-    {
-      title: 'สถานะ', dataIndex: 'wound_status', key: 'wound_status', width: 100,
-      render: (v) => {
-        const st = woundStatuses.find(s => s.value === v);
-        return st ? <Tag color={st.color} className="m-0 text-xs font-bold">{st.label}</Tag> : v;
-      },
-    },
-    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 100 },
+    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? <span className="whitespace-nowrap tabular-nums">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
+    { title: 'ตำแหน่ง / ชนิด', key: 'wound', width: 190, render: (_, r) => <span className="text-xs"><b>{asText(r.wound_location)}</b><br /><span className="text-gray-500">{asText(r.wound_type)}</span></span> },
+    { title: 'สถานะ', dataIndex: 'wound_status', key: 'wound_status', width: 80, align: 'center', render: (v) => <Tag color={statusTag[v]?.color} className="m-0 text-xs">{statusTag[v]?.label ?? v}</Tag> },
+    { title: 'ปวด', dataIndex: 'pain_score', key: 'pain_score', width: 55, align: 'center', render: (v) => v == null ? '-' : <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${painTone(Number(v))}`}>{v}</span> },
+    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 110, ellipsis: true },
     {
       title: '', key: 'action', width: 80, align: 'center',
       render: (_, r) => (
-        <div className="flex gap-1">
-          <Button type="text" size="small" icon={<VscEdit />} onClick={() => handleEdit(r)} className="text-blue-500" />
+        <span className="inline-flex">
+          <Button type="text" size="small" icon={<PiPencilSimpleBold />} aria-label="แก้ไข" onClick={() => startEdit(r)} />
           <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(r.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
-            <Button type="text" danger size="small" icon={<VscTrash />} />
+            <Button type="text" danger size="small" icon={<VscTrash />} aria-label="ลบ" />
           </Popconfirm>
-        </div>
+        </span>
       ),
     },
   ];
@@ -257,19 +294,20 @@ export default function WoundCareRecord({ an }: { an: string }) {
   const patientName = patient?.ptname || patient?.name || patient?.patient_name || '-';
   const admitDate = patient?.admitDateTimeIso || patient?.reg_datetime || patient?.regdate;
   const formattedAdmitDate = admitDate ? dayjs(admitDate).format('DD/MM/YYYY HH:mm') : '-';
+  /** ป้ายหัวข้อ · ฟอร์มสั่ง mb-0 ให้ทุก Form.Item จึงเว้นระยะที่ป้ายแทน (first = หัวข้อแรกของกล่อง) */
+  const label = (t: string, req = false, first = false) => <div className={`mb-1 text-xs font-semibold text-gray-600 ${first ? '' : 'mt-3'}`}>{req && <span className="text-red-500">* </span>}{t}</div>;
 
   return (
-    <div className="bg-slate-50 min-h-screen font-sans">
-      <Navbar />
-      <div className="p-4 max-w-7xl mx-auto">
-        {/* Header */}
-        <div className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div className={embedded ? 'font-sans @container' : 'bg-slate-50 min-h-screen font-sans'}>
+      {!embedded && <Navbar />}
+      <div className={embedded ? '' : 'p-4 max-w-7xl mx-auto'}>
+        <div hidden={embedded} className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4 min-w-0">
             <div className="w-10 h-10 shrink-0 bg-white/20 rounded-xl flex items-center justify-center">
               <PiBandaidsBold className="text-white text-xl" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-bold text-white m-0 leading-snug">บันทึกการทำแผล (Wound Care Record)</h1>
+              <h1 className="text-base sm:text-lg font-bold text-white m-0 leading-snug">บันทึกการทำแผล (Wound Care)</h1>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-0.5">
                 <span className="text-white/90 text-sm font-semibold">{patientName}</span>
                 <Tag className="border-none bg-white/20 text-white m-0 text-xs">HN: {patient?.hn || '-'}</Tag>
@@ -279,254 +317,178 @@ export default function WoundCareRecord({ an }: { an: string }) {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <div className="rounded-lg px-4 py-1.5 text-center bg-white/20">
-              <div className="text-white/70 text-xs">จำนวนแผล</div>
-              <div className="text-white font-bold text-lg">{new Set(records.map(r => `${r.wound_type}-${r.wound_location}`)).size}</div>
-            </div>
-          </div>
         </div>
 
         {loading ? (
           <FormSkeleton />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-            {/* Form - Left 2 cols */}
-            <Card size="small" className="shadow-sm rounded-xl border border-gray-100 lg:col-span-2"
-              title={<span className="text-teal-600 font-bold text-sm">{editingId ? 'แก้ไขบันทึก' : 'บันทึกการทำแผล'}</span>}
-              extra={editingId && <Button size="small" onClick={() => { setEditingId(null); form.resetFields(); form.setFieldsValue({ record_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' }); }}>ยกเลิกแก้ไข</Button>}>
-              <Form form={form} layout="vertical" onFinish={onFinish} size="small"
-                initialValues={{ record_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' }}
-                className="[&_.ant-form-item]:mb-2 [&_.ant-form-item-label]:pb-0 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600"
-              >
-                <Row gutter={8}>
-                  <Col span={14}>
-                    <Form.Item label="วันที่/เวลา" name="record_datetime" rules={[{ required: true }]}>
-                      <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" />
-                    </Form.Item>
-                  </Col>
-                  <Col span={10}>
-                    <Form.Item label="เวร" name="shift">
-                      <Select placeholder="เลือกเวร">
-                        <Option value="ดึก">ดึก (00-08)</Option>
-                        <Option value="เช้า">เช้า (08-16)</Option>
-                        <Option value="บ่าย">บ่าย (16-24)</Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                </Row>
+          <div className={embedded ? 'grid grid-cols-1 @3xl:grid-cols-5 gap-4' : 'grid grid-cols-1 lg:grid-cols-5 gap-4'}>
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}
+              title={<span ref={formTop} className={`font-bold text-sm ${editing ? 'text-blue-700' : 'text-teal-700'}`}>{editing ? 'แก้ไขบันทึกการทำแผล' : 'บันทึกการทำแผล'}</span>}>
+              {editing ? (
+                <Alert type="info" showIcon className="mb-2!"
+                  title={<span className="text-sm">กำลังแก้บันทึก <b>{dayjs(editing.record_datetime).format('DD/MM/YYYY HH:mm')}</b> · บันทึกจะทับรายการเดิม</span>}
+                  action={<Button size="small" onClick={() => startNew()}>ลงครั้งใหม่</Button>} />
+              ) : prev ? (
+                <Alert type="info" showIcon className="mb-2!"
+                  title={<span className="text-sm">เติมชนิด ตำแหน่ง น้ำยา และวัสดุปิดแผลจากครั้งล่าสุด ({dayjs(prev.record_datetime).format('DD/MM HH:mm')}) ให้แล้ว</span>}
+                  description={<span className="text-xs">ทำแผลอื่น เปลี่ยนตำแหน่ง/ชนิดได้เลย · ลักษณะแผลและสถานะต้องประเมินใหม่ทุกครั้ง</span>} />
+              ) : null}
+              <Form form={form} layout="vertical" onFinish={onFinish}
+                initialValues={toFormValues(editing, initialAt ?? dayjs(), editing ? null : prev)}
+                className="[&_.ant-form-item]:mb-0! [&_.ant-form-item-label]:pb-0.5 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600">
+                <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่ทำแผล">
+                  <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่ทำแผล"
+                    right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
+                  <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}>
+                    <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ทำแผล" />
+                  </Form.Item>
+                </section>
 
-                {/* Wound Info */}
-                <div className="bg-teal-50 rounded-lg px-3 pt-2 pb-1 mb-2 border border-teal-100">
-                  <div className="text-xs text-teal-600 font-bold mb-2">ข้อมูลแผล</div>
-                  <Form.Item label="ชนิดแผล" name="wound_type" rules={[{ required: true, message: 'กรุณาเลือกชนิดแผล' }]}>
-                    <Select placeholder="เลือกชนิดแผล">
-                      {woundTypes.map(t => <Option key={t} value={t}>{t}</Option>)}
-                    </Select>
+                <section className="mb-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3" aria-label="ข้อมูลแผล">
+                  <SectionHead className="border-rose-200 bg-rose-100 text-rose-800" icon={<PiMapPinBold />} title="แผล"
+                    right={watched.wound_location ? <span className="text-xs">{watched.wound_location}</span> : undefined} />
+                  {label('ตำแหน่ง', true, true)}
+                  <Form.Item name="wound_location" rules={[{ required: true, message: 'เลือกตำแหน่ง' }]}>
+                    <ChipSelect single options={woundLocations} onTone="border-rose-600 bg-rose-600 text-white" />
                   </Form.Item>
-                  <Form.Item label="ตำแหน่ง" name="wound_location" rules={[{ required: true, message: 'กรุณาเลือกตำแหน่ง' }]}>
-                    <Select placeholder="เลือกตำแหน่ง">
-                      {woundLocations.map(l => <Option key={l} value={l}>{l}</Option>)}
-                    </Select>
+                  {label('ชนิดแผล', true)}
+                  <Form.Item name="wound_type" rules={[{ required: true, message: 'เลือกชนิดแผล' }]}>
+                    <ChipSelect single options={woundTypes} onTone="border-rose-600 bg-rose-600 text-white" />
                   </Form.Item>
-                  <Row gutter={8}>
-                    <Col span={12}>
-                      <Form.Item label="ขนาด (LxW cm)" name="wound_size">
-                        <Input placeholder="เช่น 3x2 cm" />
-                      </Form.Item>
-                    </Col>
-                    <Col span={12}>
-                      <Form.Item label="Stage (แผลกดทับ)" name="wound_stage">
-                        <Select placeholder="เลือก" allowClear>
-                          {woundStages.map(s => <Option key={s} value={s}>{s}</Option>)}
-                        </Select>
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                  <Form.Item label="ลักษณะแผล" name="wound_appearance" rules={[{ required: true }]}>
-                    <Select placeholder="เลือกลักษณะ">
-                      {woundAppearances.map(a => <Option key={a.value} value={a.value}>{a.label}</Option>)}
-                    </Select>
-                  </Form.Item>
-                  <Row gutter={8}>
-                    <Col span={8}>
-                      <Form.Item label="Exudate" name="exudate_type">
-                        <Select placeholder="ชนิด" allowClear>
-                          <Option value="Serous">Serous</Option>
-                          <Option value="Sanguineous">Sanguineous</Option>
-                          <Option value="Serosanguineous">Serosanguineous</Option>
-                          <Option value="Purulent">Purulent</Option>
-                        </Select>
-                      </Form.Item>
-                    </Col>
-                    <Col span={8}>
-                      <Form.Item label="ปริมาณ" name="exudate_amount">
-                        <Select placeholder="เลือก" allowClear>
-                          <Option value="ไม่มี">ไม่มี</Option>
-                          <Option value="เล็กน้อย">เล็กน้อย</Option>
-                          <Option value="ปานกลาง">ปานกลาง</Option>
-                          <Option value="มาก">มาก</Option>
-                        </Select>
-                      </Form.Item>
-                    </Col>
-                    <Col span={8}>
-                      <Form.Item label="กลิ่น" name="odor">
-                        <Select placeholder="เลือก" allowClear>
-                          <Option value="ไม่มี">ไม่มี</Option>
-                          <Option value="มีกลิ่นเล็กน้อย">เล็กน้อย</Option>
-                          <Option value="มีกลิ่นมาก">มาก</Option>
-                        </Select>
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                  <Form.Item label="ผิวหนังรอบแผล" name="surrounding_skin">
-                    <Input placeholder="เช่น ปกติ, แดง, บวม" />
-                  </Form.Item>
-                </div>
-
-                {/* Procedure */}
-                <div className="bg-blue-50 rounded-lg px-3 pt-2 pb-1 mb-2 border border-blue-100">
-                  <div className="text-xs text-blue-600 font-bold mb-2">การทำแผล</div>
-                  <Form.Item label="น้ำยาล้างแผล" name="cleansing_solution" rules={[{ required: true }]}>
-                    <Select placeholder="เลือก">
-                      {cleansingSolutions.map(s => <Option key={s} value={s}>{s}</Option>)}
-                    </Select>
-                  </Form.Item>
-                  <Form.Item label="ชนิดวัสดุปิดแผล" name="dressing_type" rules={[{ required: true }]}>
-                    <Select placeholder="เลือก">
-                      {dressingTypes.map(d => <Option key={d} value={d}>{d}</Option>)}
-                    </Select>
-                  </Form.Item>
-                  <Form.Item label="รายละเอียดการทำแผล" name="procedure_detail">
-                    <TextArea rows={2} placeholder="ระบุขั้นตอนการทำแผล..." />
-                  </Form.Item>
-                </div>
-
-                <Row gutter={8}>
-                  <Col span={12}>
-                    <Form.Item label="สถานะแผล" name="wound_status" rules={[{ required: true }]}>
-                      <Select placeholder="เลือก">
-                        {woundStatuses.map(s => <Option key={s.value} value={s.value}>{s.label}</Option>)}
-                      </Select>
+                  <div className="mt-3 grid grid-cols-2 gap-2">
+                    <Form.Item label="ขนาด (ยาว x กว้าง x ลึก cm)" name="wound_size">
+                      <Input placeholder="เช่น 3x2x0.5" />
                     </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item label="Pain Score" name="pain_score">
-                      <Select placeholder="คะแนน" allowClear>
-                        {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(s => <Option key={s} value={s}>{s}</Option>)}
-                      </Select>
+                    <Form.Item label="ผิวหนังรอบแผล" name="surrounding_skin">
+                      <Input placeholder="เช่น ปกติ แดง บวม" />
                     </Form.Item>
-                  </Col>
-                </Row>
+                  </div>
+                  {isPressure && (
+                    <div className="mt-3">
+                      {label('Stage (แผลกดทับ)')}
+                      <Form.Item name="wound_stage" extra={<span className="text-xs">{STAGE_HINT}</span>}>
+                        <ChipSelect single options={woundStages} onTone="border-rose-600 bg-rose-600 text-white" />
+                      </Form.Item>
+                    </div>
+                  )}
+                </section>
 
-                <Form.Item label="แผนการทำแผลครั้งถัดไป" name="next_dressing">
-                  <Input placeholder="เช่น ทำแผลซ้ำพรุ่งนี้เช้า" />
-                </Form.Item>
+                <section className="mb-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3" aria-label="ลักษณะแผล">
+                  <SectionHead className="border-amber-200 bg-amber-100 text-amber-800" icon={<PiDropBold />} title="ลักษณะแผล" />
+                  {label('พื้นแผล', true, true)}
+                  <Form.Item name="wound_appearance" rules={[{ required: true, message: 'เลือกลักษณะแผล' }]}>
+                    <ChipSelect single options={woundAppearances} />
+                  </Form.Item>
+                  {label('สารคัดหลั่ง (Exudate)')}
+                  <Form.Item name="exudate_type">
+                    <ChipSelect single options={exudateTypes} onTone="border-amber-600 bg-amber-600 text-white" />
+                  </Form.Item>
+                  <div className="grid grid-cols-1 gap-x-2 @md:grid-cols-2">
+                    <div>
+                      {label('ปริมาณ')}
+                      <Form.Item name="exudate_amount"><ChipSelect single options={exudateAmounts} onTone="border-amber-600 bg-amber-600 text-white" /></Form.Item>
+                    </div>
+                    <div>
+                      {label('กลิ่น')}
+                      <Form.Item name="odor"><ChipSelect single options={odors} onTone="border-amber-600 bg-amber-600 text-white" /></Form.Item>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="การทำแผล">
+                  <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiFirstAidKitBold />} title="การทำแผล" />
+                  {label('น้ำยาล้างแผล', true, true)}
+                  <Form.Item name="cleansing_solution" rules={[{ required: true, message: 'เลือกน้ำยาล้างแผล' }]}>
+                    <ChipSelect single options={cleansingSolutions} onTone="border-sky-600 bg-sky-600 text-white" />
+                  </Form.Item>
+                  {label('วัสดุปิดแผล', true)}
+                  <Form.Item name="dressing_type" rules={[{ required: true, message: 'เลือกวัสดุปิดแผล' }]}>
+                    <ChipSelect single options={dressingTypes} onTone="border-sky-600 bg-sky-600 text-white" />
+                  </Form.Item>
+                  <Form.Item label="รายละเอียดการทำแผล" name="procedure_detail" className="[&]:mt-3!">
+                    <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="ขั้นตอน/สิ่งที่พบเพิ่มเติม..." />
+                  </Form.Item>
+                </section>
+
+                <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="ผลและแผน">
+                  <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiFlagBold />} title="ผลและแผน" />
+                  {label('สถานะแผลเทียบครั้งก่อน', true, true)}
+                  <Form.Item name="wound_status" rules={[{ required: true, message: 'เลือกสถานะแผล' }]}>
+                    <ChoiceButtons<string> options={STATUS} cols={4} size="sm" />
+                  </Form.Item>
+                  {label('ความปวดขณะทำแผล (0-10)')}
+                  <Form.Item name="pain_score">
+                    <ChoiceButtons<number> options={PAIN.map(p => ({ ...p, label: '', badge: p.value }))} cols={11} size="sm" allowClear onTone="border-gray-700 bg-gray-700 text-white" />
+                  </Form.Item>
+                  {label('ทำแผลครั้งถัดไป')}
+                  <Form.Item name="next_dressing">
+                    <Input placeholder="เช่น ทำแผลซ้ำพรุ่งนี้เช้า" />
+                  </Form.Item>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {NEXT_QUICK.map(t => (
+                      <button key={t} type="button" onClick={() => form.setFieldValue('next_dressing', t)}
+                        className="cursor-pointer rounded-full border border-teal-200 bg-white px-2.5 py-0.5 text-xs text-teal-800 hover:bg-teal-50">{t}</button>
+                    ))}
+                  </div>
+                </section>
 
                 <Form.Item label="พยาบาลผู้ทำแผล" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
                   <Input disabled />
                 </Form.Item>
 
-                {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
                 <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
-                  <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving}
-                    className="bg-teal-500 hover:bg-teal-600 w-full shadow-md" size="middle">
-                    {editingId ? 'แก้ไขบันทึก' : 'บันทึกการทำแผล'}
+                  <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving} className="w-full shadow-md" size="large">
+                    {editing ? 'บันทึกการแก้ไข' : 'บันทึกการทำแผล'}
                   </Button>
                 </div>
               </Form>
             </Card>
 
-            {/* Cards + Table - Right 3 cols */}
-            <Card size="small" className="shadow-sm rounded-xl border border-gray-100 lg:col-span-3 [&_.ant-card-body]:p-0">
-              <Tabs activeKey={rightTab} onChange={setRightTab} type="card"
-                className="[&_.ant-tabs-nav]:mb-0 [&_.ant-tabs-nav]:px-3 [&_.ant-tabs-nav]:pt-2 [&_.ant-tabs-tab-active]:bg-teal-500! [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-white! [&_.ant-tabs-tab]:font-semibold [&_.ant-tabs-tab]:text-sm"
-                items={[
-                  {
-                    key: 'cards',
-                    label: <span className="flex items-center gap-1.5"><PiCardsBold /> บันทึก ({records.length})</span>,
-                    children: (
-                      <div className="p-3 space-y-3 max-h-[calc(100vh-220px)] overflow-y-auto">
-                        {records.length === 0 && (
-                          <div className="py-12 text-center text-sm text-gray-500">
-                            ยังไม่มีบันทึกของผู้ป่วยรายนี้
-                            <div className="text-xs text-gray-400 mt-1">บันทึกครั้งแรกแล้ว ผลจะแสดงที่นี่</div>
-                          </div>
-                        )}
-                        {sortedRecords.map(rec => {
-                          const app = woundAppearances.find(a => a.value === rec.wound_appearance);
-                          const st = woundStatuses.find(s => s.value === rec.wound_status);
-                          return (
-                            <div key={rec.id} className="bg-white border-l-4 rounded-xl p-4 border border-gray-100 hover:shadow-md transition-shadow"
-                              style={{ borderLeftColor: st?.color === 'green' ? '#16a34a' : st?.color === 'blue' ? '#2563eb' : st?.color === 'red' ? '#dc2626' : '#06b6d4' }}>
-                              <div className="flex items-center justify-between mb-2">
-                                <div className="flex items-center gap-2">
-                                  <Tag color={shiftColor[rec.shift || ''] || 'default'} className="m-0 text-xs">{rec.shift || '-'}</Tag>
-                                  <span className="text-xs text-gray-400">{dayjs(rec.record_datetime).format('DD/MM/YYYY HH:mm')}</span>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  {app && <Tag color={app.color} className="m-0 text-xs">{app.label}</Tag>}
-                                  {st && <Tag color={st.color} className="m-0 text-xs font-bold">{st.label}</Tag>}
-                                </div>
-                              </div>
-
-                              <div className="flex flex-wrap gap-1 mb-2">
-                                <Tag color="cyan" className="m-0 text-xs font-bold">{rec.wound_type}</Tag>
-                                <Tag color="blue" className="m-0 text-xs">{rec.wound_location}</Tag>
-                                {rec.wound_size && <Tag className="m-0 text-xs">ขนาด: {rec.wound_size}</Tag>}
-                                {rec.wound_stage && <Tag color="orange" className="m-0 text-xs">{rec.wound_stage.split(' - ')[0]}</Tag>}
-                              </div>
-
-                              <div className="grid grid-cols-3 gap-2 mb-2 text-xs">
-                                {rec.exudate_type && <div><span className="text-gray-400">Exudate:</span> {rec.exudate_type} ({rec.exudate_amount})</div>}
-                                {rec.odor && <div><span className="text-gray-400">กลิ่น:</span> {rec.odor}</div>}
-                                {rec.surrounding_skin && <div><span className="text-gray-400">ผิวรอบแผล:</span> {rec.surrounding_skin}</div>}
-                              </div>
-
-                              <div className="bg-blue-50 rounded-lg px-3 py-1.5 text-xs text-blue-700 mb-1">
-                                <span className="font-bold">ล้าง:</span> {rec.cleansing_solution} | <span className="font-bold">ปิด:</span> {rec.dressing_type}
-                              </div>
-
-                              {rec.procedure_detail && (
-                                <div className="bg-gray-50 rounded-lg px-3 py-1.5 text-xs text-gray-600 mb-1">
-                                  <span className="font-bold text-gray-500">รายละเอียด:</span> {rec.procedure_detail}
-                                </div>
-                              )}
-
-                              {rec.next_dressing && (
-                                <div className="bg-amber-50 rounded-lg px-3 py-1.5 text-xs text-amber-700">
-                                  <span className="font-bold">แผนครั้งถัดไป:</span> {rec.next_dressing}
-                                </div>
-                              )}
-
-                              <div className="mt-2 pt-2 border-t border-gray-50 flex justify-between items-center">
-                                <div className="flex gap-1">
-                                  <Button size="small" type="text" icon={<VscEdit />} onClick={() => handleEdit(rec)} className="text-blue-500 text-xs" />
-                                  <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(rec.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
-                                    <Button size="small" type="text" danger icon={<VscTrash />} className="text-xs" />
-                                  </Popconfirm>
-                                </div>
-                                <SignatureLine rec={rec} table="forms" id={rec.id} label="ทำแผลโดย" />
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: 'table',
-                    label: <span className="flex items-center gap-1.5"><PiListBulletsBold /> ตาราง</span>,
-                    children: (
-                      <div className="p-3">
-                        <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
-                          pagination={{ pageSize: 10, size: 'small' }} scroll={{ x: 1100 }} locale={{ emptyText: 'ยังไม่มีบันทึก' }}
-                          className="[&_.ant-table-thead_.ant-table-cell]:bg-teal-50! [&_.ant-table-thead_.ant-table-cell]:text-teal-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
-                      </div>
-                    ),
-                  },
-                ]}
-              />
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
+              title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiBandaidsBold aria-hidden /> แผลที่ดูแล <span className="font-normal text-gray-500">({woundsNow.length} แผล · ทำแผล {records.length} ครั้ง)</span></span>}>
+              {woundsNow.length === 0 ? (
+                <div className="py-10 text-center text-sm text-gray-500">ยังไม่มีบันทึกการทำแผลของผู้ป่วยรายนี้</div>
+              ) : (
+                <div className="mb-4 grid grid-cols-1 gap-2 @md:grid-cols-2">
+                  {woundsNow.map(w => {
+                    const st = statusTag[w.last.wound_status];
+                    return (
+                      <button key={w.key} type="button" onClick={() => startEdit(w.last)}
+                        className={`cursor-pointer rounded-xl border-l-4 border bg-white p-3 text-left transition-shadow hover:shadow-md ${w.last.wound_status === 'worsening' ? 'border-l-red-500 border-red-200' : w.last.wound_status === 'improving' ? 'border-l-emerald-500 border-gray-200' : w.last.wound_status === 'healed' ? 'border-l-cyan-500 border-gray-200' : 'border-l-sky-500 border-gray-200'}`}>
+                        <div className="flex items-center gap-2">
+                          <span className="min-w-0 flex-1 truncate text-sm font-bold">{w.loc}</span>
+                          {st && <Tag color={st.color} className="m-0 text-xs">{st.label}</Tag>}
+                        </div>
+                        <div className="truncate text-xs text-gray-500">{w.type}{w.last.wound_stage ? ` · ${w.last.wound_stage}` : ''}{w.last.wound_size ? ` · ${w.last.wound_size}` : ''}</div>
+                        <div className="mt-1.5 text-xs text-gray-700">
+                          ล่าสุด {dayjs(w.last.record_datetime).format('DD/MM HH:mm')} · {APPEAR_TH[one(w.last.wound_appearance) ?? ''] ?? asText(w.last.wound_appearance)} · ทำแล้ว {w.count} ครั้ง
+                        </div>
+                        {w.last.next_dressing && <div className="mt-0.5 text-xs font-semibold text-teal-700">ครั้งถัดไป: {w.last.next_dressing}</div>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {records.length > 0 && (
+                <>
+                  <div className="mb-2 flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการทำแผล</div>
+                  <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
+                    pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 600 }}
+                    rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
+                    expandable={{
+                      expandedRowRender: r => (
+                        <div className="space-y-1 text-xs text-gray-700">
+                          <div><b>ลักษณะ:</b> {APPEAR_TH[one(r.wound_appearance) ?? ''] ?? asText(r.wound_appearance)}{r.wound_size ? ` · ขนาด ${r.wound_size}` : ''}{r.wound_stage ? ` · ${r.wound_stage}` : ''}{r.exudate_type ? ` · Exudate ${asText(r.exudate_type)} ${r.exudate_amount ?? ''}` : ''}{r.odor ? ` · กลิ่น ${r.odor}` : ''}{r.surrounding_skin ? ` · ผิวรอบแผล ${asText(r.surrounding_skin)}` : ''}</div>
+                          <div><b>ทำแผล:</b> {asText(r.cleansing_solution)} · {asText(r.dressing_type)}{r.procedure_detail ? ` · ${r.procedure_detail}` : ''}</div>
+                          {r.next_dressing && <div><b>ครั้งถัดไป:</b> {r.next_dressing}</div>}
+                          <div className="flex justify-end"><SignatureLine rec={r} table="forms" id={r.id} label="ทำแผลโดย" /></div>
+                        </div>
+                      ),
+                    }}
+                    className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-50! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
+                </>
+              )}
             </Card>
           </div>
         )}

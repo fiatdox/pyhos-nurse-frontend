@@ -4,11 +4,15 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, App, Button, Checkbox, DatePicker, Drawer, Form, Input, InputNumber, Segmented, Select, Slider, Space, Spin } from 'antd';
 import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
-import { PiCaretLeftBold, PiCaretRightBold, PiChartLineBold, PiHeartbeatBold, PiMinusBold, PiMoonBold, PiPencilSimpleBold, PiPersonSimpleWalkBold, PiPhoneCallBold, PiPillBold, PiPlusBold, PiPrinterBold, PiSunBold, PiSunHorizonBold, PiThermometerBold } from 'react-icons/pi';
+import { PiArrowSquareInBold, PiArrowSquareOutBold, PiCylinderBold, PiFanBold, PiPulseBold, PiWindBold, PiCaretLeftBold, PiCaretRightBold, PiChartLineBold, PiHeartbeatBold, PiMinusBold, PiMoonBold, PiPencilSimpleBold, PiPersonSimpleWalkBold, PiPhoneCallBold, PiShieldWarningBold, PiBrainBold, PiHandGrabbingBold, PiBandaidsBold, PiPillBold, PiPlusBold, PiPrinterBold, PiSunBold, PiSunHorizonBold, PiThermometerBold } from 'react-icons/pi';
 import Navbar from '../../../components/Navbar';
 import PainAssessment from './PainAssessment';
 import VitalSignsRecord from './VitalSignsRecord';
 import FallRiskAssessment from './FallRiskAssessment';
+import BradenScale from './BradenScale';
+import GCSAssessment from './GCSAssessment';
+import RestraintRecord from './RestraintRecord';
+import WoundCareRecord from './WoundCareRecord';
 import RrtRecord from './RrtRecord';
 import MedicationRecord from './MedicationRecord';
 
@@ -37,6 +41,23 @@ interface MonitorPoint {
 interface PainRec { at: string; pain_score: number; reassess_score: number | null; location: string | null; assessment_tool?: string | null }
 /** Morse Fall Scale วันละครั้ง (nursing_assessments) */
 interface FallRec { at: string; total_score: number; risk_level: 'low' | 'moderate' | 'high'; nurse_name: string | null }
+/** Braden Scale (แผลกดทับ) ได้หลายครั้งต่อวัน — ใบแสดงครั้งล่าสุดของแต่ละเวร */
+interface BradenRec { at: string; shift: string | null; total_score: number; risk_level: string; nurse_name: string | null }
+/** GCS (หลายครั้งต่อวัน) + รูม่านตา — ใบแสดงตามช่องเวลาเดียวกับสัญญาณชีพ */
+interface GcsRec {
+  at: string; total_score: number; risk_level: string | null; nurse_name: string | null; e: number | null; v: number | null; m: number | null;
+  pupil_left: string | null; pupil_right: string | null; reaction_left: string | null; reaction_right: string | null;
+}
+/** การผูกยึด: บันทึกแต่ละครั้งมีสถานะ (active = ยังผูก) และการตรวจการไหลเวียนเลือด/ผิวหนัง */
+interface RestraintRow {
+  at: string; shift: string | null; nurse_name: string | null; status: string | null; start_time: string | null; release_time: string | null;
+  restraint_type: string | null; circulation_check: boolean | null; skin_check: boolean | null;
+}
+/** การทำแผล (รายวัน) — ตำแหน่ง/ชนิดอาจเป็นข้อความหรือรายการ */
+interface WoundRow {
+  at: string; shift: string | null; nurse_name: string | null; wound_location: string | string[] | null; wound_type: string | string[] | null;
+  wound_status: string | null; pain_score: number | string | null; next_dressing: string | null;
+}
 interface Med { at: string; medication_name: string; prn: boolean; dose_given: string | null }
 /** คำสั่งยากลุ่มยาปฏิชีวนะ · course_start = คำสั่งแรกของยาชื่อเดียวกัน */
 interface Abx {
@@ -73,8 +94,19 @@ interface DailyRow {
   weight_kg: number | null; height_cm: number | null; diet: string | null; is_operation_day: boolean; note: string | null;
   updated_by_name?: string | null; updated_at?: string | null;
 }
+/** ระดับผู้ป่วยรายเวร (FTE) — ตารางเดียวกับหน้าบันทึกประจำวัน */
+interface FteRec { record_date: string; shift: string; severity_level_id: number | null; care_level_id: number | null; updated_at?: string | null }
+interface FteData {
+  /** ช่วงที่ลงทะเบียนรับเข้าหอ (admission_list) — นอกช่วงนี้ลงระดับไม่ได้ เพราะ FTE ไม่มีที่ให้นับ */
+  stays: { admission_list_id: number; ward: string; from: string; to: string | null }[];
+  records: FteRec[];
+  levels: { id: number; name: string; acuity: string; care_hours: number }[];
+  care_levels: { id: number; name: string }[];
+}
 export interface Sheet {
-  from: string; vitals: Vital[]; meds: Med[]; antibiotics?: Abx[]; monitor?: MonitorPoint[]; pains?: PainRec[]; falls?: FallRec[]; shifts: ShiftRow[]; daily: DailyRow[]; op_dates: string[]; storage_ready: boolean; blood_ready?: boolean;
+  from: string; vitals: Vital[]; meds: Med[]; antibiotics?: Abx[]; monitor?: MonitorPoint[]; pains?: PainRec[]; falls?: FallRec[]; bradens?: BradenRec[]; gcs?: GcsRec[]; restraints?: RestraintRow[]; wounds?: WoundRow[]; shifts: ShiftRow[]; daily: DailyRow[]; op_dates: string[]; storage_ready: boolean; blood_ready?: boolean;
+  /** ว่าง = โหลดส่วน FTE ไม่ได้ (ใบยังแสดงได้) */
+  fte?: FteData | null;
 }
 export interface Patient {
   hn?: string; ptname?: string; name?: string; patient_name?: string; bedno?: string; bed?: string;
@@ -90,9 +122,61 @@ const FALL_LV: Record<string, { short: string; color: string; th: string }> = {
   moderate: { short: 'M', color: '#c2410c', th: 'เสี่ยงปานกลาง (25-44)' },
   high: { short: 'H', color: '#dc2626', th: 'เสี่ยงสูง (≥45)' },
 };
+/** ระดับความเสี่ยงแผลกดทับ (Braden · คะแนนต่ำ = เสี่ยงสูง): สีเลขในช่อง · คำอ่าน */
+const BRADEN_LV: Record<string, { color: string; th: string }> = {
+  very_high: { color: '#b91c1c', th: 'เสี่ยงสูงมาก (≤9)' },
+  high: { color: '#dc2626', th: 'เสี่ยงสูง (10-12)' },
+  moderate: { color: '#c2410c', th: 'เสี่ยงปานกลาง (13-14)' },
+  mild: { color: '#a16207', th: 'เสี่ยงเล็กน้อย (15-18)' },
+  no_risk: { color: '#15803d', th: 'ไม่เสี่ยง (≥19)' },
+};
+/** GCS: สีเลขในช่อง (≤8 แดง · 9-12 ส้ม · 13-15 ปกติ) */
+const gcsColor = (t: number) => (t <= 8 ? '#dc2626' : t <= 12 ? '#c2410c' : '#0f172a');
+const GCS_LV: Record<string, string> = { coma_deep: 'Deep coma', severe: 'Severe (≤8)', moderate: 'Moderate (9-12)', mild: 'Mild (13-15)' };
+/** ขนาดรูม่านตาแบบย่อ: "3 mm" → 3 · Pinpoint → P */
+const pupilShort = (v: string | null) => (!v ? '–' : /pinpoint/i.test(v) ? 'P' : (v.match(/\d+/)?.[0] ?? v));
+const REACTION_TH: Record<string, string> = { brisk: 'ไวปกติ', sluggish: 'ช้า', fixed: 'ไม่หด' };
+/** ข้อความหรือรายการ → ข้อความเดียว */
+const listText = (v: string | string[] | null | undefined) => (Array.isArray(v) ? v.join(', ') : v ?? '');
+const WOUND_STATUS: Record<string, { th: string; color: string }> = {
+  improving: { th: 'ดีขึ้น', color: '#15803d' }, stable: { th: 'คงที่', color: '#0f172a' },
+  worsening: { th: 'แย่ลง', color: '#dc2626' }, healed: { th: 'หายแล้ว', color: '#0e7490' },
+};
+const RESTRAINT_ST: Record<string, string> = { active: 'กำลังผูกยึด', released: 'ปลดชั่วคราว', discontinued: 'หยุดผูกยึด' };
+/** เวลาตัวแทนของเวร (ตรงกับช่องเวลาบนใบ) — ใช้ตอนคลิกช่องเวรที่ผ่านไปแล้ว */
+const SHIFT_AT: Record<string, number> = { 'ดึก': 6, 'เช้า': 10, 'บ่าย': 18 };
+const shiftOfHour = (h: number) => (h < 8 ? 'ดึก' : h < 16 ? 'เช้า' : 'บ่าย');
 /** ช่องที่จะบันทึก/แก้ในลิ้นชัก: แท็บ วัน และเวร (เวรใช้เฉพาะแท็บ I/O) */
-/** io = I/O รายเวร · daily = ข้อมูลรายวัน (ประเภทผู้ป่วย Stool/Urine ผ่าตัด) · body = Wt/Ht/Diet (ฟอร์มแยก) */
-interface EditPos { tab: 'io' | 'daily' | 'body'; date: string; shift: string }
+/** io = I/O รายเวร · fte = ระดับผู้ป่วยรายเวร (FTE) · daily = Stool / Urine / วันผ่าตัด (วันละครั้ง) · body = Wt/Ht/Diet (ฟอร์มแยก) */
+interface EditPos { tab: 'io' | 'fte' | 'daily' | 'body'; date: string; shift: string }
+/**
+ * สีตามระดับผู้ป่วย: เขียว (Minimal) → แดง (Intensive) ไล่ตามความหนัก
+ * class เขียนเต็มทุกตัว (Tailwind หา class จากข้อความในไฟล์ ประกอบชื่อสีทีหลังไม่ได้)
+ * ไม่ใส่ dark: — globals.css กลับเฉดสีทั้งชุดให้โหมดมืดอยู่แล้ว ใส่ dark: ซ้ำจะได้สีทึบ
+ * badge = วงกลมเลขตอนยังไม่เลือก · solid = วงกลมตอนเลือก · card = กรอบตอนเลือก · bar = แถบซ้ายของการ์ด · ink = สีเลขบนใบ
+ */
+const LEVEL_TONE: Record<number, { badge: string; solid: string; card: string; bar: string; ink: string }> = {
+  1: { badge: 'bg-emerald-100 text-emerald-700', solid: 'bg-emerald-600 text-white', card: 'border-emerald-500 bg-emerald-50 ring-1 ring-emerald-500', bar: 'border-l-emerald-500', ink: '#047857' },
+  2: { badge: 'bg-lime-100 text-lime-700', solid: 'bg-lime-600 text-white', card: 'border-lime-500 bg-lime-50 ring-1 ring-lime-500', bar: 'border-l-lime-500', ink: '#4d7c0f' },
+  3: { badge: 'bg-amber-100 text-amber-700', solid: 'bg-amber-500 text-white', card: 'border-amber-500 bg-amber-50 ring-1 ring-amber-500', bar: 'border-l-amber-500', ink: '#b45309' },
+  4: { badge: 'bg-orange-100 text-orange-700', solid: 'bg-orange-600 text-white', card: 'border-orange-500 bg-orange-50 ring-1 ring-orange-500', bar: 'border-l-orange-500', ink: '#c2410c' },
+  5: { badge: 'bg-red-100 text-red-700', solid: 'bg-red-600 text-white', card: 'border-red-500 bg-red-50 ring-1 ring-red-500', bar: 'border-l-red-500', ink: '#b91c1c' },
+};
+/** สีตามชนิดการดูแลด้านการหายใจ: ปกติ เขียว · O2 ฟ้า · HFNC ม่วง · Vent ชมพูแดง */
+const CARE_TONE = (name: string) => name === 'ปกติ'
+  ? { soft: 'border-emerald-200 text-emerald-700 hover:bg-emerald-50', solid: 'border-emerald-600 bg-emerald-600 text-white' }
+  : name === 'O2'
+    ? { soft: 'border-sky-200 text-sky-700 hover:bg-sky-50', solid: 'border-sky-600 bg-sky-600 text-white' }
+    : name === 'HFNC'
+      ? { soft: 'border-violet-200 text-violet-700 hover:bg-violet-50', solid: 'border-violet-600 bg-violet-600 text-white' }
+      : { soft: 'border-rose-200 text-rose-700 hover:bg-rose-50', solid: 'border-rose-600 bg-rose-600 text-white' };
+/** ไอคอนการดูแลด้านการหายใจ: ปกติ = หายใจเอง (ลม) · O2 = ถังออกซิเจน · HFNC = พัดลม (high flow) · Vent = คลื่นเครื่องช่วยหายใจ */
+const careIcon = (name: string) => name === 'ปกติ' ? <PiWindBold aria-hidden /> : name === 'O2' ? <PiCylinderBold aria-hidden />
+  : name === 'HFNC' ? <PiFanBold aria-hidden /> : <PiPulseBold aria-hidden />;
+/** การดูแลแบบย่อบนใบ: ปกติไม่ต้องเขียน · O₂ · HF · V */
+const careShort = (name?: string | null) => (!name || name === 'ปกติ' ? '' : name === 'O2' ? 'O₂' : name === 'HFNC' ? 'HF' : name.startsWith('Vent') ? 'V' : name);
+/** เวรก่อนหน้า: ดึก ← บ่ายเมื่อวาน · เช้า ← ดึก · บ่าย ← เช้า */
+const prevSlot = (d: string, s: string): [string, string] => (s === 'ดึก' ? [dayjs(d).subtract(1, 'day').format('YYYY-MM-DD'), 'บ่าย'] : [d, s === 'เช้า' ? 'ดึก' : 'เช้า']);
 /** สีประจำเวร: ดึก ม่วง · เช้า เหลือง · บ่าย ส้ม — bg ตอนเลือก, fg ตัวอักษรบน bg (เหลืองใช้ตัวเข้มให้อ่านออก), soft พื้นอ่อนตอนไม่ได้เลือก */
 const SHIFT_COLOR: Record<string, { bg: string; fg: string; soft: string; ink: string }> = {
   'ดึก': { bg: '#7c3aed', fg: '#ffffff', soft: '#f3e8ff', ink: '#6d28d9' },
@@ -100,6 +184,8 @@ const SHIFT_COLOR: Record<string, { bg: string; fg: string; soft: string; ink: s
   'บ่าย': { bg: '#f97316', fg: '#ffffff', soft: '#ffedd5', ink: '#c2410c' },
 };
 /** ไอคอนเวร (แสดงเฉพาะเวรที่เลือก): ดึก พระจันทร์ · เช้า ดวงอาทิตย์ · บ่าย อาทิตย์ตก */
+/** ช่วงเวลาของเวร */
+const SHIFT_TIME: Record<string, string> = { 'ดึก': '00:00–08:00', 'เช้า': '08:00–16:00', 'บ่าย': '16:00–24:00' };
 const SHIFT_ICON: Record<string, React.ReactNode> = {
   'ดึก': <PiMoonBold aria-hidden />,
   'เช้า': <PiSunBold aria-hidden />,
@@ -173,6 +259,8 @@ const MON = '#64748b';
 const ABX = '#047857';
 /** ความสูงบรรทัดสรุปยาปฏิชีวนะท้ายกล่องคำอธิบาย */
 const ABX_LEG = 22;
+/** แถวคำอธิบาย GCS / รูม่านตา / ผูกยึด / ทำแผล (สองบรรทัด) */
+const EXTRA_LEG = 34;
 
 const T_MIN = 35, T_MAX = 41;
 /** °C → °F ทศนิยม 1 ตำแหน่ง (98.6 ไม่ใช่ 98.60000001) */
@@ -187,9 +275,17 @@ function T({ x, y, children, size = 9, anchor = 'middle', weight, color = INK }:
   return <text x={x} y={y} fontSize={size} textAnchor={anchor} fontWeight={weight} fill={color} dominantBaseline="middle">{children}</text>;
 }
 
-export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVitalClick, onFallClick, onMedClick, onCellClick }: {
+export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVitalClick, onFallClick, onBradenClick, onGcsClick, onRestraintClick, onWoundClick, onMedClick, onCellClick }: {
   /** คลิกช่องวันในแถว Fall risk → เปิดแบบประเมิน Morse ของวันนั้น */
   onFallClick?: (day: Dayjs) => void;
+  /** คลิกช่องเวรในแถว Braden → เปิดแบบประเมินของเวรนั้น (เวรนั้นมีแล้ว = แก้ครั้งล่าสุด) */
+  onBradenClick?: (day: Dayjs, shift: string) => void;
+  /** คลิกช่องเวลาในแถว GCS / รูม่านตา → เปิดแบบประเมิน GCS ที่เวลาของช่องนั้น */
+  onGcsClick?: (at: Dayjs) => void;
+  /** คลิกช่องเวรในแถวผูกยึด → เปิดบันทึกการผูกยึดของเวรนั้น */
+  onRestraintClick?: (day: Dayjs, shift: string) => void;
+  /** คลิกช่องวันในแถวทำแผล → เปิดบันทึกการทำแผลของวันนั้น */
+  onWoundClick?: (day: Dayjs) => void;
   /** คลิกแถวยา (continuous / prn dose) ของวันใด → เปิดบันทึกการให้ยา (MAR) ของวันนั้น */
   onMedClick?: (day: Dayjs) => void;
   /** คลิกช่องเวลาในแถวความปวด → เปิดแบบประเมินที่เวลาของช่องนั้น */
@@ -302,6 +398,31 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   };
   const shiftOf = (d: Dayjs, s: string) => sheet.shifts.find(r => r.record_date === dayKey(d) && r.shift === s);
   const dailyOf = (d: Dayjs) => sheet.daily.find(r => r.record_date === dayKey(d));
+  const fteOf = (d: Dayjs, s: string) => sheet.fte?.records.find(r => r.record_date === dayKey(d) && r.shift === s);
+  /** GCS ครั้งล่าสุดในช่องเวลา (ช่องละ 4 ชม. เหมือนสัญญาณชีพ) */
+  const gcsOf = (d: Dayjs, si: number) => (sheet.gcs ?? []).filter(g => { const t = dayjs(g.at); return t.isSame(d, 'day') && slotOf(t) === si; }).pop();
+  /*
+    ผูกยึดในเวร: บันทึกในเวรนั้น (ครั้งล่าสุด) หรือถ้าไม่มี ดูบันทึกล่าสุดก่อนเริ่มเวร — ถ้ายัง active = ผูกต่อเนื่องมาแต่ไม่มีบันทึกเฝ้าระวังในเวรนี้
+    warn = ยังผูกอยู่แต่เวรนี้ไม่มีบันทึก หรือบันทึกไม่ได้ตรวจการไหลเวียนเลือด/ผิวหนัง
+  */
+  const restraintOf = (d: Dayjs, s: string) => {
+    const si = SHIFTS.indexOf(s as typeof SHIFTS[number]);
+    const from = d.startOf('day').hour(si * 8), to = from.add(8, 'hour');
+    const rows = sheet.restraints ?? [];
+    const inShift = rows.filter(r => { const t = dayjs(r.at); return !t.isBefore(from) && t.isBefore(to); });
+    const last = inShift[inShift.length - 1];
+    if (last) {
+      const active = last.status === 'active';
+      return { rec: last, active, carried: false, warn: active && !(last.circulation_check && last.skin_check), n: inShift.length };
+    }
+    const before = rows.filter(r => dayjs(r.at).isBefore(from)).pop();
+    if (before?.status === 'active' && !from.isAfter(dayjs())) return { rec: before, active: true, carried: true, warn: true, n: 0 };
+    return null;
+  };
+  const woundsOf = (d: Dayjs) => (sheet.wounds ?? []).filter(w => dayjs(w.at).isSame(d, 'day'));
+  /** Braden ครั้งล่าสุดของเวร (เรียงตามเวลาจาก server) — แถวเก่าที่ไม่มีเวรใช้เวรตามเวลา */
+  const bradenOf = (d: Dayjs, s: string) => (sheet.bradens ?? [])
+    .filter(b => dayjs(b.at).isSame(d, 'day') && (b.shift || shiftOfHour(dayjs(b.at).hour())) === s).pop();
 
   const slotX = (di: number, si: number) => XD + di * DAY_W + si * SLOT_W + SLOT_W / 2;
 
@@ -337,10 +458,20 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   const yOut = y; y += RH * OUT_N;
   const yStool = y; y += RH;
   const yUrine = y; y += RH;
-  const yType = y; y += RH;
+  /* ประเภทผู้ป่วย (CI/SI/MI/CL) เลิกลงใหม่แล้ว (ใช้ Level ผู้ป่วยรายเวรแทน) — แสดงแถวเฉพาะใบที่มีข้อมูลเดิม */
+  const showType = sheet.daily.some(r => !!r.patient_type);
+  const yType = y; if (showType) y += RH;
+  /* ระดับผู้ป่วยรายเวร (FTE): Level 1–5 + การดูแล (O₂/HF/V) — ลงตารางเดียวกับหน้าบันทึกประจำวัน */
+  const yFte = y; y += RH;          // Level 1–5
+  const yCare = y; y += RH;         // การดูแลด้านการหายใจ
   const yFall = y; y += RH;
+  const yBraden = y; y += RH;       // Braden รายเวร
+  const yGcs = y; y += RH;          // GCS ตามช่องเวลา
+  const yPupil = y; y += RH;        // รูม่านตา ซ้าย/ขวา
+  const yRestraint = y; y += RH;    // ผูกยึด รายเวร
+  const yWound = y; y += RH;        // ทำแผล รายวัน
   const yEnd = y; y += 8;
-  const yLegend = y; y += 156 + ABX_LEG;
+  const yLegend = y; y += 156 + EXTRA_LEG + ABX_LEG;
   const H = y + 10;
 
   const tY = (t: number) => yGraph + (T_MAX - Math.max(T_MIN, Math.min(T_MAX, t))) / (T_MAX - T_MIN) * GRAPH_H;
@@ -726,11 +857,100 @@ Output ${dayOut} ml`}</title><T x={x} y={yOut + RH * (OUT_N - 0.5)} size={8.5} w
       })}
 
       {/* ───── รายวัน ───── */}
-      {[yUrine, yType, yFall].map(yy => <React.Fragment key={yy}>{hline(yy, X0, XR, 0.8)}</React.Fragment>)}
+      {[yUrine, ...(showType ? [yType] : []), yFte, yCare, yFall, yBraden, yGcs, yPupil, yRestraint, yWound].map(yy => <React.Fragment key={yy}>{hline(yy, X0, XR, 0.8)}</React.Fragment>)}
       {label(yStool, 'Stool')}
       {label(yUrine, 'Urine')}
-      {label(yType, 'ประเภทผู้ป่วย')}
+      {showType && label(yType, 'ประเภทผู้ป่วย (เดิม)')}
+      {label(yFte, 'Level ผู้ป่วย')}
+      {label(yCare, 'การหายใจ')}
+      {/* สองแถวแยกกัน แบ่งช่องรายเวร: Level (4–5 สีแดง) · การดูแลด้านการหายใจ (ปกติสีเทา) */}
+      {days.map((d, di) => SHIFTS.map((s, si) => {
+        const r = fteOf(d, s);
+        const x = XD + di * DAY_W + si * SHIFT_W;
+        const lv = sheet.fte?.levels.find(l => l.id === r?.severity_level_id);
+        const care = sheet.fte?.care_levels.find(c => c.id === r?.care_level_id);
+        return (
+          <g key={`fte${di}${s}`}>
+            {si > 0 && <line x1={x} x2={x} y1={yFte} y2={yCare + RH} stroke={LIGHT} strokeWidth={0.6} />}
+            {r && (
+              <g><title>{`เวร${s}: ${lv ? `Level ${lv.id} ${lv.acuity}` : 'ยังไม่ระบุระดับ'} · ${care ? care.name : 'ยังไม่ระบุการดูแล'}`}</title>
+                <T x={x + SHIFT_W / 2} y={yFte + RH / 2} size={10} weight={700} color={LEVEL_TONE[r.severity_level_id ?? 0]?.ink ?? INK}>
+                  {r.severity_level_id ?? '–'}
+                </T>
+                <T x={x + SHIFT_W / 2} y={yCare + RH / 2} size={8.5} weight={care && care.name !== 'ปกติ' ? 700 : 400}
+                  color={!care ? '#9ca3af' : care.name === 'ปกติ' ? '#64748b' : INK}>
+                  {care ? careShort(care.name) || 'ปกติ' : '–'}
+                </T>
+              </g>
+            )}
+          </g>
+        );
+      }))}
       {label(yFall, 'Fall risk (Morse)')}
+      {label(yBraden, 'Braden score')}
+      {label(yGcs, 'GCS (E+V+M)')}
+      {label(yPupil, 'Pupil ซ้าย/ขวา (mm)')}
+      {label(yRestraint, 'ผูกยึด (Restraint)')}
+      {label(yWound, 'ทำแผล (Wound care)')}
+      {/* GCS / รูม่านตา ตามช่องเวลา: คะแนนรวมสีตามระดับ · รูม่านตา "ซ้าย/ขวา" แดง = ไม่หด (fixed) ส้ม = ช้า */}
+      {days.map((d, di) => SLOTS.map((_, si) => {
+        const x = XD + di * DAY_W + si * SLOT_W;
+        const g = gcsOf(d, si);
+        const pr = g && (g.pupil_left || g.pupil_right);
+        const fixed = g && (g.reaction_left === 'fixed' || g.reaction_right === 'fixed');
+        const slow = g && (g.reaction_left === 'sluggish' || g.reaction_right === 'sluggish');
+        return (
+          <g key={`gc${di}${si}`}>
+            {si > 0 && <line x1={x} x2={x} y1={yGcs} y2={yPupil + RH} stroke={LIGHT} strokeWidth={0.5} />}
+            {g && <T x={x + SLOT_W / 2} y={yGcs + RH / 2} size={9.5} weight={700} color={gcsColor(g.total_score)}>{g.total_score}</T>}
+            {pr && (
+              <T x={x + SLOT_W / 2} y={yPupil + RH / 2} size={7.5} weight={fixed || slow ? 700 : 400} color={fixed ? '#dc2626' : slow ? '#c2410c' : INK}>
+                {`${pupilShort(g.pupil_left)}/${pupilShort(g.pupil_right)}`}
+              </T>
+            )}
+          </g>
+        );
+      }))}
+      {/* ผูกยึดรายเวร: ผูก / ปลด / หยุด · ! สีแดง = ยังผูกอยู่แต่เวรนี้ไม่มีบันทึกตรวจการไหลเวียนเลือดและผิวหนัง */}
+      {days.map((d, di) => SHIFTS.map((sh, si) => {
+        const x = XD + di * DAY_W + si * SHIFT_W;
+        const r = restraintOf(d, sh);
+        const txt = !r ? '' : r.active ? 'ผูก' : r.rec.status === 'released' ? 'ปลด' : 'หยุด';
+        return (
+          <g key={`rs${di}${sh}`}>
+            {si > 0 && <line x1={x} x2={x} y1={yRestraint} y2={yRestraint + RH} stroke={LIGHT} strokeWidth={0.6} />}
+            {r && <T x={x + SHIFT_W / 2} y={yRestraint + RH / 2} size={9} weight={700} color={r.active ? '#b91c1c' : '#475569'}>{`${txt}${r.warn ? ' !' : ''}`}</T>}
+          </g>
+        );
+      }))}
+      {/* ทำแผลรายวัน: ตำแหน่งแผลแรก (+ จำนวนแผลอื่น) · สีตามสถานะแผลครั้งล่าสุด */}
+      {days.map((d, di) => {
+        const ws = woundsOf(d);
+        if (!ws.length) return null;
+        /* หลายแผลในวันเดียว: มีแผลไหนแย่ลง = แดงทั้งช่อง (ไม่ใช่ตามแผลที่ทำทีหลัง) */
+        const last = ws.find(w => w.wound_status === 'worsening') ?? ws[ws.length - 1];
+        const loc = listText(ws[0].wound_location) || 'ทำแผล';
+        const more = new Set(ws.map(w => listText(w.wound_location))).size - 1;
+        return (
+          <T key={`wd${di}`} x={XD + di * DAY_W + DAY_W / 2} y={yWound + RH / 2} size={8.5} weight={600} color={WOUND_STATUS[last.wound_status ?? '']?.color ?? INK}>
+            {`✓ ${loc.length > 14 ? `${loc.slice(0, 13)}…` : loc}${more > 0 ? ` +${more}` : ''}`}
+          </T>
+        );
+      })}
+      {/* แผลกดทับ รายเวร: คะแนนครั้งล่าสุดของเวร · สีตามระดับ (ต่ำ = แดง) */}
+      {days.map((d, di) => SHIFTS.map((sh, si) => {
+        const x = XD + di * DAY_W + si * SHIFT_W;
+        const b = bradenOf(d, sh);
+        const lv = b ? BRADEN_LV[b.risk_level] ?? BRADEN_LV.no_risk : null;
+        return (
+          <g key={`br${di}${sh}`}>
+            {si > 0 && <line x1={x} x2={x} y1={yBraden} y2={yBraden + RH} stroke={LIGHT} strokeWidth={0.6} />}
+            {b && lv && (
+              <T x={x + SHIFT_W / 2} y={yBraden + RH / 2} size={10} weight={700} color={lv.color}>{b.total_score}</T>
+            )}
+          </g>
+        );
+      }))}
       {/* ความเสี่ยงพลัดตกหกล้ม วันละครั้ง: คะแนน + ระดับ (L/M/H) — สีแดงเมื่อเสี่ยงสูง */}
       {days.map((d, di) => {
         const f = (sheet.falls ?? []).filter(x => dayjs(x.at).isSame(d, 'day')).pop();
@@ -749,7 +969,7 @@ Output ${dayOut} ml`}</title><T x={x} y={yOut + RH * (OUT_N - 0.5)} size={8.5} w
           <g key={`dy${di}`}>
             {r?.stool_count !== null && r?.stool_count !== undefined && <T x={cx} y={yStool + RH / 2} size={9}>{r.stool_count}</T>}
             {r?.urine_count !== null && r?.urine_count !== undefined && <T x={cx} y={yUrine + RH / 2} size={9}>{r.urine_count}</T>}
-            {r?.patient_type && <T x={cx} y={yType + RH / 2} size={9.5} weight={700}>{r.patient_type}</T>}
+            {showType && r?.patient_type && <T x={cx} y={yType + RH / 2} size={9.5} weight={700}>{r.patient_type}</T>}
           </g>
         );
       })}
@@ -780,16 +1000,81 @@ Output ${dayOut} ml`}</title><T x={x} y={yOut + RH * (OUT_N - 0.5)} size={8.5} w
               <title>{`${shiftOf(d, s) ? 'แก้ไข' : 'บันทึก'} I/O ${beShort(d)} เวร${s}`}</title>
             </rect>
           ))}
-          {([[yWt, yNews, 'body'], [yStool, yFall, 'daily']] as const).map(([a, b, tab]) => (
+          {SHIFTS.map((s, si) => (
+            <rect key={`f${s}`} x={XD + di * DAY_W + si * SHIFT_W} y={yFte} width={SHIFT_W} height={RH * 2}
+              fill="transparent" className="cursor-pointer hover:fill-sky-200/40"
+              onClick={() => onCellClick({ tab: 'fte', date: dayKey(d), shift: s })}>
+              <title>{`${fteOf(d, s) ? 'แก้ไข' : 'ลง'}ระดับผู้ป่วย ${beShort(d)} เวร${s}`}</title>
+            </rect>
+          ))}
+          {([[yWt, yNews, 'body'], [yStool, yFte, 'daily']] as const).map(([a, b, tab]) => (
             <rect key={a} x={XD + di * DAY_W} y={a} width={DAY_W} height={b - a}
               fill="transparent" className="cursor-pointer hover:fill-sky-200/40"
               onClick={() => onCellClick({ tab, date: dayKey(d), shift: SHIFTS[0] })}>
-              <title>{`${dailyOf(d) ? 'แก้ไข' : 'บันทึก'}${tab === 'body' ? ' Wt/Ht/Diet' : 'ข้อมูลรายวัน'} ${beShort(d)}`}</title>
+              <title>{`${dailyOf(d) ? 'แก้ไข' : 'บันทึก'}${tab === 'body' ? ' Wt/Ht/Diet' : ' Stool / Urine / ผ่าตัด'} ${beShort(d)}`}</title>
             </rect>
           ))}
         </g>
       ))}
 
+      {onGcsClick && days.map((d, di) => SLOTS.map((h, si) => {
+        const from = d.hour(si * 4);
+        if (from.isAfter(dayjs())) return null;
+        const g = gcsOf(d, si);
+        // เวลาของช่อง (02 06 10 …) ถ้ายังไม่ถึง (ช่องปัจจุบัน) ใช้เวลาปัจจุบันแทน — บันทึกเวลาอนาคตไม่ได้
+        const at = d.hour(h).isAfter(dayjs()) ? dayjs() : d.hour(h);
+        return (
+          <rect key={`gk${di}-${si}`} x={XD + di * DAY_W + si * SLOT_W} y={yGcs} width={SLOT_W} height={RH * 2}
+            fill="transparent" className="cursor-pointer print:hidden hover:fill-indigo-200/50 hover:stroke-indigo-500"
+            onClick={() => onGcsClick(g ? dayjs(g.at) : at)}>
+            <title>{g
+              ? `แก้ไข GCS ${beShort(d)} ${dayjs(g.at).format('HH:mm')} น.\nE${g.e ?? '-'}V${g.v ?? '-'}M${g.m ?? '-'} = ${g.total_score} · ${GCS_LV[g.risk_level ?? ''] ?? ''}\nรูม่านตา ซ้าย ${g.pupil_left ?? '-'} ${REACTION_TH[g.reaction_left ?? ''] ?? ''} · ขวา ${g.pupil_right ?? '-'} ${REACTION_TH[g.reaction_right ?? ''] ?? ''}${g.nurse_name ? `\nโดย ${g.nurse_name}` : ''}`
+              : `ประเมิน GCS ${beShort(d)} ${String(h).padStart(2, '0')}:00 น.`}</title>
+          </rect>
+        );
+      }))}
+      {onRestraintClick && days.map((d, di) => SHIFTS.map((sh, si) => {
+        const now = dayjs();
+        if (d.isAfter(now, 'day') || (d.isSame(now, 'day') && SHIFTS.indexOf(sh) > SHIFTS.indexOf(shiftOfHour(now.hour())))) return null;
+        const r = restraintOf(d, sh);
+        return (
+          <rect key={`rk${di}${sh}`} x={XD + di * DAY_W + si * SHIFT_W} y={yRestraint} width={SHIFT_W} height={RH}
+            fill="transparent" className="cursor-pointer print:hidden hover:fill-rose-200/50 hover:stroke-rose-500"
+            onClick={() => onRestraintClick(d, sh)}>
+            <title>{r
+              ? `ผูกยึด เวร${sh} ${beShort(d)}: ${RESTRAINT_ST[r.rec.status ?? ''] ?? r.rec.status ?? ''}${r.rec.restraint_type ? ` · ${r.rec.restraint_type}` : ''}${r.carried ? '\n! ยังไม่มีบันทึกเฝ้าระวังในเวรนี้ (ผูกต่อเนื่องจากบันทึกก่อนหน้า)' : r.warn ? '\n! บันทึกล่าสุดยังไม่ได้ตรวจการไหลเวียนเลือด/ผิวหนัง' : ''}${r.n ? `\nบันทึกในเวร ${r.n} ครั้ง` : ''}`
+              : `บันทึกการผูกยึด เวร${sh} ${beShort(d)}`}</title>
+          </rect>
+        );
+      }))}
+      {onWoundClick && days.map((d, di) => {
+        if (d.isAfter(dayjs(), 'day')) return null;
+        const ws = woundsOf(d);
+        return (
+          <rect key={`wk${di}`} x={XD + di * DAY_W} y={yWound} width={DAY_W} height={RH}
+            fill="transparent" className="cursor-pointer print:hidden hover:fill-teal-200/50 hover:stroke-teal-500"
+            onClick={() => onWoundClick(d)}>
+            <title>{ws.length
+              ? `ทำแผล ${beShort(d)} (${ws.length} ครั้ง)\n${ws.map(w => `${dayjs(w.at).format('HH:mm')} ${listText(w.wound_location)} · ${listText(w.wound_type)} · ${WOUND_STATUS[w.wound_status ?? '']?.th ?? ''}${w.pain_score != null ? ` · ปวด ${w.pain_score}` : ''}${w.next_dressing ? ` · ครั้งถัดไป: ${w.next_dressing}` : ''}`).join('\n')}`
+              : `บันทึกการทำแผล ${beShort(d)}`}</title>
+          </rect>
+        );
+      })}
+      {onBradenClick && days.map((d, di) => SHIFTS.map((sh, si) => {
+        const now = dayjs();
+        // เวรที่ยังมาไม่ถึงกดไม่ได้
+        if (d.isAfter(now, 'day') || (d.isSame(now, 'day') && SHIFTS.indexOf(sh) > SHIFTS.indexOf(shiftOfHour(now.hour())))) return null;
+        const b = bradenOf(d, sh);
+        return (
+          <rect key={`bc${di}${sh}`} x={XD + di * DAY_W + si * SHIFT_W} y={yBraden} width={SHIFT_W} height={RH}
+            fill="transparent" className="cursor-pointer print:hidden hover:fill-purple-200/50 hover:stroke-purple-500"
+            onClick={() => onBradenClick(d, sh)}>
+            <title>{b
+              ? `แก้ไข Braden เวร${sh} ${beShort(d)}\n${b.total_score} คะแนน · ${(BRADEN_LV[b.risk_level] ?? BRADEN_LV.no_risk).th} · ${dayjs(b.at).format('HH:mm')} น.${b.nurse_name ? ` · ${b.nurse_name}` : ''}`
+              : `ประเมิน Braden เวร${sh} ${beShort(d)}`}</title>
+          </rect>
+        );
+      }))}
       {onFallClick && days.map((d, di) => {
         if (d.isAfter(dayjs(), 'day')) return null;
         const f = (sheet.falls ?? []).filter(x => dayjs(x.at).isSame(d, 'day')).pop();
@@ -805,30 +1090,56 @@ Output ${dayOut} ml`}</title><T x={x} y={yOut + RH * (OUT_N - 0.5)} size={8.5} w
       })}
 
       {/* ───── คำอธิบายท้ายใบ ───── */}
-      <rect x={X0} y={yLegend} width={XR - X0} height={156 + ABX_LEG} fill="none" stroke={BLUE} strokeWidth={1.6} />
+      <rect x={X0} y={yLegend} width={XR - X0} height={156 + EXTRA_LEG + ABX_LEG} fill="none" stroke={BLUE} strokeWidth={1.6} />
       <line x1={X0 + 320} x2={X0 + 320} y1={yLegend} y2={yLegend + 112} stroke={BLUE} strokeWidth={1.4} />
       <line x1={X0 + 720} x2={X0 + 720} y1={yLegend} y2={yLegend + 112} stroke={BLUE} strokeWidth={1.4} />
-      <T x={X0 + 18} y={yLegend + 18} size={11} anchor="start" color={BLUE}>ประเภทผู้ป่วย :</T>
-      <T x={X0 + 28} y={yLegend + 42} size={10} anchor="start" color={BLUE}>CI = ผู้ป่วยหนัก</T>
-      <T x={X0 + 170} y={yLegend + 42} size={10} anchor="start" color={BLUE}>SI = ผู้ป่วยกึ่งหนัก</T>
-      <T x={X0 + 28} y={yLegend + 64} size={10} anchor="start" color={BLUE}>MI = ผู้ป่วยระดับปานกลาง</T>
-      <T x={X0 + 28} y={yLegend + 86} size={10} anchor="start" color={BLUE}>CL = ผู้ป่วยระยะพักฟื้น</T>
+      {/* Level ผู้ป่วย (1–5) และตัวย่อการหายใจ — ใบที่พิมพ์ออกไปต้องอ่านเองได้ · เลขใช้สีเดียวกับบนใบ */}
+      <T x={X0 + 18} y={yLegend + 18} size={11} anchor="start" color={BLUE}>Level ผู้ป่วย :</T>
+      {([[1, 'Minimal care', 28, 40], [2, 'Self care with assistance', 160, 40], [3, 'Intermediate care', 28, 58],
+        [4, 'High dependency', 160, 58], [5, 'Intensive care', 28, 76]] as const).map(([n, t, dx, dy]) => (
+        <g key={`lv${n}`}>
+          <T x={X0 + dx} y={yLegend + dy} size={10} anchor="start" weight={700} color={LEVEL_TONE[n].ink}>{n}</T>
+          <T x={X0 + dx + 9} y={yLegend + dy} size={9.5} anchor="start" color={BLUE}>{`= ${t}`}</T>
+        </g>
+      ))}
+      <T x={X0 + 28} y={yLegend + 94} size={9} anchor="start" color={BLUE}>การหายใจ: ปกติ · O₂ · HF = HFNC · V = Vent/CS</T>
+      {showType && <T x={X0 + 28} y={yLegend + 106} size={8} anchor="start" color={BLUE}>ประเภทเดิม: CI หนัก · SI กึ่งหนัก · MI ปานกลาง · CL พักฟื้น</T>}
       <T x={X0 + 338} y={yLegend + 18} size={11} anchor="start" color={BLUE}>Medication :</T>
       {[['Mi', 'MO - IR or MO syrup'], ['M', 'Morphine IV'], ['T', 'Tramadol'], ['D', 'Diclofenac']].map(([c, n], i) => (
-        <T key={c} x={X0 + 346} y={yLegend + 40 + i * 18} size={9.5} anchor="start" color={BLUE}>{`${c} = ${n}`}</T>
+        <T key={c} x={X0 + 346} y={yLegend + 38 + i * 16} size={9.5} anchor="start" color={BLUE}>{`${c} = ${n}`}</T>
       ))}
       {[['Ms', 'MST'], ['P', 'Pethidine'], ['F', 'Fentanyl']].map(([c, n], i) => (
-        <T key={c} x={X0 + 560} y={yLegend + 40 + i * 18} size={9.5} anchor="start" color={BLUE}>{`${c} = ${n}`}</T>
+        <T key={c} x={X0 + 560} y={yLegend + 38 + i * 16} size={9.5} anchor="start" color={BLUE}>{`${c} = ${n}`}</T>
       ))}
       <T x={X0 + 738} y={yLegend + 18} size={11} anchor="start" color={BLUE}>สัญลักษณ์ :</T>
       <T x={X0 + 746} y={yLegend + 40} size={9.5} anchor="start" color={BLUE}>● อุณหภูมิ   X ชีพจร   ○ / สีเทา = monitor</T>
       <T x={X0 + 746} y={yLegend + 58} size={9.5} anchor="start" color={BLUE}>O₂: RA ห้อง · C cannula · M mask</T>
       <T x={X0 + 746} y={yLegend + 76} size={9.5} anchor="start" color={BLUE}>HF HFNC · Vent เครื่องช่วยหายใจ</T>
-      <T x={X0 + 560} y={yLegend + 94} size={9} anchor="start" color={BLUE}>Fall risk: L &lt;25 · M 25-44 · H ≥45</T>
+      <T x={X0 + 560} y={yLegend + 86} size={9} anchor="start" color={BLUE}>Fall risk: L &lt;25 · M 25-44 · H ≥45</T>
+      {/* Braden: เลขสีตามระดับเหมือนบนใบ (คะแนนต่ำ = เสี่ยงสูง) — แถวเต็มกว้างของช่อง Medication */}
+      <T x={X0 + 346} y={yLegend + 103} size={9} anchor="start" color={BLUE}>Braden (รายเวร):</T>
+      {([['≤12', 'high', 428], ['13-14', 'moderate', 458], ['15-18', 'mild', 498], ['≥19', 'no_risk', 538]] as const).map(([t, k, dx]) => (
+        <T key={k} x={X0 + dx} y={yLegend + 103} size={9} anchor="start" weight={700} color={BRADEN_LV[k].color}>{t}</T>
+      ))}
+      <T x={X0 + 566} y={yLegend + 103} size={9} anchor="start" color={BLUE}>(คะแนนต่ำ = เสี่ยงสูง)</T>
       {/* ยาปฏิชีวนะ: วันเริ่มของแต่ละ course */}
       <line x1={X0} x2={XR} y1={yLegend + 156} y2={yLegend + 156} stroke={BLUE} strokeWidth={1.2} />
-      <T x={X0 + 18} y={yLegend + 156 + ABX_LEG / 2} size={10} anchor="start" color={BLUE} weight={700}>Antibiotic :</T>
-      <T x={X0 + 92} y={yLegend + 156 + ABX_LEG / 2} size={abxLine.length > 150 ? 7.5 : 9} anchor="start" color={ABX} weight={600}>{abxLine}</T>
+      <T x={X0 + 18} y={yLegend + 156 + 11} size={10} anchor="start" color={BLUE} weight={700}>Neuro :</T>
+      <T x={X0 + 92} y={yLegend + 156 + 11} size={9} anchor="start" color={BLUE}>GCS = E+V+M</T>
+      <T x={X0 + 168} y={yLegend + 156 + 11} size={9} anchor="start" weight={700} color="#dc2626">≤8</T>
+      <T x={X0 + 186} y={yLegend + 156 + 11} size={9} anchor="start" weight={700} color="#c2410c">9-12</T>
+      <T x={X0 + 216} y={yLegend + 156 + 11} size={9} anchor="start" color={BLUE}>· Pupil ซ้าย/ขวา เป็น mm (P = pinpoint) ·</T>
+      <T x={X0 + 418} y={yLegend + 156 + 11} size={9} anchor="start" weight={700} color="#dc2626">แดง = ไม่หด (fixed)</T>
+      <T x={X0 + 510} y={yLegend + 156 + 11} size={9} anchor="start" weight={700} color="#c2410c">ส้ม = ช้า (sluggish)</T>
+      <T x={X0 + 18} y={yLegend + 156 + 25} size={10} anchor="start" color={BLUE} weight={700}>ผูกยึด :</T>
+      <T x={X0 + 92} y={yLegend + 156 + 25} size={9} anchor="start" color={BLUE}>ผูก / ปลด (ชั่วคราว) / หยุด รายเวร ·</T>
+      <T x={X0 + 268} y={yLegend + 156 + 25} size={9} anchor="start" weight={700} color="#b91c1c">! = ยังผูกอยู่แต่เวรนี้ยังไม่บันทึกตรวจการไหลเวียนเลือดและผิวหนัง</T>
+      <T x={X0 + 600} y={yLegend + 156 + 25} size={9} anchor="start" color={BLUE}>· ทำแผล: ตำแหน่ง (+n แผลอื่น)</T>
+      <T x={X0 + 752} y={yLegend + 156 + 25} size={9} anchor="start" weight={700} color="#dc2626">แดง = แย่ลง</T>
+      <T x={X0 + 808} y={yLegend + 156 + 25} size={9} anchor="start" weight={700} color="#15803d">เขียว = ดีขึ้น</T>
+      <line x1={X0} x2={XR} y1={yLegend + 156 + EXTRA_LEG} y2={yLegend + 156 + EXTRA_LEG} stroke={BLUE} strokeWidth={1.2} />
+      <T x={X0 + 18} y={yLegend + 156 + EXTRA_LEG + ABX_LEG / 2} size={10} anchor="start" color={BLUE} weight={700}>Antibiotic :</T>
+      <T x={X0 + 92} y={yLegend + 156 + EXTRA_LEG + ABX_LEG / 2} size={abxLine.length > 150 ? 7.5 : 9} anchor="start" color={ABX} weight={600}>{abxLine}</T>
       {/* ความปวด: แถวล่างของกล่องคำอธิบาย เต็มความกว้าง */}
       <line x1={X0} x2={XR} y1={yLegend + 112} y2={yLegend + 112} stroke={BLUE} strokeWidth={1.2} />
       <T x={X0 + 18} y={yLegend + 128} size={10} anchor="start" color={BLUE} weight={700}>ความปวด :</T>
@@ -943,6 +1254,36 @@ export default function GraphicSheet({ an }: { an: string }) {
   const openMed = useCallback((day?: Dayjs) => { setMedDay((day ?? dayjs()).startOf('day')); setMedOpen(true); }, []);
   /* การตาม RRT (NEWS2 ≥ 5) และคัดกรอง sepsis — ลิ้นชักบนหน้านี้ */
   const [rrtOpen, setRrtOpen] = useState(false);
+  /* Braden: คลิกช่องเวร = เปิดแบบประเมินของเวรนั้น (เวรปัจจุบัน = เวลาปัจจุบัน, เวรที่ผ่านแล้ว = เวลาตัวแทนของเวร) */
+  const [bradenOpen, setBradenOpen] = useState(false);
+  const [bradenAt, setBradenAt] = useState<Dayjs | null>(null);
+  const openBraden = useCallback((day?: Dayjs, shift?: string) => {
+    const now = dayjs();
+    const cur = day && shift && !(day.isSame(now, 'day') && shift === shiftOfHour(now.hour()));
+    setBradenAt(cur ? day.startOf('day').hour(SHIFT_AT[shift]) : now);
+    setBradenOpen(true);
+  }, []);
+  /* GCS: คลิกช่องเวลา = เปิดแบบประเมินที่เวลานั้น (ช่องที่มีแล้ว = เวลาของครั้งนั้น เปิดมาแก้) */
+  const [gcsOpen, setGcsOpen] = useState(false);
+  const [gcsAt, setGcsAt] = useState<Dayjs | null>(null);
+  const openGcs = useCallback((at?: Dayjs) => { setGcsAt(at ?? dayjs()); setGcsOpen(true); }, []);
+  /* ผูกยึด: คลิกช่องเวร (เวรปัจจุบัน = เวลาปัจจุบัน · เวรที่ผ่านแล้ว = เวลาตัวแทนของเวร) */
+  const [restraintOpen, setRestraintOpen] = useState(false);
+  const [restraintAt, setRestraintAt] = useState<Dayjs | null>(null);
+  const openRestraint = useCallback((day?: Dayjs, shift?: string) => {
+    const now = dayjs();
+    const past = day && shift && !(day.isSame(now, 'day') && shift === shiftOfHour(now.hour()));
+    setRestraintAt(past ? day.startOf('day').hour(SHIFT_AT[shift]) : now);
+    setRestraintOpen(true);
+  }, []);
+  /* ทำแผล: คลิกช่องวัน (วันนี้ = เวลาปัจจุบัน · วันก่อน = 10:00) */
+  const [woundOpen, setWoundOpen] = useState(false);
+  const [woundAt, setWoundAt] = useState<Dayjs | null>(null);
+  const openWound = useCallback((day?: Dayjs) => {
+    const now = dayjs();
+    setWoundAt(!day || day.isSame(now, 'day') ? now : day.startOf('day').hour(10));
+    setWoundOpen(true);
+  }, []);
   /* ความเสี่ยงพลัดตกหกล้ม: คลิกช่องวัน = เปิดแบบประเมินของวันนั้น (วันนี้ = เวลาปัจจุบัน, วันก่อน = 08:00) */
   const [fallOpen, setFallOpen] = useState(false);
   const [fallAt, setFallAt] = useState<Dayjs | null>(null);
@@ -982,17 +1323,22 @@ export default function GraphicSheet({ an }: { an: string }) {
               onChange={d => d && setStart(clampToAdmit(d.startOf('day')))} />
             <Button disabled={!start} onClick={() => setStart(s => s?.add(7, 'day') ?? s)}>7 วันถัดไป <PiCaretRightBold className="inline" /></Button>
           </Space.Compact>
-          <Button type="primary" icon={<PiPencilSimpleBold />} onClick={() => openEdit()} disabled={!sheet}>บันทึก / แก้ไข I/O รายวัน</Button>
+          <Button type="primary" icon={<PiPencilSimpleBold />} onClick={() => openEdit()} disabled={!sheet}>บันทึก I/O</Button>
           <Button icon={<PiPencilSimpleBold />} onClick={() => openEdit(undefined, 'body')} disabled={!sheet}>Wt/Ht/Diet</Button>
+          <Button icon={<PiPencilSimpleBold />} onClick={() => openEdit(undefined, 'fte')} disabled={!sheet}>ระดับผู้ป่วย</Button>
           <Button icon={<PiHeartbeatBold />} onClick={() => openVital()}>บันทึกสัญญาณชีพ</Button>
           <Button icon={<PiPillBold />} onClick={() => openMed()}>บันทึกการให้ยา</Button>
           <Button icon={<PiThermometerBold />} onClick={() => openPain()}>ประเมินความปวด</Button>
           <Button icon={<PiPersonSimpleWalkBold />} onClick={() => openFall()}>Fall risk</Button>
+          <Button icon={<PiShieldWarningBold />} onClick={() => openBraden()}>Braden</Button>
+          <Button icon={<PiBrainBold />} onClick={() => openGcs()}>GCS</Button>
+          <Button icon={<PiHandGrabbingBold />} onClick={() => openRestraint()}>ผูกยึด</Button>
+          <Button icon={<PiBandaidsBold />} onClick={() => openWound()}>ทำแผล</Button>
           <Button icon={<PiPhoneCallBold />} danger={rrtPending.length > 0} onClick={() => setRrtOpen(true)}>
             RRT{rrtPending.length > 0 ? ` (ค้าง ${rrtPending.length})` : ''}
           </Button>
           <Button icon={<PiPrinterBold />} onClick={() => window.print()} disabled={!sheet}>พิมพ์</Button>
-          <span className="text-xs text-gray-500">สัญญาณชีพ ความปวด และยา ดึงจากหน้าสัญญาณชีพ แบบประเมินความปวด และ MAR อัตโนมัติ · คลิกช่องเวลาในกราฟ T/P (ถึงแถว O₂) เพื่อบันทึก/แก้สัญญาณชีพ · คลิกช่องเวลาในแถวความปวดเพื่อประเมินที่เวลานั้น · คลิกช่อง I/O หรือแถวรายวันในใบเพื่อแก้ค่าที่ลงไว้ · แถวยา (continuous / prn dose) คลิกเพื่อบันทึกการให้ยาของวันนั้น · แถวสุดท้าย Fall risk คลิกเพื่อประเมิน (วันละครั้ง)</span>
+          <span className="text-xs text-gray-500">สัญญาณชีพ ความปวด และยา ดึงจากหน้าสัญญาณชีพ แบบประเมินความปวด และ MAR อัตโนมัติ · คลิกช่องเวลาในกราฟ T/P (ถึงแถว O₂) เพื่อบันทึก/แก้สัญญาณชีพ · คลิกช่องเวลาในแถวความปวดเพื่อประเมินที่เวลานั้น · คลิกช่อง I/O หรือแถวรายวันในใบเพื่อแก้ค่าที่ลงไว้ · แถวยา (continuous / prn dose) คลิกเพื่อบันทึกการให้ยาของวันนั้น · แถว Fall risk คลิกเพื่อประเมิน (วันละครั้ง) · แถว Braden คลิกช่องเวรเพื่อประเมิน (รายเวร) · แถว GCS/รูม่านตา คลิกช่องเวลา · แถวผูกยึดคลิกช่องเวร · แถวทำแผลคลิกช่องวัน</span>
         </div>
 
         {sheet && !sheet.storage_ready && (
@@ -1018,7 +1364,7 @@ export default function GraphicSheet({ an }: { an: string }) {
               <div className="py-24 text-center"><Spin /></div>
             ) : (
               <Spin spinning={loading}>
-                <SheetSvg sheet={sheet} start={start} admitDate={admitDate} patient={patient} onPainClick={openPain} onVitalClick={openVital} onFallClick={openFall} onMedClick={openMed} onCellClick={openEdit} />
+                <SheetSvg sheet={sheet} start={start} admitDate={admitDate} patient={patient} onPainClick={openPain} onVitalClick={openVital} onFallClick={openFall} onBradenClick={openBraden} onGcsClick={openGcs} onRestraintClick={openRestraint} onWoundClick={openWound} onMedClick={openMed} onCellClick={openEdit} />
               </Spin>
             )}
           </div>
@@ -1053,6 +1399,30 @@ export default function GraphicSheet({ an }: { an: string }) {
         title={<span>ประเมินความเสี่ยงพลัดตกหกล้ม (Morse){fallAt ? ` · ${beShort(fallAt)}` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         {fallAt && <FallRiskAssessment key={fallAt.valueOf()} an={an} embedded initialAt={fallAt} onSaved={() => void load()} />}
+      </Drawer>
+
+      <Drawer open={bradenOpen} onClose={() => setBradenOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+        title={<span>ประเมินความเสี่ยงแผลกดทับ (Braden){bradenAt ? ` · เวร${shiftOfHour(bradenAt.hour())} ${beShort(bradenAt)}` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
+        styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
+        {bradenAt && <BradenScale key={bradenAt.valueOf()} an={an} embedded initialAt={bradenAt} onSaved={() => void load()} />}
+      </Drawer>
+
+      <Drawer open={gcsOpen} onClose={() => setGcsOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+        title={<span>ระดับความรู้สึกตัว (GCS){gcsAt ? ` · ${beShort(gcsAt)} ${gcsAt.format('HH:mm')} น.` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
+        styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
+        {gcsAt && <GCSAssessment key={gcsAt.valueOf()} an={an} embedded initialAt={gcsAt} onSaved={() => void load()} />}
+      </Drawer>
+
+      <Drawer open={restraintOpen} onClose={() => setRestraintOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+        title={<span>การผูกยึด (Restraint){restraintAt ? ` · เวร${shiftOfHour(restraintAt.hour())} ${beShort(restraintAt)}` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
+        styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
+        {restraintAt && <RestraintRecord key={restraintAt.valueOf()} an={an} embedded initialAt={restraintAt} onSaved={() => void load()} />}
+      </Drawer>
+
+      <Drawer open={woundOpen} onClose={() => setWoundOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+        title={<span>การทำแผล (Wound care){woundAt ? ` · ${beShort(woundAt)}` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
+        styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
+        {woundAt && <WoundCareRecord key={woundAt.valueOf()} an={an} embedded initialAt={woundAt} onSaved={() => void load()} />}
       </Drawer>
 
       {sheet && start && editPos && (
@@ -1231,7 +1601,7 @@ function VolumeInput({ value, onChange }: { value?: number | null; onChange?: (v
   );
 }
 
-function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSaved }: {
+function EditDrawer({ open, onClose, an, sheet, patient, pos, onPos, onSaved }: {
   open: boolean; onClose: () => void; an: string; start: Dayjs; sheet: Sheet; patient: Patient | null;
   pos: EditPos; onPos: (p: EditPos) => void; onSaved: () => void;
 }) {
@@ -1239,19 +1609,14 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
   const { message } = App.useApp();
   const { tab, shift } = pos;
   const key = pos.date;
-  const setTab = (t: 'io' | 'daily') => onPos({ ...pos, tab: t });
+  const setTab = (t: 'io' | 'fte' | 'daily') => onPos({ ...pos, tab: t });
   const [bodyForm] = Form.useForm();
   const [saving, setSaving] = useState(false);
   const [ioForm] = Form.useForm();
   const [dayForm] = Form.useForm();
-  const weekDays = Array.from({ length: 7 }, (_, i) => start.add(i, 'day').format('YYYY-MM-DD'));
-  const hasIo = (d: string, s: string) => sheet.shifts.some(x => x.record_date === d && x.shift === s);
-  const hasDaily = (d: string) => sheet.daily.some(x => x.record_date === d);
-  /* รายการที่ลงไว้ในใบนี้ เรียงตามวัน/เวร — กดเพื่อเปิดมาแก้ */
-  const ioDone = weekDays.flatMap(d => SHIFTS.filter(s => hasIo(d, s)).map(s => ({ d, s })));
-  const dailyDone = weekDays.filter(hasDaily);
-  const hasBody = (d: string) => sheet.daily.some(x => x.record_date === d && (x.weight_kg !== null || x.height_cm !== null || !!x.diet));
-  const bodyDone = weekDays.filter(hasBody);
+  const fteRec = (d: string, s: string) => sheet.fte?.records.find(x => x.record_date === d && x.shift === s);
+  /** ลงทะเบียนรับเข้าหอครอบวันนั้นหรือไม่ — ไม่ครอบ = FTE ไม่มีที่ให้นับ */
+  const stayOk = (d: string) => !!sheet.fte?.stays.some(x => x.from <= d && (!x.to || x.to >= d));
 
   /* ส่วนที่พับไว้ (Blood / อื่น ๆ) — เปิดเองเมื่อเวรนั้นมีค่าลงไว้แล้ว ไม่ให้ค่าซ่อนอยู่โดยไม่เห็น */
   const slotKey = `${key}|${shift}`;
@@ -1266,6 +1631,46 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
   const setMoreIn = (f: (o: boolean) => boolean) => setMoreSet(m => ({ ...(m.k === slotKey ? m : { k: slotKey }), in: f(moreIn) }));
   const setMoreOut = (f: (o: boolean) => boolean) => setMoreSet(m => ({ ...(m.k === slotKey ? m : { k: slotKey }), out: f(moreOut) }));
   const io = (Form.useWatch([], { form: ioForm, preserve: true }) ?? {}) as Partial<ShiftRow>;
+  const n0 = (v: unknown) => Number(v) || 0;
+  const ioInTotal = n0(io.oral_ml) + n0(io.parenteral_ml) + n0(io.intake_other1_ml) + n0(io.intake_other2_ml)
+    + (sheet.blood_ready === false ? 0 : ((io.blood_items ?? []) as Partial<BloodItem>[]).reduce((a, x) => a + n0(x?.ml), 0));
+  const ioOutTotal = n0(io.urine_ml) + n0(io.drainage_ml) + n0(io.output_other1_ml) + n0(io.output_other2_ml)
+    + (sheet.blood_ready === false ? 0 : n0(io.blood_loss_ml));
+
+  /* ระดับผู้ป่วยของเวรที่เลือก: ค่าตั้งต้นจากที่บันทึกไว้ · กดเลือกแล้วจำไว้เฉพาะวัน+เวรนั้น */
+  const curFte = fteRec(key, shift);
+  const [fteSet, setFteSet] = useState<{ k: string; level: number | null; care: number | null } | null>(null);
+  const fteLevel = fteSet?.k === slotKey ? fteSet.level : curFte?.severity_level_id ?? null;
+  const fteCare = fteSet?.k === slotKey ? fteSet.care : curFte?.care_level_id ?? null;
+  /* ต่อจากค่าล่าสุดเสมอ (functional update) — กด Level แล้วกดการหายใจติดกันเร็ว ๆ ค่าแรกต้องไม่หาย */
+  const setFte = (p: { level?: number | null; care?: number | null }) => setFteSet(prev => {
+    const base = prev?.k === slotKey ? prev : { k: slotKey, level: curFte?.severity_level_id ?? null, care: curFte?.care_level_id ?? null };
+    return { k: slotKey, level: p.level !== undefined ? p.level : base.level, care: p.care !== undefined ? p.care : base.care };
+  });
+  const [prevD, prevS] = prevSlot(key, shift);
+  const prevFte = fteRec(prevD, prevS);
+  const careOf = (id: number | null | undefined) => sheet.fte?.care_levels.find(c => c.id === id);
+  const fteText = (r?: { severity_level_id: number | null; care_level_id: number | null }) => r
+    ? `Level ${r.severity_level_id ?? '–'}${careOf(r.care_level_id) ? ` · ${careOf(r.care_level_id)!.name}` : ''}` : '';
+  const fteDirty = fteLevel !== (curFte?.severity_level_id ?? null) || fteCare !== (curFte?.care_level_id ?? null);
+  const putFte = async (level: number | null, care: number | null) => {
+    const res = await axios.put('/api/v1/nursing-records/graphic/fte',
+      { an, record_date: key, shift, severity_level_id: level, care_level_id: care }, { headers: authHeaders() });
+    return (res.data as { message?: string })?.message;
+  };
+  const clearFte = async () => {
+    setSaving(true);
+    try {
+      message.success(await putFte(null, null) ?? 'ล้างแล้ว');
+      setFteSet({ k: slotKey, level: null, care: null });
+      onSaved();
+    } catch (e) {
+      const msg = (e as { response?: { data?: { message?: string } } }).response?.data?.message;
+      message.error(msg ?? 'ล้างไม่สำเร็จ');
+    } finally {
+      setSaving(false);
+    }
+  };
   const part = (lbl: string | null | undefined, v: number | null | undefined, def: string) => (v !== null && v !== undefined ? `${lbl || def} ${v}` : null);
   const ioBlood = ((io.blood_items ?? []) as Partial<BloodItem>[]).filter(x => x?.product && !QUICK_BLOOD.includes(x.product));
   const inSummary = [
@@ -1296,6 +1701,11 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
   const save = async () => {
     setSaving(true);
     try {
+      if (tab === 'fte') {
+        message.success(await putFte(fteLevel, fteCare) ?? 'บันทึกแล้ว');
+        onSaved();
+        return;
+      }
       if (tab === 'io') {
         const v = await ioForm.validateFields() as Record<string, unknown> & { blood_items?: Partial<BloodItem>[] };
         // อ่านจาก store ทั้งรายการ: แถว PRC/FFP บนฟอร์มหลักไม่ได้ผูก Form.Item รายช่อง
@@ -1317,7 +1727,8 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
           v = { ...keepDaily, ...(await bodyForm.validateFields()) };
         } else {
           const d = await dayForm.validateFields();
-          v = { ...d, ...keepBody, is_operation_day: !!d.is_operation_day };
+          /* ไม่มีช่องประเภทผู้ป่วยในฟอร์มแล้ว — ส่งค่าเดิมกลับไป ไม่ให้ข้อมูลที่ลงไว้ถูกล้าง */
+          v = { ...d, patient_type: r?.patient_type ?? null, ...keepBody, is_operation_day: !!d.is_operation_day };
         }
         await axios.put('/api/v1/nursing-records/graphic/daily', { an, record_date: key, ...ward, ...v }, { headers: authHeaders() });
       }
@@ -1338,73 +1749,48 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
   );
   const existing = tab === 'io'
     ? sheet.shifts.find(x => x.record_date === key && x.shift === shift)
-    : sheet.daily.find(x => x.record_date === key);
-  const title = `${existing ? 'แก้ไข' : 'บันทึก'}${tab === 'io' ? ` I/O ${beShort(dayjs(key))} เวร${shift}` : tab === 'body' ? ` Wt/Ht/Diet ${beShort(dayjs(key))}` : `ข้อมูลรายวัน ${beShort(dayjs(key))}`}`;
+    : tab === 'fte' ? undefined
+      : sheet.daily.find(x => x.record_date === key);
+  const title = tab === 'fte'
+    ? `${curFte ? 'แก้ไข' : 'ลง'}ระดับผู้ป่วย ${beShort(dayjs(key))} เวร${shift}`
+    : `${existing ? 'แก้ไข' : 'บันทึก'}${tab === 'io' ? ` I/O ${beShort(dayjs(key))} เวร${shift}` : tab === 'body' ? ` Wt/Ht/Diet ${beShort(dayjs(key))}` : ` Stool / Urine / ผ่าตัด ${beShort(dayjs(key))}`}`;
+  const fteBlocked = tab === 'fte' && (!sheet.fte || !stayOk(key));
 
   return (
-    <Drawer open={open} onClose={onClose} title={title} size={420} forceRender
-      footer={<Button type="primary" block loading={saving} disabled={!sheet.storage_ready} onClick={save}>{existing ? 'บันทึกการแก้ไข' : 'บันทึก'}</Button>}>
-      {/* แถบที่เลือกใน Segmented ไม่มี token รายตัวเลือก จึงทาสีด้วย CSS จากตัวแปร --shift-bg (เฉพาะ .shift-seg) */}
-      <style>{`
-        .shift-seg .ant-segmented-item-selected, .shift-seg .ant-segmented-thumb { background: var(--shift-bg); }
-        .shift-seg .ant-segmented-item { padding: 0 2px; }
-        .shift-seg .ant-segmented-item-label { padding-inline: 0; }
-      `}</style>
+    <Drawer open={open} onClose={onClose} title={title} size="min(640px, 100vw)" forceRender
+      footer={tab === 'fte'
+        ? <Button type="primary" block loading={saving} disabled={fteBlocked || fteLevel === null || !fteDirty} onClick={save}>
+          {fteLevel === null ? 'เลือก Level ก่อนบันทึก' : !fteDirty ? 'บันทึกไว้แล้ว' : curFte ? 'บันทึกการแก้ไข' : 'บันทึก'}
+        </Button>
+        : <Button type="primary" block loading={saving} disabled={!sheet.storage_ready} onClick={save}>{existing ? 'บันทึกการแก้ไข' : 'บันทึก'}</Button>}>
       {/* Wt/Ht/Diet เป็นฟอร์มแยก ไม่มีแถบสลับไป I/O */}
       {tab !== 'body' && (
-        <Segmented block value={tab} onChange={v => setTab(v as 'io' | 'daily')} className="mb-3"
-          options={[{ value: 'io', label: 'I/O รายเวร' }, { value: 'daily', label: 'ข้อมูลรายวัน' }]} />
+        <Segmented block value={tab} onChange={v => setTab(v as 'io' | 'fte' | 'daily')} className="mb-3"
+          options={[{ value: 'io', label: 'I/O รายเวร' }, { value: 'fte', label: 'ระดับผู้ป่วย' }, { value: 'daily', label: 'Stool / Urine / ผ่าตัด' }]} />
       )}
-      <div className="flex flex-col gap-2 mb-3">
-        <Select className="w-full" value={key} onChange={v => onPos({ ...pos, date: v })}
-          options={weekDays.map(d => {
-            const done = tab === 'io' ? SHIFTS.filter(s => hasIo(d, s)).length : ((tab === 'body' ? hasBody(d) : hasDaily(d)) ? 1 : 0);
-            return { value: d, label: `${beShort(dayjs(d))} (${dayjs(d).format('ddd')})${done ? (tab === 'io' ? ` · ลงแล้ว ${done}/3 เวร` : ' · ลงแล้ว') : ''}` };
-          })} />
-        {tab === 'io' && (
-          <Segmented block value={shift} onChange={v => onPos({ ...pos, shift: String(v) })}
-            className="shift-seg p-1!" style={{ '--shift-bg': SHIFT_COLOR[shift].bg } as React.CSSProperties}
-            options={SHIFTS.map(s => {
-              const c = SHIFT_COLOR[s];
-              const on = s === shift;
-              return {
-                value: s,
-                label: (
-                  <span className="block rounded font-semibold" style={{ color: on ? c.fg : c.ink, background: on ? 'transparent' : c.soft }}>
-                    <span className="inline-flex items-center justify-center gap-1">
-                      {on && SHIFT_ICON[s]}
-                      {hasIo(key, s) ? `${s} ✓` : s}
-                    </span>
-                  </span>
-                ),
-              };
-            })} />
-        )}
-      </div>
-
-      {/* ที่ลงไว้แล้วในใบนี้ — กดเพื่อเปิดค่ามาแก้ */}
-      <div className="mb-3 rounded-md border border-gray-200 bg-gray-50 p-2">
-        <div className="text-xs font-semibold text-gray-600 mb-1">ที่ลงไว้แล้วในใบนี้ (กดเพื่อแก้)</div>
-        {(tab === 'io' ? ioDone.length : tab === 'body' ? bodyDone.length : dailyDone.length) === 0 ? (
-          <div className="text-xs text-gray-500">ยังไม่มี{tab === 'io' ? ' I/O' : tab === 'body' ? ' Wt/Ht/Diet' : 'ข้อมูลรายวัน'}ในสัปดาห์นี้</div>
-        ) : (
-          <div className="flex flex-wrap gap-1">
-            {tab === 'io'
-              ? ioDone.map(({ d, s }) => (
-                <Button key={d + s} size="small" onClick={() => onPos({ ...pos, date: d, shift: s })}
-                  style={d === key && s === shift
-                    ? { background: SHIFT_COLOR[s].bg, color: SHIFT_COLOR[s].fg, borderColor: SHIFT_COLOR[s].bg, fontWeight: 600 }
-                    : { background: SHIFT_COLOR[s].soft, color: SHIFT_COLOR[s].ink, borderColor: SHIFT_COLOR[s].soft }}>
-                  {`${beShort(dayjs(d))} ${s}`}
-                </Button>
-              ))
-              : (tab === 'body' ? bodyDone : dailyDone).map(d => (
-                <Button key={d} size="small" type={d === key ? 'primary' : 'default'}
-                  onClick={() => onPos({ ...pos, date: d })}>{beShort(dayjs(d))}</Button>
-              ))}
+      {/* วัน/เวรมาจากช่องที่กดบนใบ — แสดงอย่างเดียว ไม่มีตัวเลือกวัน/เวรในลิ้นชัก (ผู้ใช้สับสนว่ากำลังลงช่องไหน)
+          จะลงช่องอื่น = กดช่องนั้นบนใบปรอท */}
+      {(() => {
+        const perShift = tab === 'io' || tab === 'fte';
+        const c = SHIFT_COLOR[shift];
+        const dayText = dayjs(key).toDate().toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short', year: '2-digit' });
+        return (
+          <div className="mb-3 flex items-center gap-3 rounded-lg border border-gray-200 px-3 py-2"
+            style={perShift ? { background: `${c.bg}1f`, borderLeft: `5px solid ${c.bg}` } : undefined}>
+            {perShift && (
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xl" style={{ background: c.bg, color: c.fg }}>
+                {SHIFT_ICON[shift]}
+              </span>
+            )}
+            <div className="min-w-0 leading-tight">
+              <div className="text-base font-bold">{perShift ? `เวร${shift} · ` : ''}{dayText}</div>
+              <div className="text-xs text-gray-500">
+                {perShift ? `${SHIFT_TIME[shift]} น. · ` : ''}จะลงวัน/เวรอื่น กดช่องนั้นบนใบปรอท
+              </div>
+            </div>
           </div>
-        )}
-      </div>
+        );
+      })()}
       {existing?.updated_by_name && (
         <Alert className="mb-3!" type="info" showIcon
           title={`กำลังแก้ค่าที่ลงไว้ · ล่าสุด ${existing.updated_at ? dayjs(existing.updated_at).format('DD/MM HH:mm') : ''} น. โดย ${existing.updated_by_name}`}
@@ -1416,7 +1802,13 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
         <Form form={ioForm} layout="vertical" size="middle">
           {/* แสดงรายการหลักก่อน (Oral/Parenteral · Urine/Drainage) — Blood และ "อื่น ๆ" พับไว้ กดเปิดเมื่อต้องลง
               ช่องที่พับยังอยู่ในฟอร์ม (แค่ซ่อน) ค่าเดิมจึงไม่หายตอนบันทึก */}
-          <div className="font-semibold text-sm mb-1">สารน้ำเข้า (Intake)</div>
+          {/* แยกสองกล่องตามทิศทาง: เข้า = ฟ้า · ออก = เหลืองอำพัน (กล่องเลือดข้างในยังเป็นสีแดงของมันเอง) · หัวกล่องมียอดรวมของเวรนี้ */}
+          <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/60 p-3" aria-label="สารน้ำเข้า">
+          <div className="-mx-3 -mt-3 mb-3 flex items-center gap-2 rounded-t-xl border-b border-sky-200 bg-sky-100 px-3 py-2 text-sky-800">
+            <PiArrowSquareInBold className="text-lg" aria-hidden />
+            <span className="font-bold">สารน้ำเข้า (Intake)</span>
+            <span className="ml-auto text-sm font-bold tabular-nums">{ioInTotal ? `รวม ${ioInTotal.toLocaleString()} ml` : 'ยังไม่ได้ลง'}</span>
+          </div>
           {ml('oral_ml', 'Oral fluid')}
           {ml('parenteral_ml', 'Parenteral')}
           {sheet.blood_ready !== false && <QuickBlood />}
@@ -1428,7 +1820,13 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
             <Form.Item name="intake_other2_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} /></Form.Item>
             {ml('intake_other2_ml', '')}
           </div>
-          <div className="font-semibold text-sm mt-3 mb-1">สารน้ำออก (Output)</div>
+          </section>
+          <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3" aria-label="สารน้ำออก">
+          <div className="-mx-3 -mt-3 mb-3 flex items-center gap-2 rounded-t-xl border-b border-amber-200 bg-amber-100 px-3 py-2 text-amber-800">
+            <PiArrowSquareOutBold className="text-lg" aria-hidden />
+            <span className="font-bold">สารน้ำออก (Output)</span>
+            <span className="ml-auto text-sm font-bold tabular-nums">{ioOutTotal ? `รวม ${ioOutTotal.toLocaleString()} ml` : 'ยังไม่ได้ลง'}</span>
+          </div>
           {ml('urine_ml', 'Urine')}
           {ml('drainage_ml', 'Drainage')}
           <MoreToggle open={moreOut} onToggle={() => setMoreOut(o => !o)} label="Blood loss / อื่น ๆ (Output)" summary={outSummary} />
@@ -1439,16 +1837,74 @@ function EditDrawer({ open, onClose, an, start, sheet, patient, pos, onPos, onSa
             <Form.Item name="output_other2_label" label="อื่น ๆ (ชื่อ)" className="mb-1!"><Input maxLength={60} /></Form.Item>
             {ml('output_other2_ml', '')}
           </div>
+          </section>
         </Form>
       </div>
+      {tab === 'fte' && (
+        <div>
+          {!sheet.fte ? (
+            <Alert type="error" showIcon className="mb-3!" title="โหลดข้อมูลระดับผู้ป่วยไม่สำเร็จ" description="ลองโหลดใบใหม่ หรือลงที่หน้าบันทึกประจำวันแทน" />
+          ) : !stayOk(key) ? (
+            <Alert type="warning" showIcon className="mb-3!" title="ผู้ป่วยยังไม่ได้ลงทะเบียนรับเข้าหอในวันนี้"
+              description="ลงทะเบียนที่หน้ารับผู้ป่วยก่อน ระบบ FTE จึงจะนับผู้ป่วยรายนี้ในเวรได้" />
+          ) : (
+            <Alert type="info" showIcon className="mb-3! py-1.5!" title={<span className="text-sm">ลงที่นี่ = ลงในหน้าบันทึกประจำวัน (ข้อมูลชุดเดียวกัน ใช้คิด FTE)</span>} />
+          )}
+          {curFte?.updated_at && <div className="text-xs text-gray-500 mb-2">บันทึกล่าสุด {dayjs(curFte.updated_at).format('DD/MM HH:mm')} น.</div>}
+
+          {prevFte && !curFte && fteSet?.k !== slotKey && stayOk(key) && (
+            <Button block className="mb-3!" onClick={() => setFte({ level: prevFte.severity_level_id, care: prevFte.care_level_id })}>
+              {`ใช้ค่าเดียวกับเวร${prevS}${prevD !== key ? ' (เมื่อวาน)' : ''}: ${fteText(prevFte)}`}
+            </Button>
+          )}
+
+          <div className="font-semibold text-sm mb-1">ระดับผู้ป่วย (Level)</div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 mb-4" role="radiogroup" aria-label="ระดับผู้ป่วย">
+            {(sheet.fte?.levels ?? []).map(l => {
+              const on = fteLevel === l.id;
+              const tone = LEVEL_TONE[l.id] ?? LEVEL_TONE[3];
+              return (
+                <button key={l.id} type="button" role="radio" aria-checked={on} disabled={fteBlocked}
+                  onClick={() => setFte({ level: on ? null : l.id })}
+                  className={`flex items-center gap-3 rounded-lg border border-l-4 px-3 py-2 text-left transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${tone.bar} ${on
+                    ? tone.card
+                    : 'border-gray-200 hover:bg-gray-50'}`}>
+                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base font-bold transition-colors ${on ? `${tone.solid} shadow-sm` : tone.badge}`}>{l.id}</span>
+                  <span className="min-w-0 leading-tight">
+                    <span className="block text-sm font-semibold">{l.acuity}</span>
+                    <span className="block text-xs text-gray-500">{l.name} · {l.care_hours} ชม./วัน</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="font-semibold text-sm mb-1">การดูแลด้านการหายใจ</div>
+          <div className="grid grid-cols-4 gap-1.5 mb-4" role="radiogroup" aria-label="การดูแล">
+            {(sheet.fte?.care_levels ?? []).map(c => {
+              const on = fteCare === c.id;
+              const tone = CARE_TONE(c.name);
+              return (
+                <button key={c.id} type="button" role="radio" aria-checked={on} disabled={fteBlocked}
+                  onClick={() => setFte({ care: on ? null : c.id })}
+                  className={`flex flex-col items-center justify-center gap-1 rounded-lg border px-1 py-2 text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${on
+                    ? `${tone.solid} shadow-sm` : tone.soft}`}>
+                  <span className="text-xl leading-none">{careIcon(c.name)}</span>
+                  {c.name}
+                </button>
+              );
+            })}
+          </div>
+
+          {curFte && (
+            <Button danger block type="text" loading={saving} disabled={fteBlocked} onClick={() => void clearFte()}>
+              ล้างข้อมูลเวรนี้ (ผู้ป่วยไม่ได้อยู่ในเวร / ลงผิด)
+            </Button>
+          )}
+        </div>
+      )}
       <div hidden={tab !== 'daily'}>
         <Form form={dayForm} layout="vertical" size="middle">
-          <Form.Item name="patient_type" label="ประเภทผู้ป่วย" className="mb-2!">
-            <Select allowClear options={[
-              { value: 'CI', label: 'CI — ผู้ป่วยหนัก' }, { value: 'SI', label: 'SI — ผู้ป่วยกึ่งหนัก' },
-              { value: 'MI', label: 'MI — ผู้ป่วยระดับปานกลาง' }, { value: 'CL', label: 'CL — ผู้ป่วยระยะพักฟื้น' },
-            ]} />
-          </Form.Item>
           <div className="grid grid-cols-2 gap-2">
             <Form.Item name="stool_count" label="Stool (ครั้ง)" className="mb-2!"><InputNumber min={0} max={50} className="w-full!" /></Form.Item>
             <Form.Item name="urine_count" label="Urine (ครั้ง)" className="mb-2!"><InputNumber min={0} max={50} className="w-full!" /></Form.Item>
