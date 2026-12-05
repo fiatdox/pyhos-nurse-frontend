@@ -3,7 +3,7 @@ import {
     PiPillBold, PiPaperPlaneTiltBold, PiFirstAidKitBold, PiVirusBold, PiMoneyWavyBold,
     PiIdentificationBadgeBold, PiBuildingsBold, PiForkKnifeBold, PiTagBold, PiSlidersHorizontalBold,
     PiClockCounterClockwiseBold, PiChartBarBold, PiGearSixBold, PiHospitalBold, PiUsersThreeBold,
-    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold } from 'react-icons/pi';
+    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold } from 'react-icons/pi';
 import { VscAccount, VscChecklist } from 'react-icons/vsc';
 import { GrUserAdd, GrWheelchairActive } from 'react-icons/gr';
 import { SiWikibooks } from 'react-icons/si';
@@ -192,6 +192,15 @@ export const RX_OCR_ITEM: MenuItem = {
     href: '/ipd/rx-ocr',
     label: 'ตั้งค่า OCR อ่าน HN ใบสั่งยา',
     icon: PiScanBold,
+    groups: ['admin'],
+};
+
+/** วิธีแสดงไฟล์ใบสั่งยาหลายไฟล์ (แท็บ / เรียงต่อกัน) แอดมินเท่านั้น เซิร์ฟเวอร์ตรวจสิทธิ์เองอีกชั้น */
+export const RX_FILE_VIEW_ITEM: MenuItem = {
+    key: 'admin.rx-file-view',
+    href: '/ipd/rx-file-view',
+    label: 'การแสดงไฟล์ใบสั่งยา',
+    icon: PiFilesBold,
     groups: ['admin'],
 };
 

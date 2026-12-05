@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRxFileView } from '../lib/rxFileView';
 import { Alert, Button, Empty, Segmented } from 'antd';
 import { BlockSkeleton } from '@/app/components/Skeletons';
 import { PiClockCounterClockwiseBold } from 'react-icons/pi';
@@ -43,6 +44,7 @@ interface Props {
   ตราประทับ "สแกน" / "NG Tube" อยู่ในไฟล์แล้วตั้งแต่หอกดส่ง (lib/rxStamp · ชื่อไฟล์ลงท้าย .stamped.jpg)
   ใบเก่าที่ส่งก่อนมีการประทับตอนส่ง ตัวดูไฟล์วาดตราลงบนเนื้อเอกสารให้ตอนแสดง (ไม่ใช่กล่องลอยทับกล่องดูไฟล์)
   PDF ถูกวาดเป็นภาพทีละหน้า ซูม หมุน และพิมพ์ได้เหมือนภาพ
+  ใบที่มีหลายไฟล์แสดงได้สองแบบตามค่าตั้งระบบ (lib/rxFileView): แท็บทีละไฟล์ หรือเรียงต่อกันทุกไฟล์
 */
 
 const authHeaders = (): Record<string, string> => {
@@ -50,10 +52,36 @@ const authHeaders = (): Record<string, string> => {
     return token ? { Authorization: `Bearer ${token}` } : {};
 };
 
+/** ผลการเปิดไฟล์หนึ่งไฟล์: ภาพที่ประทับตราแล้วหน้าละหนึ่ง · เปิดไม่ได้ · ถูกลบตามกำหนด */
+type Doc = { urls: string[] } | { err: string } | { gone: string };
+
+const NO_DOCS: Record<string, Doc> = {};
+
+/* ไฟล์หนึ่งไฟล์ระบุด้วยใบ + เลขไฟล์ เปิดใบอื่นแล้วกลับมาใบเดิม จะไม่หยิบภาพที่คืนหน่วยความจำไปแล้วมาแสดง */
+const fileKey = (orderId: string, f: RxFile) => `${orderId}:${f.rx_file_id}`;
+
 export default function RxFileViewer({ orderId, files, className = '', retentionDays, tubeFeed }: Props) {
-    const [idx, setIdx] = useState(0);
-    const [zoom, setZoom] = useState(1);
-    const [rotate, setRotate] = useState(0);
+    /* แท็บทีละไฟล์ หรือเรียงต่อกันทุกไฟล์ — แอดมินเลือกที่หน้า "การแสดงไฟล์ใบสั่งยา" */
+    const mode = useRxFileView();
+
+    /*
+      ชุดไฟล์ที่กำลังดู เปลี่ยนใบ = เปลี่ยนชุด ทุกอย่างของชุดเดิม (หน้าที่เลือก ซูม หมุน ภาพที่โหลดไว้) ใช้ไม่ได้อีก
+      เทียบกับชุดตอนวาด แทนการล้างค่าใน effect หลังเปลี่ยนใบ จึงไม่มีเฟรมที่ภาพของใบก่อนโผล่บนใบใหม่
+    */
+    const setKey = `${orderId}|${files.map(f => f.rx_file_id).join(',')}`;
+    const [viewState, setViewState] = useState({ key: '', idx: 0, zoom: 1, rotate: 0 });
+    const view = viewState.key === setKey ? viewState : { key: setKey, idx: 0, zoom: 1, rotate: 0 };
+    const patchView = (p: Partial<typeof view>) => setViewState({ ...view, ...p });
+    const { idx, zoom, rotate } = view;
+
+    const [docState, setDocState] = useState<{ key: string; map: Record<string, Doc> }>({ key: '', map: {} });
+    /* ต้องเป็นค่าเดิมทุกรอบที่วาด ไม่ใช่ {} ใหม่ ไม่งั้นตัวโหลดด้านล่างยกเลิกแล้วเริ่มใหม่ทุกครั้งที่จอวาดซ้ำ */
+    const docs = docState.key === setKey ? docState.map : NO_DOCS;
+    const putDoc = (k: string, d: Doc | null) => setDocState(prev => {
+        const map = { ...(prev.key === setKey ? prev.map : {}) };
+        if (d) map[k] = d; else delete map[k];
+        return { key: setKey, map };
+    });
 
     /*
       ไฟล์สแกนต้องดึงด้วย fetch แล้วแปลงเป็น object URL ไม่ใช่ชี้ src ไปที่ API ตรง ๆ
@@ -61,75 +89,79 @@ export default function RxFileViewer({ orderId, files, className = '', retention
       ทางที่ง่ายกว่าคือให้ปลายทางรับ token จาก cookie แต่นั่นเท่ากับเปิดให้หน้าเว็บอื่น
       ฝัง <img> ชี้มาที่ไฟล์ผู้ป่วยแล้วได้ภาพไปเลย เพราะเบราว์เซอร์แนบ cookie ไปเองทุกครั้ง
     */
-    /* ภาพที่ประทับตราแล้ว หน้าละหนึ่ง (ไฟล์ภาพมีหน้าเดียว PDF มีได้หลายหน้า) */
-    const [pages, setPages] = useState<string[]>([]);
-    const src = pages[0] ?? '';
-    const [err, setErr] = useState('');
-    /* ไฟล์ถูกลบตามกำหนด แยกจากข้อผิดพลาด เพราะไม่ใช่ความผิดพลาด และ "ลองอีกครั้ง" ไม่ช่วยอะไร */
-    const [gone, setGone] = useState('');
-    const [loading, setLoading] = useState(false);
-    const blobRef = useRef<string[]>([]);
-    /* นับลำดับคำขอ กันภาพของหน้าที่กดไว้ก่อนมาถึงช้ากว่าแล้วทับหน้าที่กำลังดูอยู่ */
-    const reqRef = useRef(0);
-
-    /* คืนหน่วยความจำของ object URL ภาพสแกนใบละ ~200KB ถ้าไม่คืนจะค้างสะสมทั้งเวร */
-    const release = useCallback(() => {
-        for (const u of blobRef.current) URL.revokeObjectURL(u);
-        blobRef.current = [];
-    }, []);
-
-    const load = useCallback(async (file?: RxFile) => {
-        const my = ++reqRef.current;
-        release();
-        setPages([]);
-        setErr('');
-        setGone('');
-        if (!file) return;
+    const fetchDoc = useCallback(async (file: RxFile, isStale: () => boolean): Promise<Doc> => {
         /* รู้อยู่แล้วว่าไฟล์ถูกลบ ไม่ต้องยิงไปถามให้เสียเวลา */
-        if (file.purged_at) { setGone(purgedMessage(file.purged_at, retentionDays)); return; }
-        setLoading(true);
+        if (file.purged_at) return { gone: purgedMessage(file.purged_at, retentionDays) };
         try {
             const res = await fetch(`/api/v1/rx/orders/${orderId}/files/${file.rx_file_id}`,
                 { headers: authHeaders() });
             /* ถูกลบระหว่างที่หน้าจอเปิดค้างไว้ เซิร์ฟเวอร์ตอบ 410 พร้อมข้อความที่บอกวันที่ลบ */
             if (res.status === 410) {
                 const j = await res.json().catch(() => null) as { message?: string } | null;
-                if (my === reqRef.current) setGone(j?.message ?? purgedMessage(null, retentionDays));
-                return;
+                return { gone: j?.message ?? purgedMessage(null, retentionDays) };
             }
             if (!res.ok) {
-                throw new Error(res.status === 401
-                    ? 'หมดเวลาเข้าใช้งาน กรุณาเข้าระบบใหม่'
-                    : `เปิดไฟล์ไม่สำเร็จ (${res.status})`);
+                return {
+                    err: res.status === 401
+                        ? 'หมดเวลาเข้าใช้งาน กรุณาเข้าระบบใหม่'
+                        : `เปิดไฟล์ไม่สำเร็จ (${res.status})`,
+                };
             }
             /* ไฟล์ที่ประทับตราแล้วตอนส่ง ไม่วาดซ้ำ (lines ว่าง) */
             const urls = await stampedPages(await res.blob(), file.mime_type === 'application/pdf',
-                isStampedName(file.original_name) ? [] : stampLines(tubeFeed), () => my !== reqRef.current);
-            /* มีคำขอใหม่แซงมาแล้ว ทิ้งของรอบนี้ทันที ไม่งั้นหน่วยความจำรั่วเงียบ ๆ */
-            if (my !== reqRef.current) { for (const u of urls) URL.revokeObjectURL(u); return; }
-            if (urls.length === 0) throw new Error('เปิดไฟล์ไม่สำเร็จ (ไม่มีหน้าเอกสาร)');
-            blobRef.current = urls;
-            setPages(urls);
+                isStampedName(file.original_name) ? [] : stampLines(tubeFeed), isStale);
+            if (urls.length === 0) return { err: 'เปิดไฟล์ไม่สำเร็จ (ไม่มีหน้าเอกสาร)' };
+            return { urls };
         } catch (e) {
-            if (my === reqRef.current) setErr(e instanceof Error ? e.message : 'เปิดไฟล์ไม่สำเร็จ');
-        } finally {
-            if (my === reqRef.current) setLoading(false);
+            return { err: e instanceof Error ? e.message : 'เปิดไฟล์ไม่สำเร็จ' };
         }
-    }, [orderId, release, retentionDays, tubeFeed]);
+    }, [orderId, retentionDays, tubeFeed]);
 
-    /* เปลี่ยนใบหรือได้รายการไฟล์มาแล้ว ให้เปิดหน้าแรกทันที ไม่ต้องรอให้กดอะไรอีก */
+    /*
+      object URL ของชุดที่กำลังดู ภาพสแกนใบละ ~200KB ถ้าไม่คืนจะค้างสะสมทั้งเวร
+      คืนทั้งชุดเมื่อเปลี่ยนใบหรือปิดตัวดูไฟล์
+    */
+    const urlsRef = useRef<string[]>([]);
+    useEffect(() => () => {
+        for (const u of urlsRef.current) URL.revokeObjectURL(u);
+        urlsRef.current = [];
+    }, [setKey]);
+
+    /*
+      โหลดทีละไฟล์: แบบแท็บโหลดเฉพาะไฟล์ที่เลือก · แบบเรียงต่อกันโหลดไล่ไปทีละไฟล์จนครบ
+      ไล่ทีละไฟล์ไม่ยิงพร้อมกัน เพราะการวาด PDF กินเครื่องมาก ไฟล์แรกจึงขึ้นเร็วที่สุด ไฟล์ถัดไปตามมา
+      เปลี่ยนใบหรือเปลี่ยนแท็บระหว่างโหลด ผลที่มาช้าถูกทิ้งและคืนหน่วยความจำทันที
+    */
     useEffect(() => {
-        setIdx(0);
-        setZoom(1);
-        setRotate(0);
-        void load(files[0]);
-        return release;
-    }, [orderId, files, load, release]);
+        if (!mode) return;
+        const targets = mode === 'stack' ? files : (files[idx] ? [files[idx]] : []);
+        const next = targets.find(f => !(fileKey(orderId, f) in docs));
+        if (!next) return;
+        const k = fileKey(orderId, next);
+        let cancelled = false;
+        void fetchDoc(next, () => cancelled).then(d => {
+            if (cancelled) {
+                if ('urls' in d) for (const u of d.urls) URL.revokeObjectURL(u);
+                return;
+            }
+            if ('urls' in d) urlsRef.current.push(...d.urls);
+            setDocState(prev => ({ key: setKey, map: { ...(prev.key === setKey ? prev.map : {}), [k]: d } }));
+        });
+        return () => { cancelled = true; };
+    }, [mode, files, idx, orderId, docs, fetchDoc, setKey]);
 
     const current = files[idx];
+    /* ไฟล์ที่ต้องแสดงตอนนี้ แบบแท็บ = ไฟล์ที่เลือก · แบบเรียงต่อกัน = ทุกไฟล์ */
+    const shown = mode === 'stack' ? files : (current ? [current] : []);
+    /* หน้าที่พร้อมพิมพ์ เรียงตามลำดับไฟล์ */
+    const printable = shown.flatMap(f => {
+        const d = docs[fileKey(orderId, f)];
+        return d && 'urls' in d ? d.urls : [];
+    });
 
     /**
-     * พิมพ์เอกสารที่กำลังดูอยู่ (ทุกหน้า หน้าละแผ่น) — ตราประทับอยู่ในภาพแล้ว ไม่ต้องวาดเพิ่ม
+     * พิมพ์เอกสารที่กำลังดูอยู่ (แบบแท็บ = ไฟล์ที่เลือก · แบบเรียงต่อกัน = ทุกไฟล์ที่เปิดได้) หน้าละแผ่น
+     * ตราประทับอยู่ในภาพแล้ว ไม่ต้องวาดเพิ่ม
      *
      * ใช้ iframe ซ่อนไว้ ไม่เปิดหน้าต่างใหม่ เพราะตัวกันป๊อปอัปของเบราว์เซอร์
      * จะบล็อกหน้าต่างที่เปิดจากปุ่มเงียบ ๆ แล้วคนกดจะคิดว่าเครื่องพิมพ์เสีย
@@ -140,8 +172,8 @@ export default function RxFileViewer({ orderId, files, className = '', retention
      * พิมพ์ตามมุมที่หมุนไว้ แต่ไม่พิมพ์ตามระดับซูม
      * ซูมมีไว้ดูรายละเอียดบนจอ ส่วนกระดาษมีขนาดตายตัวอยู่แล้ว ย่อให้พอดีหน้าเสมอ
      */
-    const printPages = useCallback(() => {
-        if (pages.length === 0) return;
+    const printPages = () => {
+        if (printable.length === 0) return;
 
         const frame = document.createElement('iframe');
         frame.setAttribute('aria-hidden', 'true');
@@ -166,16 +198,16 @@ export default function RxFileViewer({ orderId, files, className = '', retention
             }
         `;
         doc.head.appendChild(style);
-        doc.title = current?.original_name || 'ใบสั่งยา';
+        doc.title = (mode === 'stack' ? '' : current?.original_name) || 'ใบสั่งยา';
 
-        let left = pages.length;
+        let left = printable.length;
         const go = () => {
             frame.contentWindow?.focus();
             frame.contentWindow?.print();
             /* รอให้กล่องพิมพ์อ่านเนื้อหาเสร็จก่อนค่อยถอด iframe ทิ้ง ถอดเร็วไปจะได้หน้าว่าง */
             setTimeout(() => frame.remove(), 2000);
         };
-        for (const url of pages) {
+        for (const url of printable) {
             const box = doc.createElement('div');
             box.className = 'pg';
             const img = doc.createElement('img');
@@ -186,92 +218,139 @@ export default function RxFileViewer({ orderId, files, className = '', retention
             box.appendChild(img);
             doc.body.appendChild(box);
         }
-    }, [pages, rotate, current]);
+    };
+
+    /* แบบเรียงต่อกัน: ปุ่มกระโดดไปที่ไฟล์ แทนแท็บ */
+    const sectionRefs = useRef<Record<number, HTMLElement | null>>({});
+    const jumpTo = (i: number) => sectionRefs.current[i]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    /* เนื้อหาของไฟล์หนึ่งไฟล์ ใช้ทั้งสองแบบ */
+    const renderDoc = (f: RxFile, fill: boolean) => {
+        const d = docs[fileKey(orderId, f)];
+        const box = fill ? 'h-full' : 'min-h-64';
+        if (d && 'gone' in d) {
+            return (
+                <div className={`${box} grid place-items-center p-4`}>
+                    <Empty
+                        image={<PiClockCounterClockwiseBold className="text-5xl text-gray-500 mx-auto" />}
+                        styles={{ image: { height: 56 } }}
+                        description={
+                            <div className="max-w-sm">
+                                <div className="font-semibold">{d.gone}</div>
+                                <div className="text-xs text-gray-500 mt-1">
+                                    ข้อมูลใบ ชื่อผู้ป่วย สถานะ และประวัติการดำเนินการยังอยู่ครบ
+                                </div>
+                            </div>
+                        }
+                    />
+                </div>
+            );
+        }
+        /* ยังไม่มีผล = กำลังโหลด หรือรอคิวโหลดต่อจากไฟล์ก่อนหน้า */
+        if (!d) return <div className={`${fill ? 'h-full' : 'h-96'} p-4`}><BlockSkeleton /></div>;
+        if ('err' in d) {
+            return (
+                <div className={`${box} grid place-items-center p-4`}>
+                    <Alert
+                        type="error" showIcon className="max-w-md"
+                        title="เปิดไฟล์ไม่สำเร็จ" description={d.err}
+                        action={<Button size="small" onClick={() => putDoc(fileKey(orderId, f), null)}>ลองอีกครั้ง</Button>}
+                    />
+                </div>
+            );
+        }
+        /* ทุกหน้าเป็นภาพที่ประทับตราแล้ว (PDF หลายหน้าเรียงลงมา) ซูม/หมุนได้ทั้งภาพและ PDF */
+        return (
+            /*
+              ซูมด้วยความกว้าง ไม่ใช่ transform: scale เพราะ scale ไม่เปลี่ยนพื้นที่ที่ภาพกินจริง
+              หลายหน้าเรียงกันแล้วซูมเข้าหน้าจะทับกัน ซูมออกจะเหลือช่องว่างเท่าเดิม
+              ซูมเกินความกว้างช่องแล้วชิดซ้าย ไม่งั้นด้านซ้ายที่ล้นออกไปเลื่อนไปดูไม่ได้
+            */
+            <div className={`flex flex-col gap-4 ${zoom > 1 ? 'items-start' : 'items-center'} ${fill ? 'min-h-full justify-center' : ''}`}>
+                {d.urls.map((url, i) => (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img
+                        key={url}
+                        src={url}
+                        alt={`ใบสั่งยา ไฟล์ ${f.file_no}${d.urls.length > 1 ? ` หน้า ${i + 1}` : ''} (ประทับตรา ${stampLines(tubeFeed).join(' ')})`}
+                        style={{
+                            width: `${zoom * 100}%`,
+                            maxWidth: 'none',
+                            transform: `rotate(${rotate}deg)`,
+                            transformOrigin: 'center',
+                            transition: 'transform .15s, width .15s',
+                        }}
+                        className="shrink-0 bg-white shadow"
+                    />
+                ))}
+            </div>
+        );
+    };
 
     return (
         <div className={`flex flex-col bg-slate-100 dark:bg-[#1f1f1f] ${className}`}>
             <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-gray-200">
-                {files.length > 1 && (
+                {mode === 'tabs' && files.length > 1 && (
                     <Segmented
                         size="small"
                         value={idx}
-                        onChange={v => {
-                            setIdx(Number(v)); setZoom(1); setRotate(0);
-                            void load(files[Number(v)]);
-                        }}
+                        onChange={v => patchView({ idx: Number(v), zoom: 1, rotate: 0 })}
                         options={files.map((f, i) => ({ label: `หน้า ${f.file_no}`, value: i }))}
                     />
                 )}
+                {mode === 'stack' && files.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-xs text-gray-500 mr-1">{files.length} ไฟล์ เรียงต่อกัน · ไปที่</span>
+                        {files.map((f, i) => (
+                            <Button key={f.rx_file_id} size="small" onClick={() => jumpTo(i)}>หน้า {f.file_no}</Button>
+                        ))}
+                    </div>
+                )}
                 <div className="ml-auto flex items-center gap-1">
-                    <Button size="small" icon={<PiMagnifyingGlassMinusBold />}
-                        onClick={() => setZoom(z => Math.max(0.4, z - 0.25))} />
+                    <Button size="small" icon={<PiMagnifyingGlassMinusBold />} aria-label="ย่อ"
+                        onClick={() => patchView({ zoom: Math.max(0.4, zoom - 0.25) })} />
                     <span className="text-xs w-12 text-center">{Math.round(zoom * 100)}%</span>
-                    <Button size="small" icon={<PiMagnifyingGlassPlusBold />}
-                        onClick={() => setZoom(z => Math.min(4, z + 0.25))} />
-                    <Button size="small" icon={<PiArrowClockwiseBold />}
-                        onClick={() => setRotate(r => (r + 90) % 360)} />
+                    <Button size="small" icon={<PiMagnifyingGlassPlusBold />} aria-label="ขยาย"
+                        onClick={() => patchView({ zoom: Math.min(4, zoom + 0.25) })} />
+                    <Button size="small" icon={<PiArrowClockwiseBold />} aria-label="หมุน"
+                        onClick={() => patchView({ rotate: (rotate + 90) % 360 })} />
                     {/* พิมพ์ได้ทั้งภาพและ PDF (PDF ถูกวาดเป็นภาพพร้อมตราแล้ว ไม่ได้ใช้ตัวอ่าน PDF ของเบราว์เซอร์) */}
-                    {src && !err && !gone && (
+                    {printable.length > 0 && (
                         <Button size="small" icon={<PiPrinterBold />} onClick={printPages}>
-                            พิมพ์
+                            {mode === 'stack' && files.length > 1 ? 'พิมพ์ทั้งหมด' : 'พิมพ์'}
                         </Button>
                     )}
                 </div>
             </div>
 
             <div className="relative flex-1 min-h-0 flex flex-col">
-            <div className="flex-1 overflow-auto p-3">
-                {/*
-                  ยังไม่มีภาพและยังไม่มีข้อผิดพลาด = กำลังจะโหลด ต้องนับเป็นช่วงรอด้วย
-                  เพราะ React วาดรอบแรกก่อน effect จะได้ทำงาน ถ้าดูแค่ค่า loading
-                  จะมีหนึ่งเฟรมที่ src ยังว่างแล้ว <img src=""> ทำให้เบราว์เซอร์
-                  ไปโหลดที่อยู่ของหน้าปัจจุบันซ้ำมาเป็นรูป
-                */}
-                {gone ? (
-                    <div className="h-full grid place-items-center p-4">
-                        <Empty
-                            image={<PiClockCounterClockwiseBold className="text-5xl text-gray-500 mx-auto" />}
-                            styles={{ image: { height: 56 } }}
-                            description={
-                                <div className="max-w-sm">
-                                    <div className="font-semibold">{gone}</div>
-                                    <div className="text-xs text-gray-500 mt-1">
-                                        ข้อมูลใบ ชื่อผู้ป่วย สถานะ และประวัติการดำเนินการยังอยู่ครบ
-                                    </div>
-                                </div>
-                            }
-                        />
-                    </div>
-                ) : !current || loading || (!src && !err) ? (
-                    <div className="h-full p-4"><BlockSkeleton /></div>
-                ) : err ? (
-                    <div className="h-full grid place-items-center p-4">
-                        <Alert
-                            type="error" showIcon className="max-w-md"
-                            title="เปิดไฟล์ไม่สำเร็จ" description={err}
-                            action={<Button size="small" onClick={() => void load(current)}>ลองอีกครั้ง</Button>}
-                        />
-                    </div>
-                ) : (
-                    /* ทุกหน้าเป็นภาพที่ประทับตราแล้ว (PDF หลายหน้าเรียงลงมา) ซูม/หมุนได้ทั้งภาพและ PDF */
-                    <div className="flex flex-col items-center gap-4 min-h-full justify-center">
-                        {pages.map((url, i) => (
-                            /* eslint-disable-next-line @next/next/no-img-element */
-                            <img
-                                key={url}
-                                src={url}
-                                alt={`ใบสั่งยา ไฟล์ ${current.file_no}${pages.length > 1 ? ` หน้า ${i + 1}` : ''} (ประทับตรา ${stampLines(tubeFeed).join(' ')})`}
-                                style={{
-                                    transform: `scale(${zoom}) rotate(${rotate}deg)`,
-                                    transformOrigin: 'center',
-                                    transition: 'transform .15s',
-                                }}
-                                className="max-w-full bg-white shadow"
-                            />
-                        ))}
-                    </div>
-                )}
-            </div>
+                <div className="flex-1 overflow-auto p-3">
+                    {/* ยังไม่รู้ว่าจะแสดงแบบไหน (ช่วงสั้น ๆ ตอนเปิดหน้าครั้งแรก) หรือยังไม่มีไฟล์ */}
+                    {!mode || shown.length === 0 ? (
+                        <div className="h-full p-4"><BlockSkeleton /></div>
+                    ) : mode === 'tabs' ? (
+                        renderDoc(shown[0], true)
+                    ) : (
+                        <div className="flex flex-col gap-6">
+                            {files.map((f, i) => (
+                                <section
+                                    key={f.rx_file_id}
+                                    ref={el => { sectionRefs.current[i] = el; }}
+                                    className="scroll-mt-2"
+                                >
+                                    {files.length > 1 && (
+                                        <div className="flex items-center gap-2 mb-2 text-xs text-gray-500">
+                                            <span className="font-semibold text-gray-700 dark:text-gray-300">หน้า {f.file_no}</span>
+                                            <span className="truncate">{f.original_name}</span>
+                                            <span className="flex-1 border-t border-dashed border-gray-300" />
+                                        </div>
+                                    )}
+                                    {renderDoc(f, false)}
+                                </section>
+                            ))}
+                        </div>
+                    )}
+                </div>
             </div>
         </div>
     );

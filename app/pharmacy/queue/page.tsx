@@ -18,7 +18,7 @@ import {
     PiWarningBold, PiSpeakerHighBold, PiSpeakerSlashBold, PiBroadcastBold, PiPlugsBold,
     PiClockCountdownBold, PiPackageBold, PiMagnifyingGlassBold, PiSquaresFourBold, PiRowsBold,
     PiQuestionBold, PiShieldCheckBold,
-    PiClockBold, PiPencilSimpleBold, PiArrowsLeftRightBold,
+    PiClockBold, PiPencilSimpleBold, PiArrowsLeftRightBold, PiFileImageBold, PiFilesBold,
 } from 'react-icons/pi';
 import { getUserProfile } from '../../lib/auth';
 import { usePharmacy } from '../PharmacyShell';
@@ -35,6 +35,7 @@ import { RxDay, byTime } from '../../lib/rxDate';
 import RxBoard, { BoardCard, type BoardColumn } from '../../components/RxBoard';
 import { REJECT_CATEGORIES_API, type RejectCategory } from '../../lib/rxReject';
 import RejectReason from '../../components/RxRejectReason';
+import { useStoredChoice } from '../../lib/useStoredChoice';
 import { PICKUP_SLOT_COUNT, PickupButton, PickupSlotTag, SLOT_FORMAT, defaultPickupSlot, pickupSlotOptions } from '../../lib/rxPickupSlot';
 
 dayjs.extend(buddhistEra);
@@ -107,7 +108,29 @@ interface RxDetail {
     allergies?: RxAllergy[];
     /** true = ถาม HIS ไม่ได้ (ไม่ใช่ "ไม่มีประวัติแพ้") */
     allergy_error?: boolean;
+    /** true = โหลดรายละเอียดใบไม่สำเร็จ/เกินเวลา (ฝั่งหน้าจอ) — ยังไม่รู้ประวัติแพ้ยา */
+    load_error?: boolean;
 }
+
+/**
+ * จำนวนไฟล์ของใบ — ต้องเห็นชัดตั้งแต่แวบแรก เพราะใบหลายหน้าคือใบที่เสี่ยงจัดยาไม่ครบ
+ * 1 ไฟล์ = ป้ายฟ้าอ่อน, ตั้งแต่ 2 ไฟล์ = ป้ายบานเย็นทึบตัวหนา + ไอคอนหลายแผ่น ให้ต่างกันทั้งสีและรูปร่าง
+ * ใช้บานเย็นเพราะสีอื่นในหน้านี้มีความหมายแล้ว (แดง STAT/ส่งกลับ · ส้มกลับบ้าน · เขียวปกติ · ม่วงคีย์แล้ว · ฟ้ารับแล้ว)
+ */
+const FileCountBadge = ({ n, compact }: { n: number; compact?: boolean }) => {
+    const many = n >= 2;
+    const Icon = many ? PiFilesBold : PiFileImageBold;
+    return (
+        <span
+            className={`inline-flex items-center gap-1 rounded-full border tabular-nums leading-none whitespace-nowrap ${compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-0.75 text-xs'} ${many
+                ? 'border-fuchsia-600 bg-fuchsia-600 font-bold text-white'
+                : 'border-sky-300 bg-sky-100 font-semibold text-sky-800'}`}
+            aria-label={`${n} ไฟล์`}
+        >
+            <Icon className="shrink-0" aria-hidden />{n} ไฟล์
+        </span>
+    );
+};
 
 interface RxAllergy { agent: string; symptom: string | null; seriousness: string | null; note: string | null; report_date: string | null }
 
@@ -116,12 +139,20 @@ interface RxAllergy { agent: string; symptom: string | null; seriousness: string
  * แยกสามสถานะให้ชัด: กำลังตรวจ · ถาม HIS ไม่ได้ (เตือนให้ไปดูใน HIS เอง) · ไม่มีประวัติ · มีประวัติ
  * "ตรวจไม่ได้" ต้องไม่ดูเหมือน "ไม่มีประวัติ" ไม่งั้นจะเข้าใจว่าไม่แพ้แล้วจ่ายยาที่แพ้
  */
-const AllergyPanel = ({ detail, hn }: { detail: RxDetail | null; hn: string | null }) => {
+const AllergyPanel = ({ detail, hn, onRetry }: { detail: RxDetail | null; hn: string | null; onRetry: () => void }) => {
     if (!hn) return (
         <div className="text-xs text-gray-500">ไม่มี HN · ตรวจประวัติแพ้ยาไม่ได้</div>
     );
     if (!detail) return (
         <div className="text-xs text-gray-500 flex items-center gap-1.5"><Spin size="small" /> กำลังตรวจประวัติแพ้ยา…</div>
+    );
+    /* เดิมโหลดไม่สำเร็จแล้วหมุนค้างตลอดไป ดูเหมือน "ช้า" ทั้งที่จริงพังไปแล้ว — ต้องบอกและให้ลองใหม่ได้ */
+    if (detail.load_error) return (
+        <div className="rounded-md border border-red-300 bg-red-50 p-2 text-sm text-red-600 font-semibold flex flex-wrap items-center gap-1.5">
+            <PiWarningBold className="text-lg shrink-0" />
+            <span>โหลดประวัติแพ้ยาไม่สำเร็จ — ตรวจใน HIS ก่อนจัดยา</span>
+            <Button size="small" onClick={onRetry}>ลองใหม่</Button>
+        </div>
     );
     if (detail.allergy_error) return (
         <div className="rounded-md border border-red-300 bg-red-50 p-2 text-sm text-red-600 font-semibold flex gap-1.5">
@@ -313,7 +344,7 @@ export default function PharmacyQueuePage() {
     const [custom, setCustom] = useState<[Dayjs, Dayjs] | null>(null);
     const [statusView, setStatusView] = useState<StatusView>('ค้างอยู่');
     /** กรองตามระดับความเร่งด่วน 'all' = ทุกระดับ */
-    const [priorityView, setPriorityView] = useState<'all' | RxPriority>('all');
+    const [priorityPick, setPriorityPick] = useState<'all' | RxPriority>('all');
     /* จำนวนใบใหม่ที่เข้ามาระหว่างที่กำลังดูย้อนหลัง ไม่ดึงมาทับหน้าจอเอง */
     const [missed, setMissed] = useState(0);
 
@@ -324,8 +355,8 @@ export default function PharmacyQueuePage() {
     const [hnInput, setHnInput] = useState('');
     const [hn, setHn] = useState('');
 
-    /** ตาราง = ไล่ทีละแถว · กระดาน = เห็นว่างานกองอยู่ขั้นไหน */
-    const [view, setView] = useState<'table' | 'board'>('table');
+    /** ตาราง = ไล่ทีละแถว · กระดาน = เห็นว่างานกองอยู่ขั้นไหน (จำไว้ที่เครื่อง) */
+    const [view, setView] = useStoredChoice<'table' | 'board'>(VIEW_KEY, 'table', ['table', 'board']);
 
     const isToday = date.isSame(dayjs(), 'day');
     /*
@@ -382,7 +413,8 @@ export default function PharmacyQueuePage() {
       ถ้าต้องกดเปิดเองทุกครั้งที่เปิดจอ วันที่ลืมกดคือวันที่ใบด่วนค้างอยู่เงียบ ๆ
       ปิดได้และจำค่าไว้ที่เครื่อง สำหรับเครื่องที่ไม่ควรมีเสียง
     */
-    const [sound, setSound] = useState(true);
+    const [soundPref, setSoundPref] = useStoredChoice<'on' | 'off'>(SOUND_KEY, 'on', ['on', 'off']);
+    const sound = soundPref === 'on';
     /*
       เบราว์เซอร์ยังห้ามเล่นเสียงจนกว่าจะมีคนแตะหน้าจอก่อนหนึ่งครั้ง
       จึงต้องแยก "ผู้ใช้เปิดเสียงไว้" ออกจาก "เสียงเล่นได้จริงแล้ว"
@@ -395,11 +427,6 @@ export default function PharmacyQueuePage() {
         const ok = await beeper.current.unlock();
         setAudioReady(ok);
         return ok;
-    }, []);
-
-    useEffect(() => {
-        try { if (localStorage.getItem(SOUND_KEY) === 'off') setSound(false); } catch { /* โหมดส่วนตัว */ }
-        try { if (localStorage.getItem(VIEW_KEY) === 'board') setView('board'); } catch { /* โหมดส่วนตัว */ }
     }, []);
 
     /*
@@ -447,13 +474,14 @@ export default function PharmacyQueuePage() {
         }
     }, [wards, priorities, hn, range, live, router, setPending]);
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ดึงคิวใหม่เมื่อเปลี่ยนตัวกรอง (setLoading เป็นส่วนของการโหลด)
     useEffect(() => { fetchRows(); }, [fetchRows]);
 
     /*
-      เครื่องถูกตั้งให้รับเฉพาะบางระดับแล้ว ตัวกรองชั่วคราวในหน้าต้องคืนค่า
+      เครื่องถูกตั้งให้รับเฉพาะบางระดับแล้ว ตัวกรองชั่วคราวในหน้าต้องไม่มีผล
       ไม่งั้นค่าที่เลือกค้างไว้ก่อนหน้าจะกรองซ้อนอีกชั้นโดยที่ตัวกรองนั้นถูกซ่อนไปแล้ว
     */
-    useEffect(() => { if (priorities.length > 0) setPriorityView('all'); }, [priorities]);
+    const priorityView: 'all' | RxPriority = priorities.length > 0 ? 'all' : priorityPick;
 
     /*
       การเรียงของตาราง null = ใช้ลำดับคิวจากเซิร์ฟเวอร์ (ยังไม่ปิดงานก่อน แล้วด่วน แล้วเก่าก่อน)
@@ -462,18 +490,40 @@ export default function PharmacyQueuePage() {
     const [timeSort, setTimeSort] = useState<SortOrder>(null);
 
     /* ค้น HN แล้วผลลัพธ์ข้ามเดือน ลำดับคิวไม่มีความหมายอีกต่อไป เรียงใหม่สุดขึ้นก่อนให้เลย */
-    useEffect(() => { setTimeSort(hn ? 'descend' : null); }, [hn]);
+    const searchHn = (v: string) => {
+        setHn(v);
+        setTimeSort(v ? 'descend' : null);
+    };
 
     /* ประกาศไว้เหนือตัวแจ้งเตือน เพราะกล่องเตือนมีปุ่มเปิดดูที่เรียกตัวนี้ */
+    /*
+      เลขคำขอล่าสุด: กดเปิดใบ A แล้วรีบกดใบ B คำตอบของ A อาจมาถึงทีหลัง
+      ถ้าไม่ทิ้ง จะเอาประวัติแพ้ยาของ A ไปแสดงบนใบ B — อันตรายกว่าช้า
+    */
+    const openSeq = useRef(0);
+    const openedId = useRef<string | null>(null);
     const openOrder = useCallback(async (r: RxOrder) => {
-        setOpen(r); setFiles([]); setEvents([]); setDetail(null);
+        const seq = ++openSeq.current;
+        const same = openedId.current === r.rx_order_id;
+        openedId.current = r.rx_order_id;
+        setOpen(r);
+        /* โหลดซ้ำใบเดิม (มีสัญญาณจากอีกเครื่อง) ไม่ล้างของเดิม จะได้ไม่กะพริบกลับเป็น "กำลังตรวจ…" */
+        if (!same) { setFiles([]); setEvents([]); setDetail(null); }
         try {
-            const res = await axios.get(`/api/v1/rx/orders/${r.rx_order_id}`, { headers: authHeaders() });
+            const res = await axios.get(`/api/v1/rx/orders/${r.rx_order_id}`, { headers: authHeaders(), timeout: 15000 });
+            if (seq !== openSeq.current) return;
             setFiles(res.data?.data?.files ?? []);
             setEvents(res.data?.data?.events ?? []);
-            setDetail(res.data?.data ?? null);
-        } catch { message.error('เปิดรายละเอียดไม่สำเร็จ'); }
+            setDetail(res.data?.data ?? { load_error: true } as RxDetail);
+        } catch {
+            if (seq !== openSeq.current) return;
+            message.error('เปิดรายละเอียดไม่สำเร็จ');
+            /* ไม่ทิ้งเป็น null — null คือ "กำลังตรวจ" แผงจะหมุนค้างตลอดไป */
+            setDetail(d => (same && d && !d.load_error ? d : { load_error: true } as RxDetail));
+        }
     }, [message]);
+    /* ปิดใบแล้ว เปิดใบเดิมอีกครั้งต้องเริ่มจาก "กำลังตรวจ…" ไม่ใช่ค่าค้างจากรอบก่อน */
+    useEffect(() => { if (!open) openedId.current = null; }, [open]);
 
     /** ดึงเฉพาะประวัติใหม่ ไม่โหลดไฟล์ซ้ำ ภาพที่เปิดค้างอยู่จะได้ไม่กระพริบ */
     const reloadEvents = useCallback(async (id: string) => {
@@ -929,13 +979,13 @@ export default function PharmacyQueuePage() {
             ),
         },
         {
-            title: '', key: 'go', width: 118, fixed: 'right',
+            title: '', key: 'go', width: 150, fixed: 'right',
             render: (_, r) => (
                 <Button
                     type={r.status === 'submitted' ? 'primary' : 'default'}
                     onClick={() => openOrder(r)}
                 >
-                    {r.files_purged ? 'เปิดดู' : `เปิดดู (${r.file_count})`}
+                    <span className="inline-flex items-center gap-1.5">เปิดดู{!r.files_purged && <FileCountBadge n={r.file_count} compact />}</span>
                 </Button>
             ),
         },
@@ -1047,9 +1097,9 @@ export default function PharmacyQueuePage() {
                             onChange={e => {
                                 setHnInput(e.target.value);
                                 /* ล้างช่องแล้วกลับไปดูคิวตามวัน/เวรทันที ไม่ต้องกดค้นซ้ำ */
-                                if (!e.target.value.trim()) setHn('');
+                                if (!e.target.value.trim()) searchHn('');
                             }}
-                            onSearch={v => setHn(v.replace(/\D/g, ''))}
+                            onSearch={v => searchHn(v.replace(/\D/g, ''))}
                             allowClear
                             placeholder="HN เช่น 635972"
                             enterButton={<PiMagnifyingGlassBold />}
@@ -1091,8 +1141,7 @@ export default function PharmacyQueuePage() {
                         icon={sound ? <PiSpeakerHighBold /> : <PiSpeakerSlashBold />}
                         onClick={async () => {
                             const next = !sound;
-                            setSound(next);
-                            try { localStorage.setItem(SOUND_KEY, next ? 'on' : 'off'); } catch { /* โหมดส่วนตัว */ }
+                            setSoundPref(next ? 'on' : 'off');
                             if (next) {
                                 /* เปิดแล้วเล่นให้ฟังหนึ่งครั้ง เป็นการยืนยันว่าลำโพงดังจริง ไม่ใช่แค่ไอคอนเปลี่ยน */
                                 const ok = await armSound();
@@ -1114,7 +1163,6 @@ export default function PharmacyQueuePage() {
                         onChange={v => {
                             const next = v as typeof view;
                             setView(next);
-                            try { localStorage.setItem(VIEW_KEY, next); } catch { /* โหมดส่วนตัว */ }
                         }}
                         options={[
                             { value: 'table', label: <span className="px-1 inline-flex items-center gap-1.5"><PiRowsBold /> ตาราง</span> },
@@ -1181,7 +1229,7 @@ export default function PharmacyQueuePage() {
                     ) : (
                         <Segmented
                             value={priorityView}
-                            onChange={v => setPriorityView(v as typeof priorityView)}
+                            onChange={v => setPriorityPick(v as typeof priorityView)}
                             options={[
                                 { value: 'all', label: <span className="px-1">ทุกระดับ</span> },
                                 ...PRIORITY_ORDER.map(k => ({
@@ -1220,7 +1268,7 @@ export default function PharmacyQueuePage() {
                     icon={<PiMagnifyingGlassBold />}
                     title={`ผลการค้นหา HN ${hn} · ทุกวันทุกเวร ไม่สนใจตัวกรองวันและช่วงเวลา · พบ ${rows.length} ใบ`}
                     action={
-                        <Button size="small" type="primary" onClick={() => { setHn(''); setHnInput(''); }}>
+                        <Button size="small" type="primary" onClick={() => { searchHn(''); setHnInput(''); }}>
                             กลับไปดูคิว
                         </Button>
                     }
@@ -1355,7 +1403,7 @@ export default function PharmacyQueuePage() {
                                     )}
                                     {r.files_purged
                                         ? <PurgedTag />
-                                        : <Tag className="m-0! text-[11px]">{r.file_count} ไฟล์</Tag>}
+                                        : <FileCountBadge n={r.file_count} compact />}
                                     {!r.his_verified && <Tag color="red" className="m-0! text-[11px]">ยังไม่ยืนยัน HIS</Tag>}
                                     {/* ไม่แสดงที่มาของ HN (OCR/บาร์โค้ด/พิมพ์เอง) บนการ์ดกระดาน ให้การ์ดสั้นลง — ยังดูได้ในตาราง */}
                                 </div>
@@ -1507,7 +1555,7 @@ export default function PharmacyQueuePage() {
                                     <WardMoveBanner order={open} busy={wardAckBusy === open.rx_order_id} onAck={() => ackWard(open)} />
                                 )}
                                 {/* ประวัติแพ้ยาจาก HIS อยู่บนสุด ก่อนข้อมูลอื่นทั้งหมด */}
-                                <AllergyPanel detail={detail} hn={open.hn} />
+                                <AllergyPanel detail={detail} hn={open.hn} onRetry={() => { openedId.current = null; void openOrder(open); }} />
                                 <div>
                                     <Text className="text-xs text-gray-500">ส่งโดย</Text>
                                     <div className="text-sm">{open.submitted_by_name}</div>

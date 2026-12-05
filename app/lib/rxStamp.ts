@@ -3,9 +3,10 @@
  *
  * ประทับตอนหอกดส่ง (stampFileForUpload) ไฟล์ที่เก็บในระบบจึงมีตราอยู่ในตัว
  * เปิด ดาวน์โหลด หรือพิมพ์จากที่ไหนก็เห็นตรา ไม่ขึ้นกับหน้าจอของเรา
- * - ภาพ: วาดภาพลงผืนผ้าใบแล้ววาดตราทับ
- * - PDF: ให้ pdf.js วาดทีละหน้าเป็นภาพแล้ววาดตราทับทุกหน้า (ไม่ต้องเพิ่มไลบรารีแก้ PDF · ใบสแกนเป็นภาพอยู่แล้ว)
- * ไฟล์ที่ประทับแล้วตั้งชื่อลงท้าย STAMPED_SUFFIX ตัวดูไฟล์จะได้ไม่วาดซ้ำ
+ * - PDF: ยังเป็น PDF เหมือนเดิม (pdf-lib วางภาพตราลงบนทุกหน้าของไฟล์ต้นฉบับ เนื้อเอกสารเดิมไม่ถูกแปลงหรือลดความคมชัด)
+ *        ถ้าทำไม่ได้ (ไฟล์เสีย/หน้าถูกหมุนไว้) ค่อยถอยไปวาดเป็นภาพ JPEG แบบเดิม
+ * - ภาพ: วาดภาพลงผืนผ้าใบแล้ววาดตราทับ ได้ JPEG
+ * ไฟล์ที่ประทับแล้วตั้งชื่อลงท้าย .stamped.pdf / .stamped.jpg ตัวดูไฟล์จะได้ไม่วาดซ้ำ
  * ใบเก่าที่ส่งก่อนมีการประทับตอนส่ง ตัวดูไฟล์ยังวาดตราให้ตอนแสดง (stampedPages)
  *
  * สีแดงตายตัว ไม่เปลี่ยนตามโหมดมืด เพราะอยู่บนกระดาษสีขาวเสมอ
@@ -13,7 +14,11 @@
 
 /** ชื่อไฟล์ที่ประทับตราแล้วตอนส่ง */
 export const STAMPED_SUFFIX = '.stamped.jpg';
-export const isStampedName = (name?: string | null) => !!name && name.toLowerCase().endsWith(STAMPED_SUFFIX);
+export const STAMPED_PDF_SUFFIX = '.stamped.pdf';
+export const isStampedName = (name?: string | null) => {
+    const n = (name ?? '').toLowerCase();
+    return n.endsWith(STAMPED_SUFFIX) || n.endsWith(STAMPED_PDF_SUFFIX);
+};
 
 /** ข้อความบนตรา */
 export const stampLines = (tubeFeed?: boolean) => (tubeFeed ? ['สแกน', 'NG Tube'] : ['สแกน']);
@@ -22,54 +27,72 @@ export const stampLines = (tubeFeed?: boolean) => (tubeFeed ? ['สแกน', '
 const PDF_MAX_SIDE = 2900;
 /** กันไฟล์ผิดปกติหลายร้อยหน้ากินหน่วยความจำจนแท็บค้าง ใบสั่งยาจริงมีไม่กี่หน้า */
 const PDF_MAX_PAGES = 30;
+/** ภาพตราที่วางลงใน PDF วาดละเอียดกี่เท่าของหน่วย point (4 เท่า ≈ 288 dpi พิมพ์ได้คม) */
+const PDF_STAMP_SCALE = 4;
 
 const RED = '#dc2626';
+
+/*
+  ตำแหน่งตรา: บนซ้ายของหน้า — ตำแหน่งที่ผู้ใช้เลือก
+  เว้นจากขอบซ้าย 14% ของความกว้าง (A4 ≈ 3 ซม.) ให้พ้นลวดเย็บที่หัวมุม ตราจะได้ไม่ถูกลวดทับ/ฉีกตอนแกะ
+  ชิดขอบบน 2% ของความกว้าง · ตัวอักษรสูง 3.2% ของความกว้าง (A4 ≈ 7 มม.)
+  ใช้ร่วมกันทั้งภาพและ PDF ตราจึงอยู่ที่เดียวกันไม่ว่าไฟล์จะเป็นชนิดไหน
+*/
+const STAMP_LEFT = 0.14;
+const STAMP_TOP = 0.02;
+const STAMP_SIZE = 0.032;
 
 /** ฟอนต์ของหน้าเว็บ (Sarabun จาก next/font ซึ่งตั้งชื่อตระกูลแบบสุ่ม) — อ่านจากที่ body ใช้จริง */
 const pageFont = () => {
     try { return getComputedStyle(document.body).fontFamily || 'sans-serif'; } catch { return 'sans-serif'; }
 };
 
-/** วาดตรากลางแถบบนของหน้า ขนาดตามความกว้างหน้า (A4 กว้าง 21 ซม. → ตัวอักษรสูงราว 7 มม.) */
-const drawStamp = async (canvas: HTMLCanvasElement, lines: string[]) => {
-    const ctx = canvas.getContext('2d');
-    if (!ctx || lines.length === 0) return;
-    const w = canvas.width;
-    const size = Math.max(18, Math.round(w * 0.032));
-    const family = pageFont();
-    const font = `700 ${size}px ${family}`;
+/**
+ * ภาพตราอย่างเดียว (พื้นรอบนอกโปร่งใส) ขนาดตัวอักษร size px
+ * pad = ระยะเผื่อเส้นขอบที่ล้นออกนอกกล่อง ผู้วางต้องเลื่อนภาพถอยไปเท่านี้
+ * พื้นตราโปร่งครึ่งหนึ่ง แบบตรายาง ข้อความบนหัวใบที่อยู่ใต้ตรายังพอมองเห็น ไม่ถูกปิดทึบ
+ */
+const stampCanvas = async (lines: string[], size: number) => {
+    const font = `700 ${size}px ${pageFont()}`;
     /* ฟอนต์ยังโหลดไม่เสร็จ canvas จะวาดด้วยฟอนต์สำรองเงียบ ๆ รอให้พร้อมก่อน */
     try { await document.fonts.load(font, lines.join('')); } catch { /* ใช้ฟอนต์สำรอง */ }
-    ctx.save();
-    ctx.font = font;
+    const probe = document.createElement('canvas').getContext('2d');
+    if (!probe) return null;
+    probe.font = font;
     const lineH = Math.round(size * 1.3);
     const padX = Math.round(size * 0.6), padY = Math.round(size * 0.25);
-    const textW = Math.max(...lines.map(l => ctx.measureText(l).width));
+    const textW = Math.max(...lines.map(l => probe.measureText(l).width));
     const boxW = Math.round(textW + padX * 2);
     const boxH = lineH * lines.length + padY * 2;
-    /*
-      กึ่งกลางของแถบบน 20% ของหน้า (แนวนอนกลางหน้า แนวตั้งกลางแถบ) — ตำแหน่งที่ผู้ใช้เลือก
-      พื้นตราโปร่งครึ่งหนึ่ง แบบตรายาง ข้อความบนหัวใบที่อยู่ใต้ตรายังพอมองเห็น ไม่ถูกปิดทึบ
-    */
-    const h = canvas.height;
-    const x = Math.round((w - boxW) / 2);
-    const y = Math.max(Math.round(w * 0.02), Math.round(h * 0.10 - boxH / 2));
     const border = Math.max(2, Math.round(size * 0.1));
-    const r = Math.round(size * 0.2);
+    const pad = Math.ceil(border / 2);
 
+    const canvas = canvasOf(boxW + pad * 2, boxH + pad * 2);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
     ctx.beginPath();
-    ctx.roundRect(x, y, boxW, boxH, r);
+    ctx.roundRect(pad, pad, boxW, boxH, Math.round(size * 0.2));
     ctx.fillStyle = 'rgba(255,255,255,0.55)';
     ctx.fill();
     ctx.lineWidth = border;
     ctx.strokeStyle = RED;
     ctx.stroke();
-
+    ctx.font = font;
     ctx.fillStyle = RED;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    lines.forEach((l, i) => ctx.fillText(l, x + boxW / 2, y + padY + lineH * i + lineH / 2));
-    ctx.restore();
+    lines.forEach((l, i) => ctx.fillText(l, pad + boxW / 2, pad + padY + lineH * i + lineH / 2));
+    return { canvas, pad };
+};
+
+/** วาดตราลงบนภาพทั้งหน้า (ไฟล์ภาพ หรือ PDF ที่ถูกวาดเป็นภาพ) */
+const drawStamp = async (canvas: HTMLCanvasElement, lines: string[]) => {
+    const ctx = canvas.getContext('2d');
+    if (!ctx || lines.length === 0) return;
+    const w = canvas.width;
+    const stamp = await stampCanvas(lines, Math.max(18, Math.round(w * STAMP_SIZE)));
+    if (!stamp) return;
+    ctx.drawImage(stamp.canvas, Math.round(w * STAMP_LEFT) - stamp.pad, Math.round(w * STAMP_TOP) - stamp.pad);
 };
 
 const toJpeg = async (canvas: HTMLCanvasElement) => {
@@ -146,12 +169,79 @@ export async function stampedPages(
 }
 
 /**
- * ประทับตราลงในไฟล์ก่อนอัปโหลด (หน้าส่งใบสั่งยา) — คืนไฟล์ JPEG หน้าละไฟล์ ชื่อลงท้าย STAMPED_SUFFIX
- * ประทับไม่สำเร็จ (ไฟล์เสีย/เบราว์เซอร์ไม่รองรับ) คืนไฟล์เดิม ตัวดูไฟล์จะวาดตราให้ตอนแสดงแทน ไม่ให้ส่งใบไม่ได้
+ * วางตราลงบนทุกหน้าของ PDF โดยไม่แปลงเนื้อเอกสาร — ผลยังเป็น PDF
+ * ตราเป็นภาพ PNG (วาดด้วยฟอนต์ของหน้าเว็บ) ไม่ฝังฟอนต์ไทยลง PDF เพราะ pdf-lib จัดสระ/วรรณยุกต์ไทยไม่ได้
+ * หน้าที่ถูกตั้งให้หมุนไว้ (/Rotate) ไม่รองรับ โยนออกไปให้ผู้เรียกถอยไปทางภาพแทน วางผิดมุมแย่กว่าไม่ใช้ PDF
+ */
+export async function stampPdf(blob: Blob, lines: string[]): Promise<Blob> {
+    const { PDFDocument } = await import('pdf-lib');
+    const doc = await PDFDocument.load(new Uint8Array(await blob.arrayBuffer()));
+    const pages = doc.getPages();
+    if (pages.length === 0 || pages.length > PDF_MAX_PAGES) throw new Error('จำนวนหน้าไม่รองรับ');
+    if (pages.some(p => p.getRotation().angle % 360 !== 0)) throw new Error('หน้าถูกหมุนไว้');
+    /* ภาพตราขนาดเดียวใช้ได้ทุกหน้าที่กว้างเท่ากัน (ปกติทั้งไฟล์เป็น A4) ฝังครั้งเดียว ไฟล์ไม่บวม */
+    const cache = new Map<number, { image: Awaited<ReturnType<typeof doc.embedPng>>; pad: number }>();
+    for (const page of pages) {
+        const box = page.getCropBox();
+        const key = Math.round(box.width);
+        let hit = cache.get(key);
+        if (!hit) {
+            const stamp = await stampCanvas(lines, Math.max(18, Math.round(box.width * PDF_STAMP_SCALE * STAMP_SIZE)));
+            if (!stamp) throw new Error('วาดตราไม่สำเร็จ');
+            const png = await new Promise<Blob | null>(res => stamp.canvas.toBlob(b => res(b), 'image/png'));
+            if (!png) throw new Error('วาดตราไม่สำเร็จ');
+            hit = { image: await doc.embedPng(new Uint8Array(await png.arrayBuffer())), pad: stamp.pad };
+            cache.set(key, hit);
+        }
+        const w = hit.image.width / PDF_STAMP_SCALE;
+        const h = hit.image.height / PDF_STAMP_SCALE;
+        const pad = hit.pad / PDF_STAMP_SCALE;
+        /* PDF นับแกน y จากล่างขึ้นบน และกล่องหน้าอาจไม่ได้เริ่มที่ (0,0) */
+        page.drawImage(hit.image, {
+            x: box.x + box.width * STAMP_LEFT - pad,
+            y: box.y + box.height - box.width * STAMP_TOP + pad - h,
+            width: w,
+            height: h,
+        });
+    }
+    const bytes = await doc.save();
+    return new Blob([bytes.slice().buffer], { type: 'application/pdf' });
+}
+
+/**
+ * แยก PDF หลายหน้าเป็น PDF หน้าละไฟล์ (ยังเป็น PDF เนื้อเดิม ไม่แปลงเป็นภาพ)
+ * ลำดับตรงกับหน้าในไฟล์ ใช้ตอนหอลาก PDF หลายผู้ป่วยมาวาง
+ */
+export async function splitPdf(file: File): Promise<Blob[]> {
+    const { PDFDocument } = await import('pdf-lib');
+    const src = await PDFDocument.load(new Uint8Array(await file.arrayBuffer()));
+    const out: Blob[] = [];
+    for (let i = 0; i < src.getPageCount(); i++) {
+        const one = await PDFDocument.create();
+        const [page] = await one.copyPages(src, [i]);
+        one.addPage(page);
+        const bytes = await one.save();
+        out.push(new Blob([bytes.slice().buffer], { type: 'application/pdf' }));
+    }
+    return out;
+}
+
+/**
+ * ประทับตราลงในไฟล์ก่อนอัปโหลด (หน้าส่งใบสั่งยา)
+ * - PDF → PDF ไฟล์เดียว ชื่อลงท้าย .stamped.pdf (ทำไม่ได้ค่อยถอยเป็น JPEG หน้าละไฟล์)
+ * - ภาพ → JPEG ชื่อลงท้าย .stamped.jpg
+ * ประทับไม่สำเร็จเลย (ไฟล์เสีย/เบราว์เซอร์ไม่รองรับ) คืนไฟล์เดิม ตัวดูไฟล์จะวาดตราให้ตอนแสดงแทน ไม่ให้ส่งใบไม่ได้
  */
 export async function stampFileForUpload(file: File, tubeFeed: boolean): Promise<File[]> {
     if (isStampedName(file.name)) return [file];
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (isPdf) {
+        try {
+            const pdf = await stampPdf(file, stampLines(tubeFeed));
+            const base = file.name.replace(/\.pdf$/i, '') || 'rx';
+            return [new File([pdf], `${base}${STAMPED_PDF_SUFFIX}`, { type: 'application/pdf' })];
+        } catch { /* ถอยไปวาดเป็นภาพด้านล่าง */ }
+    }
     try {
         const blobs = await stampedBlobs(file, isPdf, stampLines(tubeFeed));
         if (blobs.length === 0) return [file];

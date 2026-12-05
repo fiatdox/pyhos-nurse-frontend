@@ -32,6 +32,7 @@ import RxBoard, { BoardCard, type BoardColumn } from '../../components/RxBoard';
 import RxFileViewer, { type RxFile } from '../../components/RxFileViewer';
 import RejectReason from '../../components/RxRejectReason';
 import RxConsultBox, { ConsultNote } from '../../components/RxConsultBox';
+import { useStoredChoice } from '../../lib/useStoredChoice';
 import RxWardPatientPicker, { type WardPatient } from '../../components/RxWardPatientPicker';
 
 dayjs.extend(buddhistEra);
@@ -303,6 +304,12 @@ export default function RxOrderPage() {
     const [entries, setEntries] = useState<Entry[]>([]);
     /** uid ของไฟล์ที่รับไว้แล้ว กันรับซ้ำเมื่อ antd ส่งรายการเดิมมาหลายรอบ */
     const seenUids = useRef<Set<string>>(new Set());
+    /*
+      HN/ผู้ป่วยที่ล็อกไว้ตอนส่งใบเดิมอีกครั้ง (ดู resendOf ด้านล่าง)
+      เป็น ref เพื่ออ่านค่าล่าสุดจากใน callback ที่ไม่ได้ผูก resendOf ไว้เป็น dependency
+      ต้องประกาศก่อน hook ที่อ้างถึง ไม่งั้น React Compiler มองว่าเป็นค่าที่ส่งเข้า hook ไปแล้วแก้ไม่ได้
+    */
+    const resendLock = useRef<{ hn: string; patient: { ptname: string; an: string } | null } | null>(null);
 
     /*
       หน้าต่างดูใบที่ส่งไปแล้ว
@@ -331,12 +338,11 @@ export default function RxOrderPage() {
     /* null = ลำดับจากเซิร์ฟเวอร์ · ค้น HN แล้วผลข้ามเดือน จึงเรียงใหม่สุดขึ้นก่อนให้เลย */
     const [listSort, setListSort] = useState<SortOrder>(null);
     /** ตาราง = ไล่ทีละแถว · กระดาน = เห็นว่าใบของหอไปค้างอยู่ขั้นไหนของห้องยา */
-    const [listView, setListView] = useState<'table' | 'board'>('table');
-    useEffect(() => { setListSort(listHn ? 'descend' : null); }, [listHn]);
-
-    useEffect(() => {
-        try { if (localStorage.getItem(VIEW_KEY) === 'board') setListView('board'); } catch { /* โหมดส่วนตัว */ }
-    }, []);
+    const [listView, setListView] = useStoredChoice<'table' | 'board'>(VIEW_KEY, 'table', ['table', 'board']);
+    const searchListHn = (v: string) => {
+        setListHn(v);
+        setListSort(v ? 'descend' : null);
+    };
     const [sending, setSending] = useState(false);
     const [rows, setRows] = useState<RxOrder[]>([]);
     const [loading, setLoading] = useState(false);
@@ -385,6 +391,7 @@ export default function RxOrderPage() {
     }, []);
 
     /* เปลี่ยนวันหรือเวรแล้วต้องดึงใหม่ ไม่งั้นตัวกรองขยับแต่ตารางไม่ขยับ */
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- ดึงรายการใหม่เมื่อเปลี่ยนหอ/วัน/เวร (setLoading เป็นส่วนของการโหลด)
     useEffect(() => { if (ward) fetchOrders(ward); }, [ward, fetchOrders]);
 
     const beeper = useRef(createBeeper());
@@ -706,15 +713,27 @@ export default function RxOrderPage() {
                         message.error(`แยกหน้าไฟล์ ${file.name} ไม่สำเร็จ`);
                         continue;
                     }
-                    const added = split.map(pg => blank(
+                    /*
+                      ไฟล์ที่ส่งยังเป็น PDF หน้าละไฟล์ (เนื้อเดิม ไม่แปลงเป็นภาพ) ห้องยาเปิด/พิมพ์ได้คมเหมือนต้นฉบับ
+                      แยกแบบ PDF ไม่ได้ (ไฟล์แปลก/เข้ารหัส) ค่อยใช้ภาพ JPEG ของหน้านั้นแทนแบบเดิม
+                    */
+                    let pdfPages: Blob[] = [];
+                    try {
+                        const { splitPdf } = await import('../../lib/rxStamp');
+                        pdfPages = await splitPdf(file);
+                    } catch { pdfPages = []; }
+                    const asPdf = pdfPages.length === split.length;
+                    const jpegs = split.map(pg => new File([pg.blob], `${base}-p${pg.page}.jpg`, { type: 'image/jpeg' }));
+                    const added = split.map((pg, i) => blank(
                         `${f.uid}#p${pg.page}`,
                         `${base} · หน้า ${pg.page}/${pg.pages}`,
-                        new File([pg.blob], `${base}-p${pg.page}.jpg`, { type: 'image/jpeg' }),
+                        asPdf ? new File([pdfPages[i]], `${base}-p${pg.page}.pdf`, { type: 'application/pdf' }) : jpegs[i],
                         { thumb: pg.thumb, page: pg.page, pages: pg.pages },
                     ));
                     appendEntries(added);
+                    /* อ่าน HN จากภาพที่วาดไว้แล้ว ไม่ต้องวาด PDF ซ้ำอีกรอบ */
                     for (let i = 0; i < added.length; i++) {
-                        void readEntry(added[i].uid, added[i].file, split[i].text);
+                        void readEntry(added[i].uid, jpegs[i], split[i].text);
                     }
                     continue;
                 }
@@ -740,8 +759,6 @@ export default function RxOrderPage() {
       null = ส่งใบใหม่ตามปกติ
     */
     const [resendOf, setResendOf] = useState<RxOrder | null>(null);
-    /* อ่านค่าล่าสุดจากใน callback ที่ไม่ได้ผูก resendOf ไว้เป็น dependency */
-    const resendLock = useRef<{ hn: string; patient: { ptname: string; an: string } | null } | null>(null);
 
     const closeOrder = async (r: RxOrder) => {
         setClosing(true);
@@ -960,7 +977,7 @@ export default function RxOrderPage() {
             if (tube) fd.append('tube_feed', 'true');
             /*
               ประทับตรา "สแกน" (+ "NG Tube" ถ้าให้ยาทางสายยาง) ลงในไฟล์ก่อนส่ง ไฟล์ที่เก็บไว้จึงมีตราอยู่ในตัว
-              PDF ถูกวาดเป็นภาพ JPEG หน้าละไฟล์ · ประทับไม่สำเร็จจะส่งไฟล์เดิม (ตัวดูไฟล์วาดตราให้ตอนแสดง)
+              PDF ยังเป็น PDF (วางตราลงบนเนื้อเดิม) · ภาพเป็น JPEG · ประทับไม่สำเร็จจะส่งไฟล์เดิม (ตัวดูไฟล์วาดตราให้ตอนแสดง)
             */
             const { stampFileForUpload } = await import('../../lib/rxStamp');
             for (const e of group) {
@@ -1648,9 +1665,9 @@ export default function RxOrderPage() {
                                 onChange={e => {
                                     setListHnInput(e.target.value);
                                     /* ล้างช่องแล้วกลับไปดูตามวัน/เวรทันที ไม่ต้องกดค้นซ้ำ */
-                                    if (!e.target.value.trim()) setListHn('');
+                                    if (!e.target.value.trim()) searchListHn('');
                                 }}
-                                onSearch={v => setListHn(v.replace(/\D/g, ''))}
+                                onSearch={v => searchListHn(v.replace(/\D/g, ''))}
                                 allowClear
                                 placeholder="HN เช่น 635972"
                                 enterButton={<PiMagnifyingGlassBold />}
@@ -1666,7 +1683,6 @@ export default function RxOrderPage() {
                             onChange={v => {
                                 const next = v as typeof listView;
                                 setListView(next);
-                                try { localStorage.setItem(VIEW_KEY, next); } catch { /* โหมดส่วนตัว */ }
                             }}
                             options={[
                                 { value: 'table', label: <span className="px-1 inline-flex items-center gap-1"><PiRowsBold /> ตาราง</span> },
@@ -1679,7 +1695,7 @@ export default function RxOrderPage() {
                             <Tag color="blue" className="m-0! flex items-center gap-2">
                                 ค้น HN {listHn} ทุกวันในหอนี้ · พบ {rows.length} ใบ
                                 <Button size="small" type="link" className="p-0! h-auto!"
-                                    onClick={() => { setListHn(''); setListHnInput(''); }}>
+                                    onClick={() => { searchListHn(''); setListHnInput(''); }}>
                                     ล้าง
                                 </Button>
                             </Tag>
