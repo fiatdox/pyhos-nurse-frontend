@@ -7,6 +7,7 @@ import axios from 'axios';
 import { Empty, Tag } from 'antd';
 import { BlockSkeleton } from '@/app/components/Skeletons';
 import { useThemeMode } from '../../lib/theme';
+import { periodKey, periodParams, type IcPeriod } from '../../lib/icPeriod';
 import { registerNurseDark, chartThemeName } from '../../lib/echartsTheme';
 
 interface SankeyNode {
@@ -23,6 +24,8 @@ interface SankeyLink {
 
 interface SankeyData {
     fiscal_year: number;
+    /** true = ช่วงกำหนดเอง */
+    custom?: boolean;
     start_date: string;
     end_date: string;
     /** วันสุดท้ายที่นับจริง ปีงบปัจจุบัน = วันนี้ */
@@ -64,8 +67,9 @@ const colorOf = (node: SankeyNode) => {
     return RESISTANCE_COLOR.find(r => r.match.test(node.name))?.color ?? '#7f8c8d';
 };
 
-/** fy = ปีงบประมาณ พ.ศ. ไม่ส่ง = ปีงบปัจจุบัน */
-const MdroSankey = ({ fy }: { fy?: number }) => {
+/** period = ปีงบประมาณ หรือช่วงวันที่กำหนดเอง */
+const MdroSankey = ({ period }: { period: IcPeriod }) => {
+  const key = periodKey(period);
     const chartRef = useRef<HTMLDivElement>(null);
     const [data, setData] = useState<SankeyData | null>(null);
     const [loading, setLoading] = useState(true);
@@ -84,7 +88,7 @@ const MdroSankey = ({ fy }: { fy?: number }) => {
                 setLoading(true);
                 const res = await axios.get('/api/v1/ic/mdro-sankey-fiscal-year', {
                     headers: { Authorization: `Bearer ${token}` },
-                    params: { fy },
+                    params: periodParams(period),
                 });
                 if (res.data?.success) setData(res.data.data);
             } catch (error) {
@@ -95,7 +99,8 @@ const MdroSankey = ({ fy }: { fy?: number }) => {
             }
         };
         fetchData();
-    }, [router, fy]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- key แทน period ทั้งก้อน
+    }, [router, key]);
 
     useEffect(() => {
         if (!chartRef.current || !data || data.nodes.length === 0) return;
@@ -162,7 +167,7 @@ const MdroSankey = ({ fy }: { fy?: number }) => {
     if (!data || data.nodes.length === 0) {
         return (
             <div className="flex items-center justify-center h-full">
-                <Empty description="ยังไม่มีผลเพาะเชื้อดื้อยาในปีงบประมาณนี้" />
+                <Empty description="ยังไม่มีผลเพาะเชื้อดื้อยาในช่วงนี้" />
             </div>
         );
     }
@@ -170,7 +175,7 @@ const MdroSankey = ({ fy }: { fy?: number }) => {
     return (
         <div className="flex flex-col h-full">
             <div className="flex flex-wrap items-center gap-2 mb-2 text-sm">
-                <Tag color="green" className="m-0">ปีงบประมาณ {data.fiscal_year}</Tag>
+                <Tag color="green" className="m-0">{data.custom ? 'ช่วงที่เลือก' : `ปีงบประมาณ ${data.fiscal_year}`}</Tag>
                 <span className="text-gray-500">
                     {beDate(data.start_date)} ถึง {beDate(data.until_date)}
                 </span>

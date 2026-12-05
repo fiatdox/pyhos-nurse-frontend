@@ -542,7 +542,8 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   const name = patient?.ptname || patient?.name || patient?.patient_name || '-';
 
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" style={{ background: '#ffffff', fontFamily: 'var(--font-sarabun), Sarabun, sans-serif' }}>
+    /* ตอนพิมพ์: ใบสูงเกิน A4 (285mm หลังหักขอบ) ให้ย่อลงพอดีหนึ่งหน้า แทนที่คำอธิบายท้ายใบจะล้นไปหน้าที่สอง */
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block print:max-h-[283mm]" style={{ background: '#ffffff', fontFamily: 'var(--font-sarabun), Sarabun, sans-serif' }}>
       <T x={W / 2} y={yTitle} size={20} weight={700} color={BLUE}>ฟอร์มปรอท โรงพยาบาลพะเยา</T>
       <T x={X0} y={yInfo} size={10} anchor="start">
         {`ชื่อ-สกุล ${name}   HN ${patient?.hn ?? '-'}   หอผู้ป่วย ${patient?.wardName ?? patient?.ward_name ?? patient?.ward ?? '-'}   เตียง ${patient?.bedno ?? patient?.bed ?? '-'}`}

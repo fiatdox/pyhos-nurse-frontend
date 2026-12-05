@@ -11,11 +11,20 @@ import {
   PiChartLineBold, PiNotePencilBold, PiListChecksBold, PiPillBold, PiStarBold, PiBookOpenBold, PiArrowsLeftRightBold,
   PiSignOutBold, PiPersonSimpleBold, PiShieldWarningBold, PiThermometerBold, PiScissorsBold, PiLinkBold, PiBrainBold,
   PiSmileyNervousBold, PiUsersThreeBold, PiUserPlusBold, PiBedBold, PiCalendarBlankBold, PiPencilSimpleBold,
-  PiCaretDownBold, PiAmbulanceBold, PiClockBold, PiStethoscopeBold, PiCheckBold,
+  PiCaretDownBold, PiAmbulanceBold, PiClockBold, PiStethoscopeBold, PiCheckBold, PiVirusBold, PiCubeBold,
 } from 'react-icons/pi';
 import dayjs from 'dayjs';
 import SectionHead from '@/app/components/SectionHead';
+import { colorOfResistance } from '@/app/components/ic/resistance';
 import Navbar from '../../components/Navbar';
+import dynamic from 'next/dynamic';
+import { WARD_PRESETS } from './wardPresets';
+
+/* three.js หนัก ~600 KB และใช้ WebGL — โหลดเฉพาะตอนเปิดผัง 3D และฝั่งเบราว์เซอร์เท่านั้น */
+const WardMdr3D = dynamic(() => import('./WardMdr3D'), {
+  ssr: false,
+  loading: () => <div className="flex h-[60vh] items-center justify-center text-gray-500">กำลังโหลดผัง 3D…</div>,
+});
 import Swal from 'sweetalert2';
 
 interface PatientRecord {
@@ -46,12 +55,32 @@ interface PatientRecord {
   admission_change_shift_type_id?: number;
   discharge_datetime?: string;
   discharge_type_name?: string;
+  /** ผลเพาะเชื้อดื้อยาใน 90 วันจาก HIS · [] = ไม่พบ · null/ไม่มี = ตรวจไม่ได้ (HIS ไม่ตอบ) */
+  mdr?: MdrHit[] | null;
 }
+
+interface MdrHit {
+  group: string;
+  resistance: string;
+  organism: string;
+  /** สิ่งส่งตรวจตามแล็บ เช่น "Blood II" */
+  specimen: string;
+  /** แหล่งเชื้อแบบย่อ เช่น Blood, Urine, Stool (backend ส่งมา — ของเก่าไม่มีใช้ specimen) */
+  source?: string;
+  /** ตำแหน่งที่เก็บ เช่น c-line, PCN Rt. */
+  site?: string;
+  confirm_date: string;
+}
+
+/** กลุ่มที่ต้องแยกผู้ป่วยทันที (ตรงกับงาน IC) */
+const MDR_CRITICAL = ['CRE', 'CRAB', 'CRPA', 'VRE'];
 
 interface Ward {
   ward: number;
   ward_name: string;
   his_code: string;
+  /** จำนวนเตียงของหอ (ตาราง ward) — ไม่มี = เดาจากเลขเตียงที่ใช้อยู่ */
+  bed?: number | null;
 }
 
 interface AdmissionType {
@@ -86,6 +115,52 @@ const beShort = (d: dayjs.Dayjs, time = true) => `${d.format('DD/MM/')}${String(
 const dayOfStay = (admit: dayjs.Dayjs, at = dayjs()) => Math.max(1, at.startOf('day').diff(admit.startOf('day'), 'day') + 1);
 const nameOf = (r: PatientRecord) => r.name || r.patient_name || '';
 const bedOf = (r: PatientRecord) => r.bed || r.bedno || '';
+
+/**
+ * ป้ายเชื้อดื้อยา: ไอคอนเชื้อโรค + กลุ่มดื้อยา (สีเดียวกับงาน IC) ตามด้วยแหล่งเชื้อ เช่น "CRE Urine, Blood"
+ * ชี้/แตะเพื่อดูชื่อเชื้อ สิ่งส่งตรวจ ตำแหน่งที่เก็บ และวันที่ผลออก
+ * กลุ่ม CRE/CRAB/CRPA/VRE ต้องแยกผู้ป่วยทันที → ไอคอนพื้นแดงทึบ · กลุ่มอื่นพื้นแดงอ่อน
+ * แสดงกลุ่มละป้ายเดียว (เชื้อหลายตัวกลุ่มเดียวกันไม่ต้องซ้ำ) แหล่งเชื้อของกลุ่มนั้นต่อท้าย
+ */
+const MdrBadge = ({ hits }: { hits: MdrHit[] }) => {
+  const critical = hits.some(h => MDR_CRITICAL.includes(h.group));
+  const keyOf = (h: MdrHit) => h.resistance.split(',').map(x => x.trim()).filter(Boolean).join(',') || h.group;
+  const bySrc = new Map<string, string[]>();
+  for (const h of hits) {
+    const list = bySrc.get(keyOf(h)) ?? [];
+    const src = h.source || h.specimen;
+    if (!list.includes(src)) list.push(src);
+    bySrc.set(keyOf(h), list);
+  }
+  const groups = [...bySrc.keys()];
+  const tip = (
+    <div className="text-xs leading-relaxed">
+      <div className="mb-1 font-semibold">ผลเพาะเชื้อดื้อยาใน 90 วัน{critical ? ' · ต้องแยกผู้ป่วย' : ''}</div>
+      {hits.map((h, i) => (
+        <div key={i}>
+          <i>{h.organism}</i> <b>({h.resistance})</b>
+          <span className="opacity-80"> · {h.specimen}{h.site ? ` (${h.site})` : ''} · ผลออก {beShort(dayjs(h.confirm_date), false)}</span>
+        </div>
+      ))}
+    </div>
+  );
+  return (
+    <Tooltip title={tip} styles={{ root: { maxWidth: 420 } }}>
+      <span tabIndex={0} role="img" aria-label={`พบเชื้อดื้อยาใน 90 วัน: ${groups.map(g => `${g} จาก ${bySrc.get(g)!.join(', ')}`).join(' · ')}`}
+        className="inline-flex cursor-help flex-wrap items-center gap-x-1.5 gap-y-1 font-normal">
+        <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${critical ? 'bg-red-600 text-white' : 'bg-red-100 text-red-700'}`} aria-hidden>
+          <PiVirusBold className="text-base" />
+        </span>
+        {groups.map(g => (
+          <span key={g} className="inline-flex items-center gap-1" aria-hidden>
+            <Tag color={colorOfResistance(g)} className="m-0! px-1.5! text-[11px]! leading-4.5!">{g}</Tag>
+            <span className="text-xs text-gray-600">{bySrc.get(g)!.join(', ')}</span>
+          </span>
+        ))}
+      </span>
+    </Tooltip>
+  );
+};
 
 const RECORD_MENU = [
   { key: 'admit', icon: <PiClipboardTextBold className="text-teal-700 text-base" />, label: 'การบันทึกการรับผู้ป่วย' },
@@ -153,10 +228,13 @@ function PatientBanner({ p, wardName }: { p: PatientRecord; wardName: string }) 
 
 export default function PatientList() {
   const [activeTab, setActiveTab] = useState<string>('current');
+  const [map3dOpen, setMap3dOpen] = useState(false);
   const [selectedWard, setSelectedWard] = useState<string>();
   const [searchText, setSearchText] = useState('');
   /** ตัวกรองด่วนจากการ์ดสรุป */
-  const [quick, setQuick] = useState<'all' | 'new' | 'long'>('all');
+  const [quick, setQuick] = useState<'all' | 'new' | 'long' | 'mdr'>('all');
+  /** HIS ตอบเรื่องผลเพาะเชื้อหรือไม่ — false = ไม่รู้ (ไม่ใช่ "ไม่พบเชื้อดื้อยา") */
+  const [mdrChecked, setMdrChecked] = useState(true);
   const [wards, setWards] = useState<Ward[]>([]);
   const [patients, setPatients] = useState<PatientRecord[]>([]);
 
@@ -238,9 +316,11 @@ export default function PatientList() {
     let alive = true;
     const key = `${selectedWard}|${tick}`;
     axios.get(`/api/v1/patients/view-patient-by-ward/${selectedWard}`, { headers: authHeaders() })
-      .then(res => res.data?.success ? (res.data.data || []) : [])
-      .catch(error => { console.error('Error fetching patients:', error); return []; })
-      .then((rows: PatientRecord[]) => { if (alive) { setPatients(rows); setLoadedKey(key); } });
+      .then(res => res.data?.success
+        ? { rows: (res.data.data || []) as PatientRecord[], checked: res.data.mdr_checked !== false }
+        : { rows: [] as PatientRecord[], checked: true })
+      .catch(error => { console.error('Error fetching patients:', error); return { rows: [] as PatientRecord[], checked: true }; })
+      .then(({ rows, checked }) => { if (alive) { setPatients(rows); setMdrChecked(checked); setLoadedKey(key); } });
     return () => { alive = false; };
   }, [selectedWard, tick]);
 
@@ -434,10 +514,12 @@ export default function PatientList() {
   const isLong = (p: PatientRecord) => { const a = admitOf(p); return !!a && dayOfStay(a, today) >= 7; };
   const newCount = patients.filter(isNew).length;
   const longCount = patients.filter(isLong).length;
+  const hasMdr = (p: PatientRecord) => !!p.mdr?.length;
+  const mdrCount = patients.filter(hasMdr).length;
 
   const filteredPatients = patients
     .filter(matches)
-    .filter(p => quick === 'new' ? isNew(p) : quick === 'long' ? isLong(p) : true)
+    .filter(p => quick === 'new' ? isNew(p) : quick === 'long' ? isLong(p) : quick === 'mdr' ? hasMdr(p) : true)
     .sort((a, b) => bedOf(a).localeCompare(bedOf(b), undefined, { numeric: true }));
   const filteredDischargedPatients = dischargedPatients.filter(matches);
 
@@ -456,9 +538,10 @@ export default function PatientList() {
     title: 'ผู้ป่วย', key: 'name',
     render: (_, r) => (
       <div className="min-w-0">
-        <div className={`font-semibold ${muted ? 'text-gray-600' : 'text-gray-900'}`}>
-          {nameOf(r) || '-'}
-          {r.age != null && <span className="ml-2 text-xs font-normal text-gray-500">{r.age} ปี</span>}
+        <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 font-semibold ${muted ? 'text-gray-600' : 'text-gray-900'}`}>
+          <span>{nameOf(r) || '-'}</span>
+          {r.age != null && <span className="text-xs font-normal text-gray-500">{r.age} ปี</span>}
+          {!!r.mdr?.length && <MdrBadge hits={r.mdr} />}
         </div>
         <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-gray-500 tabular-nums">
           <span>HN <b className="font-semibold text-gray-700">{r.hn}</b></span>
@@ -562,10 +645,15 @@ export default function PatientList() {
   ];
 
   /* การ์ดสรุปด้านบน — กดเพื่อกรอง (กดซ้ำ = ทั้งหมด) */
-  const tiles: { key: 'all' | 'new' | 'long' | 'out'; label: string; value: number | string; icon: React.ReactNode; tone: string }[] = [
+  const tiles: { key: 'all' | 'new' | 'long' | 'mdr' | 'out'; label: string; value: number | string; icon: React.ReactNode; tone: string }[] = [
     { key: 'all', label: 'ผู้ป่วยในหอ', value: selectedWard ? patients.length : '–', icon: <PiBedBold />, tone: 'bg-teal-100 text-teal-700' },
     { key: 'new', label: 'รับใหม่วันนี้', value: selectedWard ? newCount : '–', icon: <PiUserPlusBold />, tone: 'bg-emerald-100 text-emerald-700' },
     { key: 'long', label: 'นอน ≥ 7 วัน', value: selectedWard ? longCount : '–', icon: <PiClockBold />, tone: 'bg-orange-100 text-orange-700' },
+    {
+      key: 'mdr', label: mdrChecked ? 'เชื้อดื้อยาใน 90 วัน' : 'เชื้อดื้อยา: HIS ไม่ตอบ',
+      value: !selectedWard ? '–' : mdrChecked ? mdrCount : '?', icon: <PiVirusBold />,
+      tone: mdrCount > 0 ? 'bg-red-100 text-red-700' : 'bg-gray-100 text-gray-500',
+    },
     { key: 'out', label: `จำหน่าย ${beShort(dischargedDateRange[0], false)}–${beShort(dischargedDateRange[1], false)}`, value: selectedWard ? dischargedPatients.length : '–', icon: <PiSignOutBold />, tone: 'bg-slate-100 text-slate-600' },
   ];
   const onTile = (k: typeof tiles[number]['key']) => {
@@ -608,7 +696,7 @@ export default function PatientList() {
         </div>
 
         {/* การ์ดสรุป */}
-        <div className="mb-4 grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="mb-4 grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
           {tiles.map(t => {
             const on = t.key === 'out' ? activeTab === 'discharged' : activeTab === 'current' && quick === t.key && t.key !== 'all';
             return (
@@ -654,6 +742,10 @@ export default function PatientList() {
                   aria-label="ช่วงวันที่จำหน่าย"
                 />
               )}
+              <Button icon={<PiCubeBold />} onClick={() => setMap3dOpen(true)} disabled={!selectedWard || loading}
+                className={mdrCount > 0 ? 'border-red-300! text-red-700!' : ''}>
+                ผัง 3D เชื้อดื้อยา
+              </Button>
               <Button icon={<VscRefresh />} onClick={activeTab === 'current' ? fetchPatients : fetchDischargedPatients}
                 loading={activeTab === 'current' ? loading : dischargedLoading} disabled={!selectedWard}>
                 รีเฟรช
@@ -704,6 +796,33 @@ export default function PatientList() {
             ]}
           />
         </Card>
+
+        {/* ---------- ผัง 3D การนอนของผู้ป่วยเชื้อดื้อยา (จำลอง ไม่บันทึก) ---------- */}
+        <Drawer
+          open={map3dOpen}
+          onClose={() => setMap3dOpen(false)}
+          placement="bottom"
+          size="100vh"
+          destroyOnHidden
+          title={<span className="flex items-center gap-2"><PiCubeBold className="text-teal-700" aria-hidden /> ผัง 3D เชื้อดื้อยา
+            <span className="text-sm font-normal text-gray-500">
+              · {currentWardName} · {patients.length} คน
+              {selectedWard && WARD_PRESETS[selectedWard] ? ` · ${WARD_PRESETS[selectedWard].note}` : ' · ผังเดาจากเลขเตียง'}
+              {!mdrChecked && ' · HIS ไม่ตอบ (ไม่มีข้อมูลเชื้อ)'}
+            </span></span>}
+          classNames={{ body: 'bg-slate-50! p-3!' }}
+        >
+          {map3dOpen && (
+            <WardMdr3D
+              key={`${selectedWard}|${tick}`}
+              wardName={currentWardName}
+              totalBeds={wards.find(w => w.his_code === selectedWard)?.bed ?? null}
+              preset={selectedWard ? WARD_PRESETS[selectedWard] ?? null : null}
+              wardCode={selectedWard || null}
+              patients={patients.map(p => ({ key: String(p.admission_list_id), name: nameOf(p), hn: p.hn, an: p.an, bedno: bedOf(p), mdr: p.mdr }))}
+            />
+          )}
+        </Drawer>
 
         {/* ---------- ลิ้นชักจำหน่าย / ย้าย ---------- */}
         <Drawer

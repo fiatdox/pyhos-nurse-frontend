@@ -6,6 +6,7 @@ import * as echarts from 'echarts';
 import axios from 'axios';
 import { message } from 'antd';
 import { useThemeMode } from '../../lib/theme';
+import { periodKey, periodParams, type IcPeriod } from '../../lib/icPeriod';
 import { registerNurseDark, chartThemeName } from '../../lib/echartsTheme';
 
 interface DepResult {
@@ -13,8 +14,9 @@ interface DepResult {
   cc: number;
 }
 
-/** fy = ปีงบประมาณ พ.ศ. ไม่ส่ง = ปีงบปัจจุบัน */
-const NestPie = ({ fy }: { fy?: number }) => {
+/** period = ปีงบประมาณ หรือช่วงวันที่กำหนดเอง */
+const NestPie = ({ period }: { period: IcPeriod }) => {
+  const key = periodKey(period);
   const chartRef = useRef<HTMLDivElement>(null);
   const [outerData, setOuterData] = useState<{name: string, value: number}[]>([]);
   const router = useRouter();
@@ -32,7 +34,7 @@ const NestPie = ({ fy }: { fy?: number }) => {
           return;
         }
         const headers = { Authorization: `Bearer ${token}` };
-        const res = await axios.get('/api/v1/ic/result-dep-in-fiscal-year', { headers, params: { fy } });
+        const res = await axios.get('/api/v1/ic/result-dep-in-fiscal-year', { headers, params: periodParams(period) });
         
         if (res.data && res.data.success && Array.isArray(res.data.data)) {
           const formatted = res.data.data.map((item: DepResult) => ({
@@ -52,7 +54,8 @@ const NestPie = ({ fy }: { fy?: number }) => {
       }
     };
     fetchData();
-  }, [fy, router]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key แทน period ทั้งก้อน
+  }, [key, router]);
 
   useEffect(() => {
     let chartInstance: echarts.ECharts | null = null;

@@ -22,12 +22,13 @@ import { TbReportSearch } from 'react-icons/tb';
  * คนที่รู้ URL ยังพิมพ์เข้าไปได้ และการกันข้อมูลจริงอยู่ที่ endpoint ฝั่งเซิร์ฟเวอร์เสมอ
  */
 
-export type MenuGroup = 'nursing' | 'pharmacy' | 'nutrition' | 'vendor' | 'admin';
+export type MenuGroup = 'nursing' | 'pharmacy' | 'nutrition' | 'lab' | 'vendor' | 'admin';
 
 export const GROUPS: { key: MenuGroup; label: string; hint: string }[] = [
     { key: 'nursing', label: 'งานพยาบาล', hint: 'กลุ่มงานการพยาบาลทุกหน่วย · ฝ่ายการพยาบาล · งานป้องกันการติดเชื้อ' },
     { key: 'pharmacy', label: 'ห้องยา', hint: 'กลุ่มงานเภสัชกรรม' },
     { key: 'nutrition', label: 'โภชนาการ', hint: 'กลุ่มงานโภชนศาสตร์' },
+    { key: 'lab', label: 'เทคนิคการแพทย์', hint: 'กลุ่มงานเทคนิคการแพทย์ และพยาธิวิทยาคลินิก' },
     { key: 'vendor', label: 'บริษัททำอาหาร', hint: 'บัญชีบริษัทผู้รับจ้าง ไม่ใช่เจ้าหน้าที่โรงพยาบาล' },
     { key: 'admin', label: 'แอดมิน', hint: 'บัญชีที่มีบทบาท ADMIN ในทะเบียนบุคลากร' },
 ];
@@ -90,7 +91,8 @@ export const MENU: MenuSection[] = [
         key: 'ic',
         heading: 'IC : Infection Controls',
         icon: PiVirusBold,
-        groups: ['nursing', 'admin'],
+        /* นักเทคนิคการแพทย์เห็นด้วย เพราะผลเพาะเชื้อดื้อยาทั้งหมดมาจากห้องแล็บ ทำงานร่วมกับทีม IC */
+        groups: ['nursing', 'lab', 'admin'],
         items: [
             { key: 'ic.opd', href: '/ic/opd', label: 'OPD Daily', icon: TbReportSearch },
             { key: 'ic.ipd', href: '/ic/ipd', label: 'IPD Daily', icon: TbReportSearch },

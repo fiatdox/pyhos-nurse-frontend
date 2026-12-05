@@ -22,8 +22,38 @@ const decoderFor = (codepage: number): TextDecoder => {
     }
 };
 
+/**
+ * RTF ที่ถูกบันทึกลง HIS แบบไม่ escape เครื่องหมาย \ (ราว 4-5% ของผลเพาะเชื้อ)
+ * MySQL ตีความ \r \t \b \n เป็นอักษรควบคุม และตัด \ หน้าอักษรอื่นทิ้ง
+ * เช่น "{\rtf1\ansi" → "{" + CR + "tf1ansi", "\par" → "par", "\tab" → TAB + "ab"
+ * ซ่อมกลับเป็น RTF ไม่ได้ จึงลอกส่วนควบคุมที่รู้จักออกให้เหลือเนื้อความ
+ * (อักษรไทยในผลพวกนี้หายเป็น ? ตั้งแต่ตอนบันทึก กู้คืนไม่ได้)
+ */
+const looksStrippedRtf = (s: string) => /^\s*\{\r?tf1/.test(s);
+
+/** คำควบคุมที่มักอยู่ต้นเอกสารก่อนเนื้อความ (ติดกันไม่มีช่องว่างเพราะ \ หายไป) */
+const HEAD_WORDS = /^(?:\s*(?:ansicpg\d+|ansi|deff\d+|deflang\d+|viewkind\d+|uc\d+|pard|plain|lang\d+|fs\d+|f\d+|cf\d+|qc|ql|qr|sa\d+|sb\d+|sl\d+|slmult\d+|nowidctlpar|li\d+|ri\d+|fi-?\d+|tx\d+|b0|i0|ulnone)\s?)+/;
+
+function strippedRtfToText(input: string): string {
+    let t = input.replace(/^\s*\{\r?tf1/, '');
+    /* ตัดกลุ่มตารางฟอนต์/สี/สไตล์ (ซ้อนวงเล็บได้หนึ่งชั้น) */
+    t = t.replace(/\{\*?(?:fonttbl|colortbl|stylesheet|generator|info)(?:[^{}]|\{[^{}]*\})*\}/g, '');
+    t = t.replace(HEAD_WORDS, '');
+    t = t
+        .replace(/\tab/g, '\t')                         // \tab
+        .replace(/[\b\0](?:0|\s)?/g, '')                // \b, \b0 (ตัวหนา), \0
+        .replace(/[\r\n]/g, '')                         // CR/LF ที่เกิดจาก \r \n ไม่ใช่ขึ้นบรรทัดจริง
+        .replace(/par(?: |(?=[}]|$))/g, '\n')           // \par = ขึ้นบรรทัด
+        .replace(/[{}]/g, '');
+    return decodeEntities(t
+        .split('\n').map(l => l.replace(/\s+$/, '')).join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim());
+}
+
 export function rtfToText(input: string | null | undefined): string {
     if (!input) return '';
+    if (looksStrippedRtf(input)) return strippedRtfToText(input);
     if (!/^\s*\{\\rtf/.test(input)) return decodeEntities(input.replace(/\r\n?/g, '\n').trim());
 
     let decoder = decoderFor(874);

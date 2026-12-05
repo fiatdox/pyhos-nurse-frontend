@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Card, Input, Button, Table, Drawer, Form, Select, DatePicker, message, Tag, Tooltip } from 'antd';
+import { App, Card, Input, Button, Table, Drawer, Form, Select, DatePicker, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -103,6 +103,8 @@ const wardValue = (w: Ward) => w.his_code || String(w.ward);
 const wardLabel = (w: Ward) => w.ward_name || w.name || String(w.ward);
 
 export default function RegisterPage() {
+  /* message จาก <App> (ThemeProvider ที่ layout ราก) ให้ใช้ธีม/โหมดมืดเดียวกับหน้า — ตัว static ของ antd อ่าน context ไม่ได้ */
+  const { message } = App.useApp();
   const [form] = Form.useForm<RegisterForm>();
   const router = useRouter();
 

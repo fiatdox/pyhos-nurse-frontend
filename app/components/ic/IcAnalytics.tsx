@@ -12,21 +12,24 @@ import { useThemeMode } from '../../lib/theme';
 import {
     STATUS, StatusBadge, Kpi, Section, useChart, baseText, grid, axisLine, nf, fmtPct, share, type Status,
 } from '../../lib/dashboardKit';
+import { periodKey, periodParams, priorName as priorNameOf, type IcPeriod } from '../../lib/icPeriod';
 
 /* ───────────────────────── รูปข้อมูลจาก GET /api/v1/ic/analytics ───────────────────────── */
 
-type GroupKey = 'CRE' | 'CRAB' | 'CRPA' | 'VRE' | 'MRSA' | 'ESCR' | 'MDR' | 'OTHER';
+export type GroupKey = 'CRE' | 'CRAB' | 'CRPA' | 'VRE' | 'MRSA' | 'ESCR' | 'MDR' | 'OTHER';
 type Counts = Record<GroupKey, number>;
 interface Top { name: string; n: number }
 interface Matrix { rows: { name: string; total: number; counts: Counts }[]; other_rows: number; other_total: number }
 
 interface Analytics {
+    /** true = ช่วงกำหนดเอง (เทียบกับวันเดียวกันของปีก่อน ไม่ใช่ปีงบก่อน) */
+    custom?: boolean;
     fiscal_year: number;
     current_fiscal_year: number;
     start_date: string;
     end_date: string;
     until_date: string;
-    prior: { fiscal_year: number; start_date: string; end_date: string; same_until: string };
+    prior: { fiscal_year: number | null; start_date: string; end_date: string; same_until: string };
     definitions: {
         groups: GroupKey[]; critical_groups: GroupKey[];
         ho_day: number; cluster_window_days: number; cluster_min_patients: number;
@@ -70,7 +73,7 @@ interface Analytics {
    คู่ที่ติดกันแย่ที่สุดสำหรับคนตาบอดสี ΔE 9.2 สว่าง / 9.4 มืด (เกณฑ์ ≥ 8)
    CRE แดงเหมือนป้ายในหน้าอื่นของงาน IC ส่วน "อื่นๆ" เป็นเทา ไม่แย่งสายตา
    กลุ่มที่เหลือเลือกสีจากลำดับที่ผ่านเกณฑ์ ไม่ได้ตามป้ายเดิม จึงแสดงชื่อกลุ่มคู่สีทุกที่ */
-const GROUP_COLOR: Record<'light' | 'dark', Record<GroupKey, string>> = {
+export const GROUP_COLOR: Record<'light' | 'dark', Record<GroupKey, string>> = {
     light: {
         CRE: '#e34948', CRAB: '#2a78d6', CRPA: '#eda100', VRE: '#e87ba4',
         MRSA: '#6250d6', ESCR: '#eb6834', MDR: '#1baf7a', OTHER: '#a3a29d',
@@ -81,11 +84,11 @@ const GROUP_COLOR: Record<'light' | 'dark', Record<GroupKey, string>> = {
     },
 };
 
-const GROUP_LABEL: Record<GroupKey, string> = {
+export const GROUP_LABEL: Record<GroupKey, string> = {
     CRE: 'CRE', CRAB: 'CRAB', CRPA: 'CRPA', VRE: 'VRE', MRSA: 'MRSA', ESCR: 'ESCR', MDR: 'MDR', OTHER: 'อื่นๆ',
 };
 
-const GROUP_HINT: Record<GroupKey, string> = {
+export const GROUP_HINT: Record<GroupKey, string> = {
     CRE: 'Enterobacterales ดื้อ carbapenem',
     CRAB: 'Acinetobacter baumannii ดื้อ carbapenem',
     CRPA: 'Pseudomonas aeruginosa ดื้อ carbapenem',
@@ -172,13 +175,13 @@ type Monthly = Analytics['monthly'];
 
 /** ผลเพาะเชื้อรายเดือนแยกกลุ่มดื้อยา (แท่งซ้อน) + ยอดรวมปีงบก่อน (เส้นประ) — หน่วยเดียวกัน แกนเดียว */
 function MonthlyGroups({ data, groups, priorFy, partial, dark }: {
-    data: Monthly; groups: GroupKey[]; priorFy: number;
+    data: Monthly; groups: GroupKey[]; priorFy: number | null;
     /** เดือนที่ยังไม่จบ (YYYY-MM) และวันสุดท้ายที่นับ — เทียบกับเดือนเต็มของปีก่อนต้องรู้ว่ายังไม่ครบ */
     partial: { month: string; until: string } | null; dark: boolean;
 }) {
     const pal = dark ? PALETTE.dark : PALETTE.light;
     const colors = GROUP_COLOR[dark ? 'dark' : 'light'];
-    const priorName = `ปีงบ ${priorFy} (รวม)`;
+    const priorName = `${priorNameOf(priorFy)} (รวม)`;
     const ref = useChart({
         textStyle: baseText(dark),
         grid: { left: 44, right: 16, top: 56, bottom: 32 },
@@ -440,30 +443,33 @@ function TatTrend({ data, dark }: { data: Monthly; dark: boolean }) {
  *
  * ตัวเลขทุกตัวคิดที่เซิร์ฟเวอร์ หน้านี้ไม่ได้รับ HN หรือชื่อผู้ป่วย
  */
-export default function IcAnalytics({ fy }: { fy: number }) {
+export default function IcAnalytics({ period }: { period: IcPeriod }) {
     const router = useRouter();
     const { resolved } = useThemeMode();
     const dark = resolved === 'dark';
 
-    /* เก็บผลพร้อมปีงบที่ขอ แล้วอนุมานว่ากำลังโหลดจากปีที่ไม่ตรงกัน
-       ระหว่างเปลี่ยนปี ข้อมูลปีเดิมยังอยู่บนจอแบบจาง ไม่กระพริบว่างทั้งหน้า */
-    const [result, setResult] = useState<{ fy: number; data: Analytics | null; error: string } | null>(null);
+    /* เก็บผลพร้อมช่วงที่ขอ แล้วอนุมานว่ากำลังโหลดจากช่วงที่ไม่ตรงกัน
+       ระหว่างเปลี่ยนช่วง ข้อมูลเดิมยังอยู่บนจอแบบจาง ไม่กระพริบว่างทั้งหน้า */
+    const key = periodKey(period);
+    const [result, setResult] = useState<{ key: string; data: Analytics | null; error: string } | null>(null);
     const [monthlyView, setMonthlyView] = useState<'chart' | 'table'>('chart');
     const [matrixBy, setMatrixBy] = useState<'organism' | 'specimen'>('organism');
 
     useEffect(() => {
         let stale = false;
-        axios.get('/api/v1/ic/analytics', { headers: getAuthHeaders(), params: { fy } })
-            .then(res => { if (!stale) setResult({ fy, data: res.data.data as Analytics, error: '' }); })
+        axios.get('/api/v1/ic/analytics', { headers: getAuthHeaders(), params: periodParams(period) })
+            .then(res => { if (!stale) setResult({ key, data: res.data.data as Analytics, error: '' }); })
             .catch(err => {
                 if (stale) return;
                 if (axios.isAxiosError(err) && err.response?.status === 401) { router.push('/'); return; }
-                setResult({ fy, data: null, error: 'โหลดข้อมูลวิเคราะห์ไม่สำเร็จ' });
+                const msg = axios.isAxiosError(err) && err.response?.status === 400 ? String(err.response.data?.message ?? '') : '';
+                setResult({ key, data: null, error: msg || 'โหลดข้อมูลวิเคราะห์ไม่สำเร็จ' });
             });
         return () => { stale = true; };
-    }, [fy, router]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- key แทน period ทั้งก้อน (ออบเจ็กต์ใหม่ทุก render)
+    }, [key, router]);
 
-    const loading = result?.fy !== fy;
+    const loading = result?.key !== key;
     const data = result?.data ?? null;
     const error = result?.error ?? '';
 
@@ -472,9 +478,9 @@ export default function IcAnalytics({ fy }: { fy: number }) {
     /* กราฟรายเดือนแสดงทั้งปีไว้เทียบเส้นปีก่อน ส่วนเวลาออกผลตัดเดือนที่ยังไม่ถึงทิ้ง
        ต้องคงตัวแปรเดิมไว้ข้ามการ render ไม่งั้นกราฟจะถูกสร้างใหม่ทุกครั้งที่กดสลับมุมมอง */
     const pastMonths = useMemo(() => data?.monthly.filter(m => !m.future) ?? [], [data]);
-    /* ปีงบปัจจุบัน เดือนล่าสุดยังไม่จบ (วันสุดท้ายของเดือนถือว่าครบ) */
+    /* เดือนสุดท้ายของช่วงยังไม่จบ (ปีงบปัจจุบัน หรือช่วงกำหนดเองที่จบกลางเดือน) — วันสุดท้ายของเดือนถือว่าครบ */
     const partial = useMemo(() => {
-        if (!data || data.fiscal_year !== data.current_fiscal_year) return null;
+        if (!data) return null;
         const u = data.until_date;
         const lastDay = new Date(Date.UTC(Number(u.slice(0, 4)), Number(u.slice(5, 7)), 0)).getUTCDate();
         return Number(u.slice(8, 10)) < lastDay ? { month: u.slice(0, 7), until: u } : null;
@@ -537,7 +543,11 @@ export default function IcAnalytics({ fy }: { fy: number }) {
     /* ป้ายเฉพาะของกลุ่มก้อน: สิ่งที่ต้องทำคือไปสอบสวน ไม่ใช่ "แก้" ตัวเลข */
     const clusterStatus: Status = s.active_clusters > 0 ? { ...STATUS.critical, label: 'สอบสวน' }
         : s.clusters > 0 ? { ...STATUS.warning, label: 'ทบทวน' } : { ...STATUS.good, label: 'ไม่พบ' };
-    const priorTxt = `ช่วงเดียวกันของปีงบ ${data.prior.fiscal_year}: ${beDate(data.prior.start_date)} – ${beDate(data.prior.same_until)}`;
+    const priorLabel = priorNameOf(data.prior.fiscal_year);
+    const priorTxt = data.prior.fiscal_year
+        ? `ช่วงเดียวกันของปีงบ ${data.prior.fiscal_year}: ${beDate(data.prior.start_date)} – ${beDate(data.prior.same_until)}`
+        : `ช่วงเดียวกันของปีก่อน: ${beDate(data.prior.start_date)} – ${beDate(data.prior.same_until)}`;
+    const periodWord = data.custom ? 'ช่วงนี้' : 'ปีงบนี้';
     const matrix = matrixBy === 'organism' ? data.organism_matrix : data.specimen_matrix;
 
     return (
@@ -559,7 +569,7 @@ export default function IcAnalytics({ fy }: { fy: number }) {
                     hint="สัดส่วนผลเพาะเชื้อที่เก็บระหว่างนอนโรงพยาบาล ที่เหลือเป็นผู้ป่วยนอกหรือเก็บก่อนรับไว้นอน"
                     sub={`ผู้ป่วยนอก ${nf.format(s.opd_isolates)} · 3 วันแรก ${nf.format(s.co_isolates)} · วันที่ ${def.ho_day}+ ${nf.format(s.ho_isolates)}`} />
                 <Kpi label="ผู้ป่วยที่พบซ้ำ" value={nf.format(s.repeat_patients)}
-                    hint="ผู้ป่วยที่มีผลเพาะเชื้อดื้อยามากกว่าหนึ่งครั้งในปีงบนี้"
+                    hint={`ผู้ป่วยที่มีผลเพาะเชื้อดื้อยามากกว่าหนึ่งครั้งใน${periodWord}`}
                     sub={`${fmtPct(share(s.repeat_patients, s.patients))} ของผู้ป่วย`} />
                 <Kpi label="สั่งตรวจ → ยืนยันผล (P50)" value={fmtDays(s.tat_p50)}
                     hint="ช่วงที่ยังไม่รู้ว่าเป็นเชื้อดื้อยา ผู้ป่วยอาจยังไม่ได้แยก · นับเฉพาะผลที่หาใบสั่งตรวจเจอ"
@@ -570,8 +580,8 @@ export default function IcAnalytics({ fy }: { fy: number }) {
             </div>
 
             {s.isolates === 0 ? (
-                <Section title="ยังไม่มีข้อมูลในปีงบนี้">
-                    <Empty description={`ยังไม่มีผลเพาะเชื้อดื้อยาในปีงบ ${data.fiscal_year} · ปีงบ ${data.prior.fiscal_year} ทั้งปีมี ${nf.format(s.prior_full_year.isolates)} ครั้ง`} />
+                <Section title={`ยังไม่มีข้อมูลใน${periodWord}`}>
+                    <Empty description={`ยังไม่มีผลเพาะเชื้อดื้อยาใน${periodWord} · ${priorLabel} ทั้งช่วงมี ${nf.format(s.prior_full_year.isolates)} ครั้ง`} />
                 </Section>
             ) : (
                 <>
@@ -579,7 +589,7 @@ export default function IcAnalytics({ fy }: { fy: number }) {
                         <div className="xl:col-span-3">
                             <Section
                                 title="ผลเพาะเชื้อดื้อยารายเดือน แยกกลุ่มการดื้อยา"
-                                hint={`เส้นประ = ยอดรวมของปีงบ ${data.prior.fiscal_year} เดือนเดียวกัน · ผลที่มีหลายกลุ่มนับเป็นกลุ่มที่เร่งด่วนที่สุด`
+                                hint={`เส้นประ = ยอดรวมของ${priorLabel} เดือนเดียวกัน · ผลที่มีหลายกลุ่มนับเป็นกลุ่มที่เร่งด่วนที่สุด`
                                     + (partial ? ` · ${monthLabel(partial.month)} ยังไม่ครบเดือน (นับถึง ${beDate(partial.until)})` : '')}
                                 extra={<Segmented size="small" value={monthlyView} onChange={v => setMonthlyView(v as 'chart' | 'table')}
                                     options={[{ value: 'chart', label: 'กราฟ' }, { value: 'table', label: 'ตาราง' }]} />}
@@ -598,7 +608,7 @@ export default function IcAnalytics({ fy }: { fy: number }) {
                                                     render: (_: unknown, m: Monthly[number]) => (m.future ? '–' : m.groups[g] || ''),
                                                 })),
                                                 { title: 'คน', key: 'p', align: 'right', render: (_: unknown, m: Monthly[number]) => (m.future ? '–' : m.patients) },
-                                                { title: `ปีงบ ${data.prior.fiscal_year}`, dataIndex: 'prior_isolates', align: 'right' },
+                                                { title: priorLabel, dataIndex: 'prior_isolates', align: 'right' },
                                                 { title: 'ติดใน รพ.', key: 'ho', align: 'right', render: (_: unknown, m: Monthly[number]) => (m.future ? '–' : m.ho_events) },
                                                 { title: 'วันนอน', key: 'pd', align: 'right', render: (_: unknown, m: Monthly[number]) => (m.future ? '–' : nf.format(m.patient_days)) },
                                                 { title: 'อัตรา/1,000', key: 'r', align: 'right', render: (_: unknown, m: Monthly[number]) => fmtRate(m.ho_rate) },
@@ -610,7 +620,7 @@ export default function IcAnalytics({ fy }: { fy: number }) {
                         <div className="xl:col-span-2">
                             <Section
                                 title="อัตราต่อ 1,000 วันนอน"
-                                hint={`ทั้งปี: ติดในโรงพยาบาล ${fmtRate(s.ho_rate)} · ผู้ป่วยในทั้งหมด ${fmtRate(s.inpatient_rate)} (${nf.format(s.patient_days)} วันนอน) · เทียบข้ามเดือนและข้ามปีได้แม้จำนวนผู้ป่วยต่างกัน`}
+                                hint={`ทั้ง${data.custom ? 'ช่วง' : 'ปี'}: ติดในโรงพยาบาล ${fmtRate(s.ho_rate)} · ผู้ป่วยในทั้งหมด ${fmtRate(s.inpatient_rate)} (${nf.format(s.patient_days)} วันนอน) · เทียบข้ามเดือนและข้ามปีได้แม้จำนวนผู้ป่วยต่างกัน`}
                             >
                                 <RateTrend data={months} dark={dark} />
                             </Section>
@@ -639,7 +649,7 @@ export default function IcAnalytics({ fy }: { fy: number }) {
                             </Section>
                         </div>
                         <div className="xl:col-span-2">
-                            <Section title="ผู้ป่วยตามช่วงอายุ" hint="นับเป็นคน ใช้อายุ ณ ผลแรกของปีงบ · ชี้ที่แท่งเพื่อดูเพศ">
+                            <Section title="ผู้ป่วยตามช่วงอายุ" hint={`นับเป็นคน ใช้อายุ ณ ผลแรกของ${data.custom ? 'ช่วง' : 'ปีงบ'} · ชี้ที่แท่งเพื่อดูเพศ`}>
                                 <AgeBars data={data.age_bands} dark={dark} />
                             </Section>
                         </div>
