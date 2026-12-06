@@ -74,11 +74,11 @@ function MiniSheet({ label }: { label: string }) {
 /* ภาพตัวอย่างของแต่ละแบบ ให้แอดมินเห็นก่อนเลือกว่าหน้าจอห้องยาจะเป็นอย่างไร */
 function Preview({ mode }: { mode: RxFileView }) {
     return (
-        <div className="rounded border border-gray-200 dark:border-gray-700 bg-slate-100 dark:bg-[#1f1f1f] overflow-hidden" aria-hidden>
-            <div className="flex items-center gap-1 px-2 py-1 border-b border-gray-200 dark:border-gray-700 text-[10px]">
+        <div className="rounded border border-gray-200 bg-slate-100 dark:bg-[#1f1f1f] overflow-hidden" aria-hidden>
+            <div className="flex items-center gap-1 px-2 py-1 border-b border-gray-200 text-[10px]">
                 {mode === 'tabs' ? (
                     <>
-                        <span className="px-1.5 rounded bg-white dark:bg-gray-700 shadow-xs">หน้า 1</span>
+                        <span className="px-1.5 rounded bg-white shadow-xs">หน้า 1</span>
                         <span className="px-1.5 text-gray-500">หน้า 2</span>
                     </>
                 ) : (
@@ -183,8 +183,8 @@ export default function RxFileViewPage() {
                                 <label
                                     key={m.value}
                                     className={`rounded border p-3 cursor-pointer transition-colors flex flex-col gap-2 ${draft === m.value
-                                        ? 'border-emerald-500 bg-emerald-50 dark:bg-[#162312]'
-                                        : 'border-gray-200 dark:border-gray-700'}`}
+                                        ? 'border-emerald-500 bg-emerald-50'
+                                        : 'border-gray-200'}`}
                                 >
                                     <Radio value={m.value} id={`view-${m.value}`}>
                                         <span className="font-semibold">{m.title}</span>
