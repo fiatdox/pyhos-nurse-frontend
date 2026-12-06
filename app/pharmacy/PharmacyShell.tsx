@@ -101,7 +101,7 @@ export default function PharmacyShell({ children }: { children: React.ReactNode 
             if (!token) { router.replace('/'); return; }
 
             try {
-                const res = await fetch('/api/v1/system/wardsV1', { headers: authHeaders() });
+                const res = await fetch('/api/v1/system/wardsV1?scope=rx', { headers: authHeaders() });
                 const json = await res.json();
                 setWardList((json?.data ?? []).map((w: { ward: number | string; ward_name: string }) => ({
                     ward: Number(w.ward), ward_name: w.ward_name,

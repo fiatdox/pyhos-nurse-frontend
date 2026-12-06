@@ -37,7 +37,7 @@ interface MissingOrder {
     files: RxFile[];
 }
 
-type Admission = 'admitted_here' | 'admitted' | 'discharged' | 'none';
+type Admission = 'admitted_here' | 'admitted' | 'discharged' | 'none' | 'opd_today';
 
 interface Lookup {
     hn: string;
@@ -66,6 +66,7 @@ const PRIORITY: Record<string, { label: string; color: string } | undefined> = {
 /* สถานะการนอนเทียบกับหอที่ส่งใบ — เลขที่ไม่ได้นอนอยู่เลยน่าสงสัยว่าพิมพ์ผิด */
 const admissionText = (l: Lookup) => {
     if (l.admission === 'admitted_here') return { color: 'green', text: 'นอนหอที่ส่งใบ' };
+    if (l.admission === 'opd_today') return { color: 'green', text: `ผู้ป่วยนอกวันนี้${l.ward_name ? ` · ${l.ward_name}` : ''}` };
     if (l.admission === 'admitted') return { color: 'gold', text: `นอน${l.ward_name ? ` ${l.ward_name}` : 'หออื่น'}` };
     if (l.admission === 'discharged') {
         return { color: 'default', text: `จำหน่ายแล้ว${l.discharged_at ? ` ${dayjs(l.discharged_at).format('D MMM')}` : ''}` };

@@ -30,6 +30,7 @@ import { useRxSocket, createBeeper, type RxOrderEvent } from '../../lib/rxSocket
 import { SHIFTS, shiftRange, type ShiftKey } from '../../lib/rxShifts';
 import { PRIORITY, PRIORITY_ORDER, PriorityDot, type RxPriority } from '../../lib/rxPriority';
 import { TubeFeedTag } from '../../lib/rxTubeFeed';
+import { ChemoTag } from '../../lib/rxChemo';
 import { PurgedNotice, PurgedTag, useRxRetention } from '../../lib/rxRetention';
 import { RxDay, byTime } from '../../lib/rxDate';
 import RxBoard, { BoardCard, type BoardColumn } from '../../components/RxBoard';
@@ -74,6 +75,8 @@ interface RxOrder {
     resend_of: string | null;
     /** ผู้ป่วยได้รับอาหารทางสายยาง ต้องเตรียมยาให้ใช้ทางสายได้ */
     tube_feed: boolean;
+    /** ใบจากหองานเคมีบำบัด (ดูจากหอที่ส่ง ค่าตั้ง rx_chemo) — backend เก่ายังไม่ส่งมา */
+    is_chemo?: boolean;
     file_count: number;
     /** ไฟล์ภาพทุกไฟล์ของใบนี้ถูกลบตามระยะเวลาจัดเก็บแล้ว */
     files_purged: boolean;
@@ -928,8 +931,9 @@ export default function PharmacyQueuePage() {
                             )}
                             {r.patient_name || <span className="text-gray-500 font-normal">ไม่ระบุชื่อ</span>}
                         </div>
-                        {(r.tube_feed || r.files_purged) && (
+                        {(r.tube_feed || r.files_purged || r.is_chemo) && (
                             <div className="flex flex-wrap gap-1 mt-0.5">
+                                {r.is_chemo && <ChemoTag compact />}
                                 {r.tube_feed && <TubeFeedTag compact />}
                                 {r.files_purged && <PurgedTag />}
                             </div>
@@ -1391,9 +1395,23 @@ export default function PharmacyQueuePage() {
                                     </span>
                                     <ConsultTag className="ml-auto shrink-0" at={r.consult_at} note={r.consult_note} by={r.consult_by_name} count={r.consult_count} />
                                 </div>
-                                {r.tube_feed && <TubeFeedTag compact className="mt-1" />}
-                                <div className="text-xs text-gray-500 tabular-nums">
-                                    HN {r.hn || '-'}{r.an ? ` · AN ${r.an}` : ''}
+                                {(r.is_chemo || r.tube_feed) && (
+                                    <div className="flex flex-wrap gap-1 mt-1">
+                                        {r.is_chemo && <ChemoTag compact />}
+                                        {r.tube_feed && <TubeFeedTag compact />}
+                                    </div>
+                                )}
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-500 tabular-nums">
+                                    <span>HN {r.hn || '-'}{r.an ? ` · AN ${r.an}` : ''}</span>
+                                    {/*
+                                      ที่มาของ HN: ขึ้นเฉพาะ OCR / พิมพ์เอง ซึ่งต้องตรวจเลขกับภาพก่อน
+                                      บาร์โค้ด / ข้อความใน PDF เชื่อถือได้ ไม่ต้องขึ้น การ์ดจะได้ไม่ยาวเกินจำเป็น
+                                    */}
+                                    {r.hn_source !== 'barcode' && r.hn_source !== 'pdf_text' && (
+                                        <Tag color="orange" className="m-0! text-[11px]! leading-4!">
+                                            {(HN_SOURCE[r.hn_source] ?? HN_SOURCE.manual).label}
+                                        </Tag>
+                                    )}
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-1 mt-1.5">
@@ -1405,7 +1423,6 @@ export default function PharmacyQueuePage() {
                                         ? <PurgedTag />
                                         : <FileCountBadge n={r.file_count} compact />}
                                     {!r.his_verified && <Tag color="red" className="m-0! text-[11px]">ยังไม่ยืนยัน HIS</Tag>}
-                                    {/* ไม่แสดงที่มาของ HN (OCR/บาร์โค้ด/พิมพ์เอง) บนการ์ดกระดาน ให้การ์ดสั้นลง — ยังดูได้ในตาราง */}
                                 </div>
 
                                 {/* เวลารอขึ้นเฉพาะใบที่ยังไม่จบ ใบที่จบแล้วตัวเลขนี้ไม่มีความหมาย */}
@@ -1522,6 +1539,7 @@ export default function PharmacyQueuePage() {
                             </Tag>
                         )}
                         {open.resend_of && <Tag color="purple" className="m-0! font-semibold">ฉบับแก้</Tag>}
+                        {open.is_chemo && <ChemoTag />}
                         {open.tube_feed && <TubeFeedTag />}
                         <span className="font-semibold">{open.patient_name || 'ไม่ระบุชื่อ'}</span>
                         <span className="text-xs text-gray-500">HN {open.hn || '-'}{open.an ? ` · AN ${open.an}` : ''}</span>

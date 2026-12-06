@@ -18,6 +18,8 @@ import SectionHead from '@/app/components/SectionHead';
 import { colorOfResistance } from '@/app/components/ic/resistance';
 import Navbar from '../../components/Navbar';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
+import { IoFastFoodOutline } from 'react-icons/io5';
 import { WARD_PRESETS } from './wardPresets';
 
 /* three.js หนัก ~600 KB และใช้ WebGL — โหลดเฉพาะตอนเปิดผัง 3D และฝั่งเบราว์เซอร์เท่านั้น */
@@ -524,6 +526,8 @@ export default function PatientList() {
   const filteredDischargedPatients = dischargedPatients.filter(matches);
 
   const currentWardName = wards.find(w => w.his_code === selectedWard)?.ward_name || '-';
+  /** ลิงก์ไปหน้างานอื่นของหอเดียวกัน */
+  const withWard = (path: string) => (selectedWard ? `${path}?ward=${encodeURIComponent(selectedWard)}` : path);
 
   /* ---- คอลัมน์ร่วม ---- */
   const bedCol: ColumnsType<PatientRecord>[number] = {
@@ -681,6 +685,26 @@ export default function PatientList() {
               </div>
             </div>
           </div>
+          <div className="flex w-full sm:w-auto flex-wrap items-center gap-2">
+          {/*
+            ทางลัดไปหน้างานของหอเดียวกัน ส่งหอที่เลือกอยู่ไปด้วย (?ward=) ไม่ต้องเลือกหอซ้ำอีกรอบ
+            - ลงทะเบียนรับใหม่/รับย้าย: /ipd/register (ดึงรายชื่อจาก HIS ของหอ)
+            - สั่งอาหาร: /ipd/order-food
+          */}
+          <div className="order-last sm:order-first flex w-full sm:w-auto gap-2">
+            <Link href={withWard('/ipd/register')} className="flex-1 sm:flex-none">
+              <Button size="large" icon={<PiUserPlusBold />}
+                className="w-full bg-white! border-white! text-[#006b5f]! font-semibold hover:bg-teal-50!">
+                รับผู้ป่วย / รับย้าย
+              </Button>
+            </Link>
+            <Link href={withWard('/ipd/order-food')} className="flex-1 sm:flex-none">
+              <Button size="large" icon={<IoFastFoodOutline />}
+                className="w-full bg-white! border-white! text-[#006b5f]! font-semibold hover:bg-teal-50!">
+                สั่งอาหาร
+              </Button>
+            </Link>
+          </div>
           <Select
             value={selectedWard}
             onChange={handleWardChange}
@@ -693,6 +717,7 @@ export default function PatientList() {
           >
             {wards.map(w => <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>)}
           </Select>
+          </div>
         </div>
 
         {/* การ์ดสรุป */}

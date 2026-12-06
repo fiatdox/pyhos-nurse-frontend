@@ -12,7 +12,8 @@ export interface WardPatient {
     ward_name: string | null;
     /** เตียงจาก HIS (iptadm) — รายการเรียงตามเตียงน้อยไปมากจากเซิร์ฟเวอร์ */
     bedno?: string | null;
-    admission: 'admitted_here' | 'admitted' | 'discharged' | 'none';
+    /** opd_today = ผู้ป่วยนอกที่มารับบริการวันนี้ (หองานเคมีบำบัด) */
+    admission: 'admitted_here' | 'admitted' | 'discharged' | 'none' | 'opd_today';
     discharged_at: string | null;
     in_ward: boolean;
 }
@@ -125,7 +126,7 @@ export default function RxWardPatientPicker({ open, ward, wardName, thumb, onPic
                                     <span className={`shrink-0 w-20 rounded px-1.5 py-0.5 text-center text-sm font-bold tabular-nums
                                         ${p.bedno ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
                                             : 'bg-gray-50 text-gray-400 border border-gray-200'}`}>
-                                        {p.bedno ? `เตียง ${p.bedno}` : 'ไม่มีเตียง'}
+                                        {p.bedno ? `เตียง ${p.bedno}` : p.admission === 'opd_today' ? 'ผู้ป่วยนอก' : 'ไม่มีเตียง'}
                                     </span>
                                     <span className="font-semibold truncate">{p.ptname || 'ไม่มีชื่อในทะเบียน'}</span>
                                     {p.admission === 'discharged' && (

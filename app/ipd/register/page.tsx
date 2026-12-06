@@ -155,9 +155,11 @@ export default function RegisterPage() {
         const wardList: Ward[] = Array.isArray(wardRes.data) ? wardRes.data : wardRes.data.data || [];
         setWards(wardList);
         setShiftTypes(shiftRes.data.data || []);
-        // เปิดหอเดิมของเครื่องนี้ให้เลย (ถ้ายังมีอยู่ในรายการ)
-        let saved: string | null = null;
-        try { saved = localStorage.getItem(WARD_KEY); } catch { /* โหมดส่วนตัว/ปิด storage */ }
+        // มาจากปุ่ม "รับผู้ป่วย / รับย้าย" ในทะเบียนผู้ป่วย (?ward=) ใช้หอนั้น ไม่งั้นเปิดหอเดิมของเครื่องนี้ (ถ้ายังมีอยู่ในรายการ)
+        let saved: string | null = new URLSearchParams(window.location.search).get('ward');
+        if (!saved) {
+          try { saved = localStorage.getItem(WARD_KEY); } catch { /* โหมดส่วนตัว/ปิด storage */ }
+        }
         if (saved && wardList.some(w => wardValue(w) === saved)) void handleWardChange(saved);
       } catch (error) {
         console.error('Error fetching dropdown data:', error);

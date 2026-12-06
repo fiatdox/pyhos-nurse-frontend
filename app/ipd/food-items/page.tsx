@@ -2,7 +2,7 @@
 
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import {
-    Card, Button, Table, Tag, Input, Checkbox, Typography, Switch, Empty, Radio, Alert, Tooltip,
+    Card, Button, Table, Input, Checkbox, Typography, Switch, Empty, Segmented, Tooltip, Tag,
 } from 'antd';
 import { tableLoading } from '@/app/components/Skeletons';
 import type { TableColumnsType } from 'antd';
@@ -12,7 +12,7 @@ import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import Swal from 'sweetalert2';
 import Navbar from '../../components/Navbar';
-import { PiForkKnifeBold, PiPlusBold, PiMagnifyingGlassBold } from 'react-icons/pi';
+import { PiForkKnifeBold, PiPlusBold, PiMagnifyingGlassBold, PiInfoBold, PiCheckBold } from 'react-icons/pi';
 
 dayjs.extend(buddhistEra);
 dayjs.locale('th');
@@ -21,23 +21,26 @@ const { Title, Text } = Typography;
 
 /*
   ประเภทห้อง เรียงตามลำดับเดียวกับฝั่งเซิร์ฟเวอร์
-  ชื่อเมนูจะถูกสร้างเป็น 'ชื่อที่กรอก (ประเภท)' หนึ่งแถวต่อหนึ่งประเภทที่ติ๊ก
-  เพราะครัวคิดต้นทุนและจัดถาดแยกตามประเภทห้อง
+  ในฐานข้อมูลเป็นหนึ่งแถวต่อหนึ่งประเภท ชื่อ 'ข้าวต้มปลา (สามัญ)' เพราะครัวคิดต้นทุนและจัดถาดแยกตามประเภทห้อง
+  แต่หน้าจอนี้รวมเป็นอาหารละแถว แล้วเปิด/ปิดแยกประเภทในแถวเดียวกัน
+  (เดิมแสดงแถวละประเภท อาหารหนึ่งอย่างกระจายเป็นสามแถว คนใช้หาไม่เจอว่าเปิดประเภทไหนไว้บ้าง)
 */
 const FOOD_CLASSES = ['สามัญ', 'พิเศษ', 'VIP'] as const;
 type FoodClass = typeof FOOD_CLASSES[number];
+const isFoodClass = (v: string | null): v is FoodClass => FOOD_CLASSES.includes(v as FoodClass);
 
-const CLASS_COLOR: Record<string, string> = {
-    'สามัญ': 'green',
-    'พิเศษ': 'blue',
-    'VIP': 'gold',
-    'งดอาหาร (NPO)': 'default',
+/* จุดสีประจำประเภท ใช้คู่กับชื่อประเภทเสมอ ไม่ใช้สีอย่างเดียว */
+const CLASS_DOT: Record<string, string> = {
+    'สามัญ': 'bg-emerald-500',
+    'พิเศษ': 'bg-blue-500',
+    'VIP': 'bg-amber-500',
 };
 
 /** ตัดวงเล็บประเภทที่ผู้ใช้พิมพ์ติดมาท้ายชื่อ ให้ตัวอย่างบนหน้าจอตรงกับที่เซิร์ฟเวอร์จะบันทึกจริง */
 const stripClassSuffix = (name: string) =>
     name.replace(/\s*\(\s*(สามัญ|พิเศษ|VIP)\s*\)\s*$/i, '').trim();
 
+/** เทียบชื่อซ้ำแบบตัดช่องว่างและไม่สนตัวพิมพ์ ให้ตรงกับกติกาของเซิร์ฟเวอร์ */
 const normalizeName = (name: string) => name.replace(/\s+/g, '').toLowerCase();
 
 interface FoodItem {
@@ -52,17 +55,35 @@ interface FoodItem {
     updated_by_name: string | null;
 }
 
+/** อาหารหนึ่งอย่าง รวมทุกประเภทห้องของมัน */
+interface FoodGroup {
+    key: string;
+    name: string;
+    variants: FoodItem[];
+    /** ประเภทห้องที่ยังไม่มี (เฉพาะอาหารที่แยกประเภทห้อง ไม่รวมรายการพิเศษอย่างงดอาหาร) */
+    missing: FoodClass[];
+    activeCount: number;
+    lastAdded: FoodItem | null;
+}
+
+const classRank = (t: string | null) => {
+    const i = FOOD_CLASSES.indexOf(t as FoodClass);
+    return i < 0 ? 99 : i;
+};
+
 export default function FoodItemsPage() {
     const [items, setItems] = useState<FoodItem[]>([]);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
-    const [togglingId, setTogglingId] = useState<number | null>(null);
+    const [busyKey, setBusyKey] = useState<string | null>(null);
 
     const [foodName, setFoodName] = useState('');
     const [classes, setClasses] = useState<FoodClass[]>([]);
 
     const [keyword, setKeyword] = useState('');
-    const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+    const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'off'>('all');
+    /* อาหารที่เพิ่งเพิ่ม ไฮไลต์แถวให้เห็นผลทันที */
+    const [justAdded, setJustAdded] = useState<string | null>(null);
 
     const authHeaders = useCallback((): Record<string, string> => {
         const token = document.cookie.split('; ').find(r => r.startsWith('token='))?.split('=')[1];
@@ -85,40 +106,63 @@ export default function FoodItemsPage() {
         }
     }, [authHeaders]);
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- โหลดทะเบียนเมนูครั้งแรกตอนเปิดหน้า
     useEffect(() => { fetchItems(); }, [fetchItems]);
 
+    /* รวมแถวในฐานข้อมูลเป็นอาหารละแถว เรียงตามชื่อ */
+    const groups = useMemo(() => {
+        const map = new Map<string, FoodGroup>();
+        for (const it of items) {
+            const name = stripClassSuffix(it.food_name) || it.food_name;
+            const key = normalizeName(name);
+            let g = map.get(key);
+            if (!g) {
+                g = { key, name, variants: [], missing: [], activeCount: 0, lastAdded: null };
+                map.set(key, g);
+            }
+            g.variants.push(it);
+        }
+        for (const g of map.values()) {
+            g.variants.sort((a, b) => classRank(a.food_type_name) - classRank(b.food_type_name));
+            const has = new Set(g.variants.map(v => v.food_type_name));
+            g.missing = g.variants.some(v => isFoodClass(v.food_type_name))
+                ? FOOD_CLASSES.filter(c => !has.has(c))
+                : [];
+            g.activeCount = g.variants.filter(v => v.is_active).length;
+            g.lastAdded = g.variants
+                .filter(v => v.created_at)
+                .sort((a, b) => (b.created_at! > a.created_at! ? 1 : -1))[0] ?? null;
+        }
+        return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'th'));
+    }, [items]);
+
+    /* ── ฟอร์มเพิ่มเมนู ── */
     const baseName = stripClassSuffix(foodName);
-
-    /*
-      ชื่อเต็มที่จะได้จริง แสดงให้เห็นก่อนกดบันทึก
-      คนใช้มักไม่รู้ว่าระบบเติมวงเล็บให้เอง ถ้าไม่โชว์จะพิมพ์วงเล็บมาเองแล้วได้ชื่อซ้อน
-    */
-    const preview = useMemo(
-        () => FOOD_CLASSES.filter(c => classes.includes(c)).map(c => ({ cls: c, name: `${baseName} (${c})` })),
-        [baseName, classes],
-    );
-
-    // เตือนตั้งแต่ยังไม่กดบันทึก ว่าประเภทไหนมีอยู่แล้ว จะได้ไม่ต้องเดาว่าทำไมระบบข้ามให้
-    const existingNames = useMemo(() => new Set(items.map(i => normalizeName(i.food_name))), [items]);
-    const dupClasses = preview.filter(p => existingNames.has(normalizeName(p.name))).map(p => p.cls);
+    /* ชื่อที่กรอกตรงกับอาหารที่มีอยู่ → ประเภทที่มีแล้วติ๊กไม่ได้ ไม่ต้องรอให้เซิร์ฟเวอร์บอกว่าข้าม */
+    const existing = baseName ? groups.find(g => g.key === normalizeName(baseName)) : undefined;
+    const existingClasses = new Set(existing?.variants.map(v => v.food_type_name) ?? []);
+    const pickable = FOOD_CLASSES.filter(c => classes.includes(c) && !existingClasses.has(c));
+    const allTaken = !!existing && FOOD_CLASSES.every(c => existingClasses.has(c));
+    const canSave = !!baseName && pickable.length > 0;
+    const whyDisabled = !baseName
+        ? 'กรอกชื่ออาหารก่อน'
+        : allTaken
+            ? 'อาหารนี้มีครบทุกประเภทห้องแล้ว'
+            : pickable.length === 0 ? 'ติ๊กประเภทห้องอย่างน้อย 1 ประเภท' : '';
 
     const handleCreate = async () => {
-        if (!baseName) {
-            Swal.fire({ icon: 'warning', title: 'กรุณากรอกชื่ออาหาร', timer: 2000, showConfirmButton: false });
-            return;
-        }
-        if (classes.length === 0) {
-            Swal.fire({ icon: 'warning', title: 'กรุณาเลือกประเภทอย่างน้อยหนึ่งประเภท', timer: 2000, showConfirmButton: false });
-            return;
-        }
-
+        if (!canSave) return;
         setSaving(true);
         try {
             const res = await axios.post('/api/v1/nutrition/food-items',
-                { food_name: baseName, classes },
+                { food_name: baseName, classes: pickable },
                 { headers: authHeaders() });
             if (res.data?.success) {
-                Swal.fire({ icon: 'success', title: res.data.message, timer: 2500, showConfirmButton: false });
+                Swal.fire({ icon: 'success', title: res.data.message, timer: 2000, showConfirmButton: false });
+                setJustAdded(normalizeName(baseName));
+                /* ค้นด้วยชื่อที่เพิ่งเพิ่ม ให้เห็นแถวผลลัพธ์ทันที ไม่ต้องไล่หาในหน้าอื่นของตาราง */
+                setKeyword(baseName);
+                setStatusFilter('all');
                 setFoodName('');
                 setClasses([]);
                 await fetchItems();
@@ -130,16 +174,14 @@ export default function FoodItemsPage() {
         }
     };
 
-    const handleToggle = async (row: FoodItem, next: boolean) => {
+    /* ── จัดการในตาราง ── */
+    const handleToggle = async (g: FoodGroup, row: FoodItem, next: boolean) => {
         // ถามก่อนปิด เพราะเมนูจะหายจากหน้าสั่งอาหารทันที ส่วนรายการที่สั่งไปแล้วยังอยู่ครบ ไม่มีการลบแถว
         if (!next) {
             const confirm = await Swal.fire({
                 icon: 'question',
-                title: 'ปิดใช้งานเมนูนี้?',
-                html: `<div style="text-align:left">
-                        <b>${row.food_name}</b><br/>
-                        เมนูจะหายจากหน้าสั่งอาหาร แต่รายการที่สั่งไปแล้วยังอยู่ครบ
-                       </div>`,
+                titleText: `ปิด "${g.name}" ห้อง${row.food_type_name ?? ''}?`,
+                text: 'จะไม่ขึ้นให้เลือกในหน้าสั่งอาหาร แต่รายการที่สั่งไปแล้วยังอยู่ครบ เปิดกลับได้ทุกเมื่อ',
                 showCancelButton: true,
                 confirmButtonText: 'ปิดใช้งาน',
                 cancelButtonText: 'ยกเลิก',
@@ -148,7 +190,7 @@ export default function FoodItemsPage() {
             if (!confirm.isConfirmed) return;
         }
 
-        setTogglingId(row.food_item_id);
+        setBusyKey(`item:${row.food_item_id}`);
         try {
             const res = await axios.patch('/api/v1/nutrition/food-items/active',
                 { food_item_id: row.food_item_id, is_active: next },
@@ -160,182 +202,274 @@ export default function FoodItemsPage() {
         } catch (error) {
             Swal.fire({ icon: 'error', title: 'แก้ไขไม่สำเร็จ', text: errorText(error) });
         } finally {
-            setTogglingId(null);
+            setBusyKey(null);
         }
     };
 
-    const filtered = useMemo(() => {
-        const kw = keyword.trim().toLowerCase();
-        return items.filter(i => {
-            if (statusFilter === 'active' && !i.is_active) return false;
-            if (statusFilter === 'inactive' && i.is_active) return false;
-            return !kw || String(i.food_name).toLowerCase().includes(kw);
+    const handleAddClass = async (g: FoodGroup, cls: FoodClass) => {
+        const confirm = await Swal.fire({
+            icon: 'question',
+            titleText: `เพิ่ม "${g.name} (${cls})"?`,
+            text: `จะขึ้นให้เลือกในหน้าสั่งอาหารของผู้ป่วยห้อง${cls}ทันที`,
+            showCancelButton: true,
+            confirmButtonText: 'เพิ่ม',
+            cancelButtonText: 'ยกเลิก',
+            confirmButtonColor: '#006b5f',
         });
-    }, [items, keyword, statusFilter]);
+        if (!confirm.isConfirmed) return;
 
-    const activeCount = items.filter(i => i.is_active).length;
+        setBusyKey(`add:${g.key}:${cls}`);
+        try {
+            const res = await axios.post('/api/v1/nutrition/food-items',
+                { food_name: g.name, classes: [cls] },
+                { headers: authHeaders() });
+            if (res.data?.success) {
+                Swal.fire({ icon: 'success', title: res.data.message, timer: 1500, showConfirmButton: false });
+                setJustAdded(g.key);
+                await fetchItems();
+            }
+        } catch (error) {
+            Swal.fire({ icon: 'error', title: 'เพิ่มไม่สำเร็จ', text: errorText(error) });
+        } finally {
+            setBusyKey(null);
+        }
+    };
 
-    const columns: TableColumnsType<FoodItem> = [
-        {
-            title: 'ชื่ออาหาร', dataIndex: 'food_name', key: 'food_name',
-            render: (v: string, r) => (
-                <span className={r.is_active ? 'font-medium' : 'text-gray-400 line-through'}>{v}</span>
-            ),
-        },
-        {
-            // อ่านจาก food_type_id ที่บันทึกไว้จริง ไม่ใช่แกะจากวงเล็บในชื่อ
-            title: 'ประเภท', dataIndex: 'food_type_name', key: 'food_type_name', width: 130, align: 'center',
-            filters: [...FOOD_CLASSES, 'งดอาหาร (NPO)'].map(c => ({ text: c, value: c })),
-            onFilter: (v, r) => r.food_type_name === v,
-            render: (v: string | null) => v
-                ? <Tag color={CLASS_COLOR[v] ?? 'default'}>{v}</Tag>
-                : <span className="text-gray-300">ไม่ระบุ</span>,
-        },
-        {
-            title: 'ผู้เพิ่ม', key: 'created', width: 180,
-            render: (_, r) => r.created_by_name
-                ? <div className="text-xs leading-tight">
-                    <div>{r.created_by_name}</div>
-                    <div className="text-gray-400">{r.created_at ? dayjs(r.created_at).format('DD/MM/BBBB HH:mm') : ''}</div>
+    /* ── ตัวกรอง ── */
+    const counts = useMemo(() => ({
+        all: groups.length,
+        active: groups.filter(g => g.activeCount > 0).length,
+        off: groups.filter(g => g.activeCount < g.variants.length).length,
+    }), [groups]);
+
+    const filtered = useMemo(() => {
+        const kw = normalizeName(keyword);
+        return groups.filter(g => {
+            if (statusFilter === 'active' && g.activeCount === 0) return false;
+            if (statusFilter === 'off' && g.activeCount === g.variants.length) return false;
+            return !kw || g.key.includes(kw);
+        });
+    }, [groups, keyword, statusFilter]);
+
+    /* ป้ายประเภทห้อง + สวิตช์ ใช้ทั้งคอลัมน์ของจอกว้าง และใต้ชื่ออาหารบนมือถือ */
+    const renderVariants = (g: FoodGroup) => (
+                <div className="flex flex-wrap items-center gap-2">
+                    {g.variants.map(v => (
+                        <label
+                            key={v.food_item_id}
+                            className={`inline-flex items-center gap-2 rounded-full border pl-3 pr-1.5 py-1 cursor-pointer select-none ${v.is_active
+                                ? 'border-emerald-300 bg-emerald-50'
+                                : 'border-gray-300 bg-gray-100'}`}
+                        >
+                            <span className={`h-2 w-2 rounded-full ${CLASS_DOT[v.food_type_name ?? ''] ?? 'bg-gray-400'}`} aria-hidden />
+                            <span className={`text-sm ${v.is_active ? 'font-medium' : 'text-gray-500 line-through'}`}>
+                                {v.food_type_name ?? 'ไม่ระบุประเภท'}
+                            </span>
+                            <Switch
+                                size="small"
+                                checked={v.is_active}
+                                loading={busyKey === `item:${v.food_item_id}`}
+                                onChange={next => handleToggle(g, v, next)}
+                                aria-label={`${g.name} ห้อง${v.food_type_name ?? ''}: ${v.is_active ? 'เปิด' : 'ปิด'}ให้สั่งอยู่`}
+                            />
+                        </label>
+                    ))}
+                    {g.missing.map(c => (
+                        <Tooltip key={c} title={`ยังไม่มีเมนูนี้สำหรับห้อง${c} กดเพื่อเพิ่ม`}>
+                            <Button
+                                size="small"
+                                type="dashed"
+                                shape="round"
+                                icon={<PiPlusBold />}
+                                loading={busyKey === `add:${g.key}:${c}`}
+                                onClick={() => handleAddClass(g, c)}
+                                className="text-gray-500!"
+                            >
+                                {c}
+                            </Button>
+                        </Tooltip>
+                    ))}
                 </div>
-                : <span className="text-gray-300 text-xs">ข้อมูลเดิม</span>,
+    );
+
+    const columns: TableColumnsType<FoodGroup> = [
+        {
+            title: 'ชื่ออาหาร', key: 'name',
+            render: (_, g) => (
+                <div className="md:min-w-48">
+                    <span className={`font-semibold ${g.activeCount === 0 ? 'text-gray-400' : ''}`}>{g.name}</span>
+                    {justAdded === g.key && <Tag color="green" className="ml-2!">เพิ่งเพิ่ม</Tag>}
+                    <div className="text-xs text-gray-500 mt-0.5">
+                        {g.activeCount === 0
+                            ? 'ปิดทุกประเภท · ไม่ขึ้นในหน้าสั่งอาหาร'
+                            : `เปิดให้สั่ง ${g.activeCount} จาก ${g.variants.length} ประเภท`}
+                    </div>
+                    <div className="md:hidden mt-2">{renderVariants(g)}</div>
+                </div>
+            ),
         },
         {
-            title: 'ใช้งาน', key: 'is_active', width: 100, align: 'center', fixed: 'right',
-            render: (_, r) => (
-                <Tooltip title={r.is_active ? 'ปิดแล้วจะไม่ขึ้นในหน้าสั่งอาหาร' : 'เปิดให้เลือกในหน้าสั่งอาหาร'}>
-                    <Switch
-                        size="small"
-                        checked={r.is_active}
-                        loading={togglingId === r.food_item_id}
-                        onChange={next => handleToggle(r, next)}
-                    />
-                </Tooltip>
-            ),
+            title: 'ประเภทห้อง · เปิดให้สั่งได้ไหม', key: 'variants',
+            responsive: ['md'],
+            render: (_, g) => renderVariants(g),
+        },
+        {
+            title: 'เพิ่มล่าสุดโดย', key: 'created', width: 170, responsive: ['lg'],
+            render: (_, g) => g.lastAdded?.created_by_name
+                ? <div className="text-xs leading-tight">
+                    <div>{g.lastAdded.created_by_name}</div>
+                    <div className="text-gray-400">{dayjs(g.lastAdded.created_at).format('DD/MM/BBBB HH:mm')}</div>
+                </div>
+                : <span className="text-gray-400 text-xs">ข้อมูลเดิม</span>,
         },
     ];
 
     return (
         <div className="bg-slate-50 min-h-screen font-sans">
             <Navbar />
-            <div className="p-6 max-w-full mx-auto">
-                <Card className="shadow-xl rounded-2xl border-none">
-                    <div className="flex items-center gap-3 mb-5">
-                        <div className="bg-[#006b5f] p-2.5 rounded-xl shadow-md">
-                            <PiForkKnifeBold className="w-6 h-6 text-white" />
-                        </div>
-                        <div>
-                            <Title level={4} className="m-0!">จัดการรายการเมนูอาหาร</Title>
-                            <Text type="secondary" className="text-sm">
-                                กรอกชื่ออาหารหนึ่งครั้ง แล้วติ๊กประเภทห้อง ระบบจะสร้างเมนูพร้อมวงเล็บประเภทให้ครบทุกช่องที่เลือก
-                            </Text>
-                        </div>
+            <div className="p-4 sm:p-6 max-w-6xl mx-auto flex flex-col gap-4">
+                <div className="flex items-center gap-3">
+                    <div className="bg-[#006b5f] p-2.5 rounded-xl shadow-md">
+                        <PiForkKnifeBold className="w-6 h-6 text-white" />
                     </div>
-
-                    {/* ─── ฟอร์มเพิ่มเมนู ─── */}
-                    <div className="bg-emerald-50/60 p-4 rounded-xl border border-emerald-200 mb-5">
-                        <div className="flex flex-wrap items-end gap-5">
-                            <div className="grow min-w-[260px]">
-                                <label className="block text-xs font-semibold text-gray-500 mb-1">ชื่ออาหาร</label>
-                                <Input
-                                    value={foodName}
-                                    onChange={e => setFoodName(e.target.value)}
-                                    onPressEnter={handleCreate}
-                                    placeholder="เช่น ข้าวต้มปลา (ไม่ต้องใส่วงเล็บประเภท)"
-                                    maxLength={100}
-                                    showCount
-                                    allowClear
-                                />
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-semibold text-gray-500 mb-1">ประเภทห้อง</label>
-                                <Checkbox.Group
-                                    value={classes}
-                                    onChange={v => setClasses(v as FoodClass[])}
-                                    options={FOOD_CLASSES.map(c => ({ label: c, value: c }))}
-                                    className="pt-1"
-                                />
-                            </div>
-
-                            <Button
-                                type="primary"
-                                icon={<PiPlusBold />}
-                                loading={saving}
-                                onClick={handleCreate}
-                                disabled={!baseName || classes.length === 0}
-                                className="bg-[#006b5f] hover:bg-[#005a50] border-none shadow-md"
-                            >
-                                เพิ่มเมนู
-                            </Button>
-                        </div>
-
-                        {preview.length > 0 && (
-                            <div className="mt-3 flex flex-wrap items-center gap-2">
-                                <span className="text-xs text-gray-500">ชื่อที่จะบันทึก:</span>
-                                {preview.map(p => (
-                                    <Tag
-                                        key={p.cls}
-                                        color={dupClasses.includes(p.cls) ? 'default' : CLASS_COLOR[p.cls]}
-                                        className={dupClasses.includes(p.cls) ? 'line-through opacity-60' : ''}
-                                    >
-                                        {p.name}
-                                    </Tag>
-                                ))}
-                            </div>
-                        )}
-
-                        {dupClasses.length > 0 && (
-                            <Alert
-                                type="warning"
-                                showIcon
-                                className="mt-3"
-                                title={`มีเมนูนี้อยู่แล้วในประเภท ${dupClasses.join(', ')} — ระบบจะข้ามให้ ไม่สร้างซ้ำ`}
-                            />
-                        )}
-                    </div>
-
-                    {/* ─── ทะเบียนเมนู ─── */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                        <div className="flex flex-wrap items-center gap-3">
-                            <Input
-                                value={keyword}
-                                onChange={e => setKeyword(e.target.value)}
-                                placeholder="ค้นหาชื่ออาหาร"
-                                prefix={<PiMagnifyingGlassBold className="text-gray-400" />}
-                                allowClear
-                                style={{ width: 260 }}
-                            />
-                            <Radio.Group
-                                value={statusFilter}
-                                onChange={e => setStatusFilter(e.target.value)}
-                                optionType="button"
-                                buttonStyle="solid"
-                                options={[
-                                    { label: 'ทั้งหมด', value: 'all' },
-                                    { label: 'เปิดใช้งาน', value: 'active' },
-                                    { label: 'ปิดใช้งาน', value: 'inactive' },
-                                ]}
-                            />
-                        </div>
+                    <div>
+                        <Title level={4} className="m-0!">จัดการรายการเมนูอาหาร</Title>
                         <Text type="secondary" className="text-sm">
-                            ทั้งหมด {items.length.toLocaleString('th-TH')} เมนู · เปิดใช้งาน {activeCount.toLocaleString('th-TH')} เมนู
+                            เมนูที่เปิดอยู่จะขึ้นให้หอผู้ป่วยเลือกในหน้าสั่งอาหาร แยกตามประเภทห้องของผู้ป่วย
                         </Text>
+                    </div>
+                </div>
+
+                {/* ─── ฟอร์มเพิ่มเมนู ─── */}
+                <Card size="small" title={<span className="flex items-center gap-2"><PiPlusBold /> เพิ่มเมนูใหม่</span>}
+                    className="shadow-sm rounded-xl">
+                    <div className="grid gap-4 md:grid-cols-[1fr_auto]">
+                        <div>
+                            <label htmlFor="food-name" className="flex items-center gap-2 text-sm font-semibold mb-1.5">
+                                <span className="grid place-items-center h-5 w-5 rounded-full bg-[#006b5f] text-white text-xs">1</span>
+                                ชื่ออาหาร
+                            </label>
+                            <Input
+                                id="food-name"
+                                size="large"
+                                value={foodName}
+                                onChange={e => setFoodName(e.target.value)}
+                                onPressEnter={handleCreate}
+                                placeholder="เช่น ข้าวต้มปลา"
+                                maxLength={100}
+                                allowClear
+                            />
+                            <div className="text-xs text-gray-500 mt-1">
+                                ไม่ต้องพิมพ์ (สามัญ) / (พิเศษ) / (VIP) ต่อท้าย ระบบเติมให้เองตามประเภทที่ติ๊ก
+                            </div>
+                        </div>
+
+                        <div>
+                            <div className="flex items-center gap-2 text-sm font-semibold mb-1.5">
+                                <span className="grid place-items-center h-5 w-5 rounded-full bg-[#006b5f] text-white text-xs">2</span>
+                                ประเภทห้องที่สั่งได้
+                                <Button type="link" size="small" className="p-0! h-auto!"
+                                    onClick={() => setClasses(FOOD_CLASSES.filter(c => !existingClasses.has(c)))}>
+                                    เลือกทั้งหมด
+                                </Button>
+                            </div>
+                            <Checkbox.Group value={classes} onChange={v => setClasses(v as FoodClass[])} className="flex! flex-wrap gap-2">
+                                {FOOD_CLASSES.map(c => {
+                                    const taken = existingClasses.has(c);
+                                    const on = classes.includes(c) && !taken;
+                                    return (
+                                        <label key={c} className={`flex items-center gap-2 rounded-lg border px-3 h-10 ${taken
+                                            ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
+                                            : on ? 'border-emerald-500 bg-emerald-50 cursor-pointer' : 'border-gray-300 cursor-pointer'}`}>
+                                            <Checkbox value={c} disabled={taken} />
+                                            <span className={`h-2 w-2 rounded-full ${CLASS_DOT[c]}`} aria-hidden />
+                                            <span className="text-sm font-medium">{c}</span>
+                                            {taken && <span className="text-xs">(มีแล้ว)</span>}
+                                        </label>
+                                    );
+                                })}
+                            </Checkbox.Group>
+                        </div>
+                    </div>
+
+                    {existing && (
+                        <div className="mt-3 flex items-start gap-2 rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-sm">
+                            <PiInfoBold className="text-blue-600 mt-0.5 shrink-0" aria-hidden />
+                            <span>
+                                มี &quot;{existing.name}&quot; อยู่แล้วในประเภท {existing.variants.map(v => v.food_type_name ?? 'ไม่ระบุ').join(', ')}
+                                {allTaken ? ' · ครบทุกประเภทแล้ว ถ้าต้องการเปิด/ปิด ใช้สวิตช์ในตารางด้านล่าง' : ' · ติ๊กเพิ่มได้เฉพาะประเภทที่ยังไม่มี'}
+                            </span>
+                        </div>
+                    )}
+
+                    <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-gray-100 pt-3">
+                        <Button
+                            type="primary"
+                            size="large"
+                            icon={<PiPlusBold />}
+                            loading={saving}
+                            onClick={handleCreate}
+                            disabled={!canSave}
+                        >
+                            {pickable.length > 1 ? `เพิ่ม ${pickable.length} เมนู` : 'เพิ่มเมนู'}
+                        </Button>
+                        {canSave ? (
+                            <span className="flex flex-wrap items-center gap-1.5 text-sm">
+                                <span className="text-gray-500">จะได้:</span>
+                                {pickable.map(c => (
+                                    <span key={c} className="inline-flex items-center gap-1.5 rounded-full border border-gray-300 px-2.5 py-0.5">
+                                        <span className={`h-2 w-2 rounded-full ${CLASS_DOT[c]}`} aria-hidden />
+                                        {baseName} ({c})
+                                    </span>
+                                ))}
+                            </span>
+                        ) : (
+                            <span className="text-sm text-gray-500">{whyDisabled}</span>
+                        )}
+                    </div>
+                </Card>
+
+                {/* ─── ทะเบียนเมนู ─── */}
+                <Card size="small" className="shadow-sm rounded-xl"
+                    title={<span>เมนูทั้งหมด <span className="font-normal text-gray-500">({counts.all.toLocaleString('th-TH')} อย่าง)</span></span>}>
+                    <div className="flex flex-wrap items-center gap-3 mb-3">
+                        <Input
+                            value={keyword}
+                            onChange={e => { setKeyword(e.target.value); setJustAdded(null); }}
+                            placeholder="ค้นหาชื่ออาหาร"
+                            prefix={<PiMagnifyingGlassBold className="text-gray-400" />}
+                            allowClear
+                            className="w-full! sm:w-64!"
+                            aria-label="ค้นหาชื่ออาหาร"
+                        />
+                        <Segmented
+                            value={statusFilter}
+                            onChange={v => setStatusFilter(v as typeof statusFilter)}
+                            options={[
+                                { label: `ทั้งหมด ${counts.all}`, value: 'all' },
+                                { label: `เปิดให้สั่ง ${counts.active}`, value: 'active' },
+                                { label: `มีประเภทที่ปิดอยู่ ${counts.off}`, value: 'off' },
+                            ]}
+                        />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 text-xs text-gray-500">
+                        <span className="flex items-center gap-1"><PiCheckBold className="text-emerald-600" aria-hidden /> สวิตช์เปิด = หอผู้ป่วยเลือกเมนูนี้ได้</span>
+                        <span>สวิตช์ปิด = ซ่อนจากหน้าสั่งอาหาร (ของที่สั่งไปแล้วไม่หาย)</span>
+                        <span className="flex items-center gap-1"><PiPlusBold aria-hidden /> ปุ่มเส้นประ = ประเภทห้องที่ยังไม่มี กดเพื่อเพิ่ม</span>
                     </div>
 
                     <Table
-                        rowKey="food_item_id"
+                        rowKey="key"
                         columns={columns}
                         dataSource={filtered}
-                        {...tableLoading(loading, filtered, <Empty description="ไม่พบรายการเมนู" image={Empty.PRESENTED_IMAGE_SIMPLE} />)}
-                        size="small"
-                        bordered
-                        scroll={{ x: 'max-content' }}
-                        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: t => `รวม ${t.toLocaleString('th-TH')} รายการ` }}
+                        rowClassName={g => (justAdded === g.key ? 'bg-emerald-50' : '')}
+                        {...tableLoading(loading, filtered, <Empty description={keyword ? `ไม่พบ "${keyword}"` : 'ไม่พบรายการเมนู'} image={Empty.PRESENTED_IMAGE_SIMPLE} />)}
+                        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: t => `รวม ${t.toLocaleString('th-TH')} อย่าง` }}
                     />
 
                     <Text type="secondary" className="block mt-3 text-xs">
-                        เมนูที่เคยถูกสั่งไปแล้วจะปิดใช้งานได้ แต่ลบไม่ได้ เพราะใบสรุปและฉลากของวันเก่ายังอ้างถึงชื่อเมนูนั้นอยู่
+                        เมนูลบไม่ได้ ปิดได้อย่างเดียว เพราะใบสรุปและฉลากของวันเก่ายังอ้างถึงชื่อเมนูนั้นอยู่
                     </Text>
                 </Card>
             </div>

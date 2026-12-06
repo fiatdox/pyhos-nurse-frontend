@@ -25,6 +25,7 @@ import type { HnSource } from '../../lib/hnReader';
 import { SHIFTS, shiftRange, type ShiftKey } from '../../lib/rxShifts';
 import { PRIORITY, PriorityDot, PrioritySelect, type RxPriority } from '../../lib/rxPriority';
 import { TubeFeedTag } from '../../lib/rxTubeFeed';
+import { useRxChemoWard } from '../../lib/rxChemo';
 import { PurgedNotice, PurgedTag, useRxRetention } from '../../lib/rxRetention';
 import { RxDay, byTime } from '../../lib/rxDate';
 import { PickupButton, PickupSlotTag, slotRange } from '../../lib/rxPickupSlot';
@@ -57,8 +58,9 @@ interface Ward { ward: number; ward_name: string }
 /**
  * สถานะการนอนของเลขหนึ่ง เซิร์ฟเวอร์เรียงคำตอบตามนี้มาให้แล้ว
  * admitted_here = นอนหอนี้ · admitted = นอนหออื่น · discharged = เพิ่งจำหน่าย · none = ไม่ได้นอนอยู่
+ * opd_today = ผู้ป่วยนอกที่มารับบริการวันนี้ที่แผนกเคมีบำบัด (เฉพาะตอนส่งจากหองานเคมีบำบัด)
  */
-type Admission = 'admitted_here' | 'admitted' | 'discharged' | 'none';
+type Admission = 'admitted_here' | 'admitted' | 'discharged' | 'none' | 'opd_today';
 
 /** หนึ่งเลขที่อ่านได้จากภาพ และยืนยันกับ HIS แล้วว่ามีคนไข้คนนี้จริง */
 interface HnMatch {
@@ -85,6 +87,7 @@ interface HnMatch {
  */
 const admissionTag = (a: Admission | undefined, wardName: string | null, dchAt: string | null) => {
     if (a === 'admitted_here') return { color: 'green', text: 'นอนหอนี้' };
+    if (a === 'opd_today') return { color: 'green', text: `ผู้ป่วยนอกวันนี้${wardName ? ` · ${wardName}` : ''}` };
     if (a === 'admitted') return { color: 'gold', text: `นอน${wardName ? ` ${wardName}` : 'หออื่น'}` };
     if (a === 'discharged') {
         return { color: 'default', text: `จำหน่ายแล้ว${dchAt ? ` ${dayjs(dchAt).format('D MMM')}` : ''}` };
@@ -282,6 +285,9 @@ export default function RxOrderPage() {
     const router = useRouter();
     const [wards, setWards] = useState<Ward[]>([]);
     const [ward, setWard] = useState<number | undefined>();
+    /* หองานเคมีบำบัด: ส่งได้ทั้งผู้ป่วยนอกวันนี้และผู้ป่วยในทุกหอ (เซิร์ฟเวอร์ตรวจกฎเอง หน้าจอแค่บอกให้รู้) */
+    const chemoWard = useRxChemoWard();
+    const isChemo = ward !== undefined && ward === chemoWard;
     const [priority, setPriority] = useState<RxOrder['priority']>('routine');
     /*
       ผู้ป่วยที่ให้อาหารทางสายยาง เก็บเป็นชุดของ HN ไม่ได้เก็บไว้ทีละไฟล์
@@ -375,7 +381,7 @@ export default function RxOrderPage() {
     useEffect(() => {
         (async () => {
             try {
-                const res = await axios.get('/api/v1/system/wardsV1', { headers: authHeaders() });
+                const res = await axios.get('/api/v1/system/wardsV1?scope=rx', { headers: authHeaders() });
                 const list: Ward[] = (res.data?.data ?? []).map((w: { ward: number | string; ward_name: string }) => ({
                     ward: Number(w.ward), ward_name: w.ward_name,
                 }));
@@ -1238,6 +1244,12 @@ export default function RxOrderPage() {
                                         ต้องเลือกหอก่อนจึงจะส่งได้ · เลือกใหม่ทุกครั้งที่เปิดหน้านี้ เพื่อให้แน่ใจว่าส่งในนามหอที่ถูกต้อง
                                     </div>
                                 )}
+                                {isChemo && (
+                                    <div className="text-xs mt-1.5 rounded border border-purple-300 bg-purple-50 px-2 py-1.5">
+                                        <b>งานเคมีบำบัด</b> ส่งได้ทั้งผู้ป่วยนอกที่ลงทะเบียนวันนี้ที่แผนกเคมีบำบัด
+                                        และผู้ป่วยในที่นอนอยู่หอใดก็ได้ · ห้องยาจะเห็นป้าย &quot;เคมีบำบัด&quot; ที่ใบ
+                                    </div>
+                                )}
                             </div>
 
                             {/* ความเร่งด่วนอยู่ถัดจากหอ: สองอย่างที่ต้องเลือกทุกครั้งอยู่ติดกัน */}
@@ -1308,7 +1320,7 @@ export default function RxOrderPage() {
                                     : hnMissing.length > 0
                                         ? `ระบุ HN ให้ครบก่อนส่ง (ขาด ${hnMissing.length} ไฟล์)`
                                         : notInWard.length > 0
-                                            ? `HN ไม่ใช่ผู้ป่วยของตึกนี้ ${notInWard.length} ไฟล์ — แก้ก่อนส่ง`
+                                            ? `HN ไม่ใช่ผู้ป่วยที่${isChemo ? 'งานเคมีบำบัด' : 'ตึกนี้'}ส่งได้ ${notInWard.length} ไฟล์ — แก้ก่อนส่ง`
                                         : `ส่งให้ห้องยา${entries.length > 0 ? ` (${groups.length} ใบ)` : ''}`}
                             </Button>
                             {/* ล้างไฟล์ที่แนบ HN หมายเหตุ สายยาง และความเร่งด่วน กลับเป็นค่าเริ่มต้น (หอที่เลือกไว้คงเดิม) */}

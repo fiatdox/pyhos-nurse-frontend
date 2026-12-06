@@ -3,9 +3,9 @@ import {
     PiPillBold, PiPaperPlaneTiltBold, PiFirstAidKitBold, PiVirusBold, PiMoneyWavyBold,
     PiIdentificationBadgeBold, PiBuildingsBold, PiForkKnifeBold, PiTagBold, PiSlidersHorizontalBold,
     PiClockCounterClockwiseBold, PiChartBarBold, PiGearSixBold, PiHospitalBold, PiUsersThreeBold,
-    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold } from 'react-icons/pi';
+    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold, PiFlaskBold } from 'react-icons/pi';
 import { VscAccount, VscChecklist } from 'react-icons/vsc';
-import { GrUserAdd, GrWheelchairActive } from 'react-icons/gr';
+import { GrUserAdd } from 'react-icons/gr';
 import { SiWikibooks } from 'react-icons/si';
 import { IoFastFoodOutline } from 'react-icons/io5';
 import { TbReportSearch } from 'react-icons/tb';
@@ -66,7 +66,7 @@ export const MENU: MenuSection[] = [
         items: [
             { key: 'ipd.register', href: '/ipd/register', label: 'รับผู้ป่วย / รับย้าย', icon: GrUserAdd },
             { key: 'ipd.patients', href: '/ipd/patients', label: 'ทะเบียนผู้ป่วย', icon: SiWikibooks },
-            { key: 'ipd.discharge', href: '/ipd/discharge', label: 'จำหน่าย / ย้ายออก', icon: GrWheelchairActive },
+            /* "จำหน่าย / ย้ายออก" เอาออกจากเมนูแล้ว ใช้ปุ่ม "จำหน่าย/ย้าย" รายคนในทะเบียนผู้ป่วยแทน (หน้า /ipd/discharge ยังเปิดตรงได้) */
             { key: 'ipd.daily-routine', href: '/ipd/daily-routine', label: 'ประเมินระดับการดูแลรายเวร', icon: VscChecklist },
             { key: 'ipd.order-food', href: '/ipd/order-food', label: 'สั่งอาหาร', icon: IoFastFoodOutline },
             { key: 'ipd.rx-order', href: '/ipd/rx-order', label: 'ส่งใบสั่งยาให้ห้องยา', icon: PiPaperPlaneTiltBold },
@@ -192,6 +192,15 @@ export const RX_OCR_ITEM: MenuItem = {
     href: '/ipd/rx-ocr',
     label: 'ตั้งค่า OCR อ่าน HN ใบสั่งยา',
     icon: PiScanBold,
+    groups: ['admin'],
+};
+
+/** หองานเคมีบำบัด + แผนก HOSxP ที่ใช้ตรวจผู้ป่วยนอก ให้งานเคมีบำบัดส่งใบสั่งยาได้ แอดมินเท่านั้น เซิร์ฟเวอร์ตรวจสิทธิ์เองอีกชั้น */
+export const RX_CHEMO_ITEM: MenuItem = {
+    key: 'admin.rx-chemo',
+    href: '/ipd/rx-chemo',
+    label: 'ใบสั่งยาเคมีบำบัด',
+    icon: PiFlaskBold,
     groups: ['admin'],
 };
 

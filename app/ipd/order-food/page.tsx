@@ -299,7 +299,9 @@ export default function OrderFoodPage() {
         const wardList = Array.isArray(wardRes.data) ? wardRes.data : wardRes.data.data || [];
         setWards(wardList);
         if (wardList.length > 0) {
-          setSelectedWard(wardList[0].his_code);
+          /* มาจากปุ่ม "สั่งอาหาร" ในทะเบียนผู้ป่วย (?ward=) เปิดหอนั้นเลย ไม่งั้นหอแรกในรายการ */
+          const fromLink = new URLSearchParams(window.location.search).get('ward');
+          setSelectedWard(wardList.some((w: Ward) => w.his_code === fromLink) ? fromLink! : wardList[0].his_code);
         }
 
         const menuList = Array.isArray(menuRes.data) ? menuRes.data : menuRes.data.data || [];
