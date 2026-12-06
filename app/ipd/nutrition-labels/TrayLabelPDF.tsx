@@ -17,6 +17,9 @@ export interface TrayLabel {
     ward_name: string;
     bedno: string | null;
     patient_name: string;
+    /* ไม่มี = ไม่พิมพ์บรรทัด HN/AN · ฉลากของบริษัทอาหาร (vendor/labels) ไม่ได้รับ HN/AN โดยเจตนา */
+    hn?: string | null;
+    an?: string | null;
     food_name: string;
     addon: string | null;
     meal_name: string;
@@ -48,6 +51,8 @@ export default function TrayLabelPDF({ labels, dateLabel, mealLabel, widthMm, he
         ward: { fontSize: 7 * base, fontWeight: 'bold' },
         bed: { fontSize: 8 * base, fontWeight: 'bold' },
         patient: { fontSize: 7 * base, marginTop: mm(0.4) },
+        // HN/AN คู่กับชื่อ ยืนยันตัวผู้ป่วยได้สองอย่างก่อนวางถาด (ชื่อซ้ำ/คล้ายกันในหอเดียวกันมีจริง)
+        ids: { fontSize: 6 * base },
         // ชื่ออาหารคือสิ่งที่คนจัดถาดต้องอ่านก่อน จึงใหญ่สุดและมีเส้นคาดบน-ล่าง
         foodBox: {
             borderTopWidth: 0.6,
@@ -74,6 +79,7 @@ export default function TrayLabelPDF({ labels, dateLabel, mealLabel, widthMm, he
                             <Text style={s.bed}>เตียง {l.bedno || '-'}</Text>
                         </View>
                         <Text style={s.patient}>{l.patient_name}</Text>
+                        {(l.hn || l.an) && <Text style={s.ids}>HN {l.hn || '-'} · AN {l.an || '-'}</Text>}
                     </View>
 
                     <View style={s.foodBox}>

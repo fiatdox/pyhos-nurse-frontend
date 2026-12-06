@@ -2,7 +2,7 @@
 
 import React, { useState, useCallback } from 'react';
 import {
-    Card, Button, Table, Tag, DatePicker, Radio, Select, Typography, Empty, Modal, InputNumber, Alert, Tooltip,
+    Card, Button, Table, Tag, DatePicker, Radio, Select, Typography, Empty, Modal, InputNumber, Alert, Tooltip, Checkbox,
 } from 'antd';
 import { BlockSkeleton, TableSkeleton } from '@/app/components/Skeletons';
 import type { TableColumnsType } from 'antd';
@@ -74,6 +74,11 @@ export default function NutritionLabelsPage() {
       ใช้กล่องพรีวิวตัวเดียวกันทั้งสองทาง จะได้ไม่ต้องดูแลสองที่
     */
     const [printTargets, setPrintTargets] = useState<TrayLabel[] | null>(null);
+    /*
+      ดวงที่ติ๊กไว้พิมพ์ — ดึงรายการใหม่แล้วติ๊กทั้งหมดไว้ก่อน (งานปกติคือพิมพ์ทั้งมื้อ)
+      เอาติ๊กออกเฉพาะดวงที่ไม่ต้องการ เช่น ผู้ป่วยงดอาหาร หรือพิมพ์ไปแล้ว
+    */
+    const [selectedKeys, setSelectedKeys] = useState<React.Key[]>([]);
 
     const authHeaders = useCallback((): Record<string, string> => {
         const token = document.cookie.split('; ').find(r => r.startsWith('token='))?.split('=')[1];
@@ -101,7 +106,9 @@ export default function NutritionLabelsPage() {
                 ward: ward === ALL_WARDS ? null : ward,
             }, { headers: authHeaders() });
             if (res.data?.success) {
-                setRows(res.data.data ?? []);
+                const list: TrayLabel[] = res.data.data ?? [];
+                setRows(list);
+                setSelectedKeys(list.map(r => r.food_order_id));
                 setSearched(true);
             }
         } catch (error) {
@@ -124,6 +131,8 @@ export default function NutritionLabelsPage() {
             ward_name: r.ward_name,
             bedno: r.bedno,
             patient_name: r.patient_name,
+            hn: r.hn,
+            an: r.an,
             food_name: r.food_name,
             addon: r.addon,
             meal_name: `มื้อ${mealLabel}`,
@@ -141,6 +150,8 @@ export default function NutritionLabelsPage() {
             render: (v: string) => <span className="font-bold">{v || '-'}</span>,
         },
         { title: 'ชื่อ-สกุล', dataIndex: 'patient_name', key: 'patient_name', width: 200 },
+        { title: 'HN', dataIndex: 'hn', key: 'hn', width: 110, render: (v: string) => <span className="font-mono">{v || '-'}</span> },
+        { title: 'AN', dataIndex: 'an', key: 'an', width: 110, render: (v: string) => <span className="font-mono">{v || '-'}</span> },
         {
             title: 'ชื่ออาหาร', dataIndex: 'food_name', key: 'food_name',
             render: (v: string) => <Tag color="green" className="whitespace-normal h-auto py-0.5">{v}</Tag>,
@@ -164,6 +175,11 @@ export default function NutritionLabelsPage() {
     ];
 
     const wardCount = new Set(rows.map(r => r.ward)).size;
+    const picked = new Set(selectedKeys);
+    /* เรียงตามตาราง (หอ → เตียง) ไม่ใช่ตามลำดับที่ติ๊ก ม้วนสติกเกอร์จะออกมาเรียงหยิบติดถาดง่าย */
+    const selectedRows = rows.filter(r => picked.has(r.food_order_id));
+    const allChecked = rows.length > 0 && selectedRows.length === rows.length;
+    const someChecked = selectedRows.length > 0 && !allChecked;
 
     return (
         <div className="bg-slate-50 min-h-screen font-sans">
@@ -247,16 +263,24 @@ export default function NutritionLabelsPage() {
                                 <label className="block text-xs font-semibold text-gray-500 mb-1">สูง (มม.)</label>
                                 <InputNumber min={15} max={100} value={size.h} onChange={v => setSize(s => ({ ...s, h: v ?? 30 }))} style={{ width: 100 }} />
                             </div>
-                            <Tooltip title={rows.length === 0 ? 'ยังไม่มีรายการให้พิมพ์' : `พิมพ์ ${rows.length} ดวง`}>
+                            <Tooltip title={rows.length === 0 ? 'ยังไม่มีรายการให้พิมพ์' : selectedRows.length === 0 ? 'ติ๊กเลือกดวงที่จะพิมพ์ในตารางก่อน' : ''}>
                                 <Button
+                                    type="primary"
                                     icon={<PiPrinterBold className="text-lg" />}
-                                    disabled={rows.length === 0}
-                                    onClick={() => setPrintTargets(rows)}
-                                    className="text-blue-600 border-blue-500 hover:bg-blue-50"
+                                    disabled={selectedRows.length === 0}
+                                    onClick={() => setPrintTargets(selectedRows)}
                                 >
-                                    ดูตัวอย่างและพิมพ์
+                                    พิมพ์ที่เลือก{selectedRows.length > 0 ? ` (${selectedRows.length} ดวง)` : ''}
                                 </Button>
                             </Tooltip>
+                            <Button
+                                icon={<PiPrinterBold className="text-lg" />}
+                                disabled={rows.length === 0}
+                                onClick={() => setPrintTargets(rows)}
+                                className="text-blue-600 border-blue-500 hover:bg-blue-50"
+                            >
+                                พิมพ์ทั้งหมด{rows.length > 0 ? ` (${rows.length} ดวง)` : ''}
+                            </Button>
                             <span className="text-xs text-gray-500 max-w-md">
                                 ขนาดต้องตรงกับม้วนจริง ตัวอักษรย่อ-ขยายตามความสูงที่ตั้งไว้
                                 ลองพิมพ์หนึ่งดวงก่อนพิมพ์ทั้งชุดทุกครั้งที่เปลี่ยนม้วน
@@ -271,6 +295,16 @@ export default function NutritionLabelsPage() {
                             <Tag color="gold" className="m-0 px-3">
                                 มีหมายเหตุ {rows.filter(r => r.addon).length} ดวง
                             </Tag>
+                            {/* ติ๊กทั้งหมดทุกหน้า — ช่องติ๊กบนหัวตารางของ antd เลือกแค่หน้าที่เห็นอยู่ */}
+                            <Checkbox
+                                checked={allChecked}
+                                indeterminate={someChecked}
+                                onChange={e => setSelectedKeys(e.target.checked ? rows.map(r => r.food_order_id) : [])}
+                                className="ml-auto font-semibold"
+                            >
+                                เลือกทั้งหมด
+                            </Checkbox>
+                            <Text type="secondary" className="text-sm">เลือกแล้ว {selectedRows.length}/{rows.length} ดวง</Text>
                         </div>
                     )}
 
@@ -290,6 +324,24 @@ export default function NutritionLabelsPage() {
                             columns={columns}
                             dataSource={rows}
                             rowKey="food_order_id"
+                            rowSelection={{
+                                selectedRowKeys: selectedKeys,
+                                onChange: setSelectedKeys,
+                                preserveSelectedRowKeys: true,
+                                fixed: true,
+                                columnWidth: 44,
+                                selections: [Table.SELECTION_ALL, Table.SELECTION_NONE, Table.SELECTION_INVERT],
+                            }}
+                            onRow={r => ({
+                                /* กดที่แถวก็ติ๊กได้ เป้าใหญ่กว่าช่องติ๊ก · ยกเว้นกดปุ่มพิมพ์ดวงเดียว */
+                                onClick: e => {
+                                    if ((e.target as HTMLElement).closest('button, .ant-checkbox-wrapper')) return;
+                                    setSelectedKeys(k => k.includes(r.food_order_id)
+                                        ? k.filter(x => x !== r.food_order_id)
+                                        : [...k, r.food_order_id]);
+                                },
+                                className: 'cursor-pointer',
+                            })}
                             size="small"
                             bordered
                             // คอลัมน์พิมพ์ตรึงขวา ต้องมี scroll.x ไม่งั้น antd จะวางตำแหน่งเพี้ยน
@@ -299,6 +351,8 @@ export default function NutritionLabelsPage() {
                                 [&_.ant-table-thead_.ant-table-cell]:bg-[#006b5f]!
                                 [&_.ant-table-thead_.ant-table-cell]:text-white!
                                 [&_.ant-table-thead_.ant-table-cell]:font-semibold!
+                                [&_.ant-table-row-selected>td]:bg-emerald-50!
+                                [&_.ant-table-row-selected:hover>td]:bg-emerald-100!
                             "
                         />
                     )}
