@@ -8,6 +8,7 @@ import Navbar from '../../components/Navbar';
 import { RX_FILE_VIEW_ITEM } from '../../lib/menu';
 import { useMenuAccess } from '../../lib/useMenuAccess';
 import { RX_FILE_VIEW_API, setCachedRxFileView, type RxFileView } from '../../lib/rxFileView';
+import StampPositionCard from './StampPositionCard';
 
 const { Text, Title } = Typography;
 
@@ -62,7 +63,7 @@ const thaiDateTime = (iso: string | null) => {
 function MiniSheet({ label }: { label: string }) {
     return (
         <div className="relative w-28 h-36 bg-white rounded-sm shadow-sm border border-gray-200 p-2 flex flex-col gap-1.5">
-            <span className="self-start ml-3 px-1 border border-red-500 text-red-600 text-[9px] font-bold leading-tight rounded-xs">สแกน</span>
+            <span className="self-start px-1 border border-red-500 text-red-600 text-[9px] font-bold leading-tight rounded-xs">สแกน</span>
             {[80, 64, 72, 50, 66].map((w, i) => (
                 <span key={i} className="h-1 rounded bg-gray-300" style={{ width: `${w}%` }} />
             ))}
@@ -209,6 +210,8 @@ export default function RxFileViewPage() {
                         )}
                     </div>
                 </Card>
+
+                <StampPositionCard />
             </div>
         </>
     );

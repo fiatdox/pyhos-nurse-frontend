@@ -33,14 +33,66 @@ const PDF_STAMP_SCALE = 4;
 const RED = '#dc2626';
 
 /*
-  ตำแหน่งตรา: บนซ้ายของหน้า — ตำแหน่งที่ผู้ใช้เลือก
-  เว้นจากขอบซ้าย 14% ของความกว้าง (A4 ≈ 3 ซม.) ให้พ้นลวดเย็บที่หัวมุม ตราจะได้ไม่ถูกลวดทับ/ฉีกตอนแกะ
-  ชิดขอบบน 2% ของความกว้าง · ตัวอักษรสูง 3.2% ของความกว้าง (A4 ≈ 7 มม.)
+  ตำแหน่งตรา: แอดมินตั้งเองที่หน้า "การแสดงไฟล์ใบสั่งยา" (system_settings.rx_stamp)
+  เก็บเป็นมิลลิเมตรบนกระดาษ A4 กว้าง 210 มม. ให้คนตั้งนึกภาพออก
+  แปลงเป็นสัดส่วนของความกว้างหน้า จึงใช้ได้กับทุกความละเอียดของภาพ และ PDF ทุกขนาดหน้า
   ใช้ร่วมกันทั้งภาพและ PDF ตราจึงอยู่ที่เดียวกันไม่ว่าไฟล์จะเป็นชนิดไหน
 */
-const STAMP_LEFT = 0.14;
-const STAMP_TOP = 0.02;
-const STAMP_SIZE = 0.032;
+export interface StampPos {
+    /** ระยะจากขอบซ้ายถึงขอบตรา (มม.) */
+    left_mm: number;
+    /** ระยะจากขอบบนถึงขอบตรา (มม.) */
+    top_mm: number;
+    /** ความสูงตัวอักษร (มม.) */
+    size_mm: number;
+}
+const A4_WIDTH_MM = 210;
+/** ค่าเริ่มต้น = ตำแหน่งที่ผู้ใช้เลือกไว้ก่อนมีหน้าตั้งค่า (บนซ้าย ห่างขอบ ≈ 11 มม. ตัวอักษร ≈ 7 มม.) */
+export const DEFAULT_STAMP_POS: StampPos = { left_mm: 10.9, top_mm: 4.2, size_mm: 6.7 };
+export const STAMP_LIMITS = {
+    left_mm: { min: 0, max: 180 },
+    top_mm: { min: 0, max: 260 },
+    size_mm: { min: 4, max: 20 },
+} as const;
+
+const clampPos = (p: Partial<StampPos> | null | undefined): StampPos => {
+    const pick = (k: keyof StampPos) => {
+        const v = Number(p?.[k]);
+        const { min, max } = STAMP_LIMITS[k];
+        return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : DEFAULT_STAMP_POS[k];
+    };
+    return { left_mm: pick('left_mm'), top_mm: pick('top_mm'), size_mm: pick('size_mm') };
+};
+
+export const RX_STAMP_API = '/api/v1/system/rx-stamp-setting';
+
+/* ถามครั้งเดียวต่อการเปิดหน้า อ่านไม่ได้ใช้ค่าเริ่มต้น การส่งใบต้องไม่สะดุดเพราะค่าตั้ง */
+let cachedPos: Promise<StampPos> | null = null;
+export const fetchStampPos = (): Promise<StampPos> => {
+    cachedPos ??= (async () => {
+        try {
+            const token = document.cookie.split('; ').find(r => r.startsWith('token='))?.split('=')[1];
+            const ctl = new AbortController();
+            const timer = setTimeout(() => ctl.abort(), 8000);
+            const res = await fetch(RX_STAMP_API, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: ctl.signal });
+            clearTimeout(timer);
+            const json = await res.json();
+            return clampPos(json?.data);
+        } catch {
+            cachedPos = null;
+            return DEFAULT_STAMP_POS;
+        }
+    })();
+    return cachedPos;
+};
+export const setCachedStampPos = (p: StampPos) => { cachedPos = Promise.resolve(clampPos(p)); };
+
+/** มม. บน A4 → สัดส่วนของความกว้างหน้า */
+const frac = (p: StampPos) => ({
+    left: p.left_mm / A4_WIDTH_MM,
+    top: p.top_mm / A4_WIDTH_MM,
+    size: p.size_mm / A4_WIDTH_MM,
+});
 
 /** ฟอนต์ของหน้าเว็บ (Sarabun จาก next/font ซึ่งตั้งชื่อตระกูลแบบสุ่ม) — อ่านจากที่ body ใช้จริง */
 const pageFont = () => {
@@ -85,14 +137,18 @@ const stampCanvas = async (lines: string[], size: number) => {
     return { canvas, pad };
 };
 
-/** วาดตราลงบนภาพทั้งหน้า (ไฟล์ภาพ หรือ PDF ที่ถูกวาดเป็นภาพ) */
-const drawStamp = async (canvas: HTMLCanvasElement, lines: string[]) => {
+/**
+ * วาดตราลงบนภาพทั้งหน้า (ไฟล์ภาพ หรือ PDF ที่ถูกวาดเป็นภาพ)
+ * pos ไม่ส่งมา = ใช้ค่าที่แอดมินตั้ง · หน้าตั้งค่าส่งค่าที่กำลังลากอยู่มาเพื่อดูตัวอย่าง
+ */
+export const drawStamp = async (canvas: HTMLCanvasElement, lines: string[], pos?: StampPos) => {
     const ctx = canvas.getContext('2d');
     if (!ctx || lines.length === 0) return;
+    const f = frac(pos ? clampPos(pos) : await fetchStampPos());
     const w = canvas.width;
-    const stamp = await stampCanvas(lines, Math.max(18, Math.round(w * STAMP_SIZE)));
+    const stamp = await stampCanvas(lines, Math.max(8, Math.round(w * f.size)));
     if (!stamp) return;
-    ctx.drawImage(stamp.canvas, Math.round(w * STAMP_LEFT) - stamp.pad, Math.round(w * STAMP_TOP) - stamp.pad);
+    ctx.drawImage(stamp.canvas, Math.round(w * f.left) - stamp.pad, Math.round(w * f.top) - stamp.pad);
 };
 
 const toJpeg = async (canvas: HTMLCanvasElement) => {
@@ -113,7 +169,7 @@ const canvasOf = (w: number, h: number) => {
  * isStale = ถามว่าคำขอนี้ถูกแทนแล้วหรือยัง ถ้าใช่หยุดวาดหน้าที่เหลือทันที
  */
 export async function stampedBlobs(
-    blob: Blob, isPdf: boolean, lines: string[], isStale: () => boolean = () => false,
+    blob: Blob, isPdf: boolean, lines: string[], isStale: () => boolean = () => false, pos?: StampPos,
 ): Promise<Blob[]> {
     if (!isPdf) {
         const bitmap = await createImageBitmap(blob);
@@ -126,7 +182,7 @@ export async function stampedBlobs(
             ctx.drawImage(bitmap, 0, 0);
         }
         bitmap.close();
-        await drawStamp(canvas, lines);
+        await drawStamp(canvas, lines, pos);
         return [await toJpeg(canvas)];
     }
 
@@ -152,7 +208,7 @@ export async function stampedBlobs(
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, canvas.width, canvas.height);
             await page.render({ canvas, canvasContext: ctx, viewport }).promise;
-            await drawStamp(canvas, lines);
+            await drawStamp(canvas, lines, pos);
             out.push(await toJpeg(canvas));
         }
         return out;
@@ -163,9 +219,9 @@ export async function stampedBlobs(
 
 /** สำหรับตัวดูไฟล์: หน้าละหนึ่ง object URL (ผู้เรียกต้อง revokeObjectURL เอง) */
 export async function stampedPages(
-    blob: Blob, isPdf: boolean, lines: string[], isStale: () => boolean = () => false,
+    blob: Blob, isPdf: boolean, lines: string[], isStale: () => boolean = () => false, pos?: StampPos,
 ): Promise<string[]> {
-    return (await stampedBlobs(blob, isPdf, lines, isStale)).map(b => URL.createObjectURL(b));
+    return (await stampedBlobs(blob, isPdf, lines, isStale, pos)).map(b => URL.createObjectURL(b));
 }
 
 /**
@@ -173,7 +229,8 @@ export async function stampedPages(
  * ตราเป็นภาพ PNG (วาดด้วยฟอนต์ของหน้าเว็บ) ไม่ฝังฟอนต์ไทยลง PDF เพราะ pdf-lib จัดสระ/วรรณยุกต์ไทยไม่ได้
  * หน้าที่ถูกตั้งให้หมุนไว้ (/Rotate) ไม่รองรับ โยนออกไปให้ผู้เรียกถอยไปทางภาพแทน วางผิดมุมแย่กว่าไม่ใช้ PDF
  */
-export async function stampPdf(blob: Blob, lines: string[]): Promise<Blob> {
+export async function stampPdf(blob: Blob, lines: string[], pos?: StampPos): Promise<Blob> {
+    const f = frac(pos ? clampPos(pos) : await fetchStampPos());
     const { PDFDocument } = await import('pdf-lib');
     const doc = await PDFDocument.load(new Uint8Array(await blob.arrayBuffer()));
     const pages = doc.getPages();
@@ -186,7 +243,7 @@ export async function stampPdf(blob: Blob, lines: string[]): Promise<Blob> {
         const key = Math.round(box.width);
         let hit = cache.get(key);
         if (!hit) {
-            const stamp = await stampCanvas(lines, Math.max(18, Math.round(box.width * PDF_STAMP_SCALE * STAMP_SIZE)));
+            const stamp = await stampCanvas(lines, Math.max(8, Math.round(box.width * PDF_STAMP_SCALE * f.size)));
             if (!stamp) throw new Error('วาดตราไม่สำเร็จ');
             const png = await new Promise<Blob | null>(res => stamp.canvas.toBlob(b => res(b), 'image/png'));
             if (!png) throw new Error('วาดตราไม่สำเร็จ');
@@ -198,8 +255,8 @@ export async function stampPdf(blob: Blob, lines: string[]): Promise<Blob> {
         const pad = hit.pad / PDF_STAMP_SCALE;
         /* PDF นับแกน y จากล่างขึ้นบน และกล่องหน้าอาจไม่ได้เริ่มที่ (0,0) */
         page.drawImage(hit.image, {
-            x: box.x + box.width * STAMP_LEFT - pad,
-            y: box.y + box.height - box.width * STAMP_TOP + pad - h,
+            x: box.x + box.width * f.left - pad,
+            y: box.y + box.height - box.width * f.top + pad - h,
             width: w,
             height: h,
         });
