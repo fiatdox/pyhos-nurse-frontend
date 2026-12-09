@@ -225,7 +225,7 @@ const Navbar = () => {
 
                         <div className="shrink-0 flex items-center">
 
-                            <span className="ml-2 text-xl font-bold text-white" title="ระบบสารสนเทศทางการพยาบาล (Nursing Information System)">PYHOS x NIS</span>
+                            <span className="ml-2 text-xl font-bold text-white" title="SAPA⁷ — System for Admission, Progress & Assessment (ระบบสารสนเทศทางการพยาบาล)">PYHOS x SAPA⁷</span>
 
                         </div>
                         <div className="hidden sm:block sm:ml-6">

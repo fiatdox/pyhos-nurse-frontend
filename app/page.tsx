@@ -174,7 +174,14 @@ export default function Home() {
         setError("Login Failed: Invalid response from server.");
       }
     } catch (err) {
-      console.error("Login Error:", err);
+      /*
+        รหัสผิด (401) / บัญชีล็อก (423) / OTP เป็นผลปกติของการเข้าระบบ หน้าจอแจ้งผู้ใช้อยู่แล้ว
+        ไม่ส่งเข้า console.error — Next.js โหมด dev จะเด้งกล่อง error ทับหน้าเข้าสู่ระบบเหมือนระบบพัง
+        log เฉพาะที่ผิดปกติจริง: เครือข่ายล่ม ไม่มี response หรือเซิร์ฟเวอร์ 5xx
+      */
+      if (!axios.isAxiosError(err) || !err.response || err.response.status >= 500) {
+        console.error("Login Error:", err);
+      }
 
       // แยกชนิดด้วย axios.isAxiosError แทนการประกาศ any ให้ตัวตรวจชนิดยังทำงานได้
       if (!axios.isAxiosError(err)) {
@@ -241,7 +248,7 @@ export default function Home() {
           <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-sm flex items-center justify-center text-white">
             <IconCross />
           </div>
-          <span className="text-white font-bold text-lg tracking-wide">PYHOS x NIS</span>
+          <span className="text-white font-bold text-lg tracking-wide">PYHOS x SAPA⁷</span>
         </div>
 
         {/* center quote */}
@@ -257,7 +264,7 @@ export default function Home() {
 
         {/* bottom caption */}
         <div className="relative z-10">
-          <p className="text-white/75 text-sm">Phayao Hospital · Nursing Information System</p>
+          <p className="text-white/75 text-sm">Phayao Hospital · System for Admission, Progress & Assessment</p>
         </div>
       </div>
 
@@ -288,7 +295,7 @@ export default function Home() {
             <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-[#0d9488]/30 border border-[#14b8a6]/40 backdrop-blur-sm mb-4">
               <IconCross />
             </div>
-            <h1 className="text-3xl font-bold text-white">PYHOS x NIS</h1>
+            <h1 className="text-3xl font-bold text-white">PYHOS x SAPA⁷</h1>
             <p className="text-[#99f6e4] mt-1 text-sm">
               {mode === "staff" ? "โรงพยาบาลพะเยา" : activeMode.label}
             </p>
@@ -439,7 +446,7 @@ export default function Home() {
           </div>
 
           <p className="text-center text-white/55 text-xs mt-6">
-            Phayao Hospital · Nursing Information System
+            Phayao Hospital · System for Admission, Progress & Assessment
           </p>
         </div>
       </div>

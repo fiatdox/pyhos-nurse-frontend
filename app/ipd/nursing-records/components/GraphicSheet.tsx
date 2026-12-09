@@ -15,6 +15,7 @@ import RestraintRecord from './RestraintRecord';
 import WoundCareRecord from './WoundCareRecord';
 import RrtRecord from './RrtRecord';
 import MedicationRecord from './MedicationRecord';
+import { PEWS_BANDS, PEWS_FILL, PEWS_INK, PEWS_PART_LABEL, ageYearsAt, pewsBandOf, pewsCriteriaText, type PewsPart } from '../../../lib/pews';
 
 /**
  * ฟอร์มปรอท (graphic sheet) โรงพยาบาลพะเยา — หนึ่งใบ 7 วัน × 6 เวลา (02 06 10 14 18 22)
@@ -30,6 +31,8 @@ interface Vital {
   at: string; t: number | null; p: number | null; r: number | null; bp_s: number | null; bp_d: number | null;
   spo2: number | null; o2_therapy: string | null; o2_device: string | null; o2_flow: number | null;
   pain_score: number | null; news2_score: number | null;
+  /** PEWS/CRT (ผู้ป่วยเด็ก) — มีเมื่อรัน sql/2026-12-09_vital_pews.sql แล้ว */
+  crt?: number | null; pews_resp?: number | null; pews_cvs?: number | null; pews_behavior?: number | null; pews_score?: number | null;
   /** 'monitor' = ค่าจาก central monitor ณ เวลาช่อง (ยังไม่มีพยาบาลบันทึก/ยืนยัน) */
   src?: 'monitor'; observed_at?: string; bp_at?: string | null; device?: string | null;
 }
@@ -111,6 +114,8 @@ export interface Sheet {
 export interface Patient {
   hn?: string; ptname?: string; name?: string; patient_name?: string; bedno?: string; bed?: string;
   ward?: string; wardName?: string; ward_name?: string; regdate?: string; reg_datetime?: string; admitDateTimeIso?: string;
+  /** วันเกิด (HIS) — อายุต่ำกว่า 16 ปีใช้ฟอร์มปรอทเด็ก (PEWS) ตามช่วงอายุ */
+  birthday?: string; doctor_name?: string;
 }
 
 const SHIFTS = ['ดึก', 'เช้า', 'บ่าย'] as const;
@@ -251,6 +256,10 @@ const SHIFT_W = DAY_W / 3;
 const RH = 17;            // ความสูงแถวปกติ
 const BLUE = '#1f5fbf';
 const LIGHT = '#9dbbe6';
+/* สีเส้นตารางของฟอร์มเด็กตามใบกระดาษ: เส้นย่อยฟ้าอ่อน · ทุกครึ่งองศา (HR หลักสิบคี่) ส้ม · ทุกองศา (HR หลักสิบคู่) ม่วง · 37 °C แดง */
+const P_MINOR = '#8fd0e6';
+const P_HALF = '#f08a24';
+const P_DEG = '#7e3fbf';
 const RED = '#d32f2f';
 const INK = '#0f172a';
 /** ค่าจาก central monitor ที่ยังไม่ได้บันทึก/ยืนยัน */
@@ -263,6 +272,15 @@ const ABX_LEG = 22;
 const EXTRA_LEG = 34;
 
 const T_MIN = 35, T_MAX = 41;
+/** ความสูงกราฟ RR ของฟอร์มเด็ก */
+const RR_H = 110;
+/** กล่องเกณฑ์ PEWS ท้ายใบเด็ก: หัว + 3 ด้าน ด้านละ 2 บรรทัด */
+const PEWS_LEG = 92;
+/** อายุเป็น "x ปี y เดือน" */
+const ageText = (years: number) => {
+  const m = Math.floor(years * 12 + 1e-6);
+  return m < 12 ? `${m} เดือน` : `${Math.floor(m / 12)} ปี${m % 12 ? ` ${m % 12} เดือน` : ''}`;
+};
 /** °C → °F ทศนิยม 1 ตำแหน่ง (98.6 ไม่ใช่ 98.60000001) */
 const toF = (c: number) => String(Math.round((c * 9 / 5 + 32) * 10) / 10);
 const GRAPH_H = 360;
@@ -298,6 +316,14 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   sheet: Sheet; start: Dayjs; admitDate: Dayjs | null; patient: Patient | null;
 }) {
   const days = Array.from({ length: 7 }, (_, i) => start.add(i, 'day'));
+  /* ผู้ป่วยอายุต่ำกว่า 16 ปี (ณ วันแรกของใบ) ใช้ฟอร์มปรอทเด็กตามช่วงอายุ: แถบสี HR/RR ตามเกณฑ์ PEWS · กราฟ RR · แถว CRT/PEWS แทน NEWS2 */
+  const ageYears = ageYearsAt(patient?.birthday, start);
+  const band = pewsBandOf(ageYears);
+  const crit = band ? PEWS_BANDS[band] : null;
+  /* HR ของเด็กสูงกว่าผู้ใหญ่ ขยายแกนบน: 41 °C = 160 → 42 = 180 → 43 = 200 (ทารก เกณฑ์ชมพู HR > 190) */
+  const tMax = band === 'infant' ? 43 : band ? 42 : T_MAX;
+  /* เลข °C/°F บนแกน: ผู้ใหญ่ 40…36 (ไม่เขียนขอบบน) · เด็ก 41…36 */
+  const tLabelTop = band ? 41 : T_MAX - 1;
   /* admit อยู่ในช่วง 7 วันของใบนี้หรือไม่ — ถ้าใช่ เขียน "Admit เวลา" ในช่องเวลานั้นของกราฟ */
   const admitIdx = admitDate ? admitDate.startOf('day').diff(start.startOf('day'), 'day') : -1;
   const admitText = admitDate ? `${beShort(admitDate)} เวลา ${admitDate.format('HH:mm')} น.` : '-';
@@ -437,14 +463,17 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   /* ความปวดอยู่ก่อนกราฟอุณหภูมิ/ชีพจร — ประเมินความปวดเป็นสัญญาณชีพที่ 5 ให้เห็นก่อน */
   const yPain = y; y += PAIN_H;
   const yGraph = y; y += GRAPH_H;
-  const yRR = y; y += RH;
+  const yRR = y; y += crit ? RR_H : RH;
   const ySys = y; y += RH;
   const yDia = y; y += RH;
   /* Wt/Ht/Diet ต่อจาก BP (ข้อมูลรายวัน ช่องเดียวทั้งวัน) */
   const yWt = y; y += RH;
-  const yNews = y; y += RH;
+  /* เด็กไม่ใช้ NEWS2 — ใช้แถว CRT + PEWS (รวม / Respi / CVS / Behavior) ต่อจาก O₂ therapy ตามฟอร์มกระดาษ */
+  const yNews = y; if (!crit) y += RH;
   const ySpo2 = y; y += RH;
   const yO2 = y; y += RH;
+  const yCrt = y; if (crit) y += RH;
+  const yPews = y; if (crit) y += RH * 4;
   const yMedH = y; y += RH;
   const yCont = y; y += RH;
   const yPrn = y; y += RH;
@@ -471,10 +500,15 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   const yRestraint = y; y += RH;    // ผูกยึด รายเวร
   const yWound = y; y += RH;        // ทำแผล รายวัน
   const yEnd = y; y += 8;
-  const yLegend = y; y += 156 + EXTRA_LEG + ABX_LEG;
+  const yLegend = y; y += 156 + EXTRA_LEG + ABX_LEG + (crit ? PEWS_LEG : 0);
   const H = y + 10;
 
-  const tY = (t: number) => yGraph + (T_MAX - Math.max(T_MIN, Math.min(T_MAX, t))) / (T_MAX - T_MIN) * GRAPH_H;
+  const tY = (t: number) => yGraph + (tMax - Math.max(T_MIN, Math.min(tMax, t))) / (tMax - T_MIN) * GRAPH_H;
+  /* กราฟ RR (เด็ก): ค่าเกินแกนวางที่ขอบ */
+  const rrY = (r: number) => {
+    const [a, b] = crit?.rrAxis ?? [0, 60];
+    return yRR + (b - Math.max(a, Math.min(b, r))) / (b - a) * RR_H;
+  };
   const pulseToT = (p: number) => 35 + (p - 40) / 20;
   const painY = (s: number) => yPain + PAIN_H - (Math.max(0, Math.min(10, s)) / 10) * PAIN_H;
 
@@ -544,9 +578,9 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
   return (
     /* ตอนพิมพ์: ใบสูงเกิน A4 (285mm หลังหักขอบ) ให้ย่อลงพอดีหนึ่งหน้า แทนที่คำอธิบายท้ายใบจะล้นไปหน้าที่สอง */
     <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block print:max-h-[283mm]" style={{ background: '#ffffff', fontFamily: 'var(--font-sarabun), Sarabun, sans-serif' }}>
-      <T x={W / 2} y={yTitle} size={20} weight={700} color={BLUE}>ฟอร์มปรอท โรงพยาบาลพะเยา</T>
+      <T x={W / 2} y={yTitle} size={crit ? 18 : 20} weight={700} color={BLUE}>{crit ? `ฟอร์มปรอทสำหรับ${crit.title} โรงพยาบาลพะเยา` : 'ฟอร์มปรอท โรงพยาบาลพะเยา'}</T>
       <T x={X0} y={yInfo} size={10} anchor="start">
-        {`ชื่อ-สกุล ${name}   HN ${patient?.hn ?? '-'}   หอผู้ป่วย ${patient?.wardName ?? patient?.ward_name ?? patient?.ward ?? '-'}   เตียง ${patient?.bedno ?? patient?.bed ?? '-'}`}
+        {`ชื่อ-สกุล ${name}${ageYears !== null && crit ? `   อายุ ${ageText(ageYears)}` : ''}   HN ${patient?.hn ?? '-'}   หอผู้ป่วย ${patient?.wardName ?? patient?.ward_name ?? patient?.ward ?? '-'}   เตียง ${patient?.bedno ?? patient?.bed ?? '-'}${crit && patient?.doctor_name ? `   แพทย์ ${patient.doctor_name}` : ''}`}
       </T>
 
       {/* กรอบนอก */}
@@ -575,22 +609,47 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
       })}
 
       {/* ───── กราฟอุณหภูมิ/ชีพจร ───── */}
-      {Array.from({ length: (T_MAX - T_MIN) * 5 + 1 }, (_, i) => {
-        const yy = yGraph + (i / ((T_MAX - T_MIN) * 5)) * GRAPH_H;
-        const major = i % 5 === 0;
-        return <line key={i} x1={XD} x2={XR} y1={yy} y2={yy} stroke={major ? BLUE : LIGHT} strokeWidth={major ? 0.8 : 0.35} />;
-      })}
+      {/* ฟอร์มเด็ก: แถบสีเกณฑ์ HR ตาม PEWS (เหลือง = 2 · ชมพู = 3) อยู่ใต้เส้นตาราง */}
+      {crit && (
+        <g>
+          <title>{`HR > ${crit.hr.yellow} = PEWS CVS 2 (เหลือง) · HR > ${crit.hr.pink} = 3 (ชมพู)`}</title>
+          <rect x={XD} y={yGraph} width={XR - XD} height={tY(pulseToT(crit.hr.pink)) - yGraph} fill={PEWS_FILL.pink} />
+          <rect x={XD} y={tY(pulseToT(crit.hr.pink))} width={XR - XD} height={tY(pulseToT(crit.hr.yellow)) - tY(pulseToT(crit.hr.pink))} fill={PEWS_FILL.yellow} />
+        </g>
+      )}
+      {/* แถบสีเกณฑ์ RR (เขียว 1 · เหลือง 2 · ชมพู 3) — วาดก่อนเส้นแนวตั้ง ไม่ให้แถบทับเส้นช่องเวลา */}
+      {crit && (
+        <g>
+          <title>{`RR > ${crit.rr.green} = PEWS Respi 1 (เขียว) · RR > ${crit.rr.yellow} = 2 (เหลือง) · RR < ${crit.rr.pink} = 3 (ชมพู)`}</title>
+          <rect x={XD} y={yRR} width={XR - XD} height={rrY(crit.rr.yellow) - yRR} fill={PEWS_FILL.yellow} />
+          <rect x={XD} y={rrY(crit.rr.yellow)} width={XR - XD} height={rrY(crit.rr.green) - rrY(crit.rr.yellow)} fill={PEWS_FILL.green} />
+          <rect x={XD} y={rrY(crit.rr.pink)} width={XR - XD} height={yRR + RR_H - rrY(crit.rr.pink)} fill={PEWS_FILL.pink} />
+        </g>
+      )}
+      {crit
+        /* ฟอร์มเด็ก: เส้นทุก 0.1 °C (HR 2 ครั้ง) · ส้มทุก HR 10 · ม่วงทุก 1 °C ตามใบกระดาษ */
+        ? Array.from({ length: (tMax - T_MIN) * 10 + 1 }, (_, i) => {
+          const yy = yGraph + (i / ((tMax - T_MIN) * 10)) * GRAPH_H;
+          const deg = i % 10 === 0, half = i % 5 === 0;
+          return <line key={i} x1={XD} x2={XR} y1={yy} y2={yy} stroke={deg ? P_DEG : half ? P_HALF : P_MINOR} strokeWidth={deg ? 0.9 : half ? 0.8 : 0.3} />;
+        })
+        : Array.from({ length: (tMax - T_MIN) * 5 + 1 }, (_, i) => {
+          const yy = yGraph + (i / ((tMax - T_MIN) * 5)) * GRAPH_H;
+          const major = i % 5 === 0;
+          return <line key={i} x1={XD} x2={XR} y1={yy} y2={yy} stroke={major ? BLUE : LIGHT} strokeWidth={major ? 0.8 : 0.35} />;
+        })}
       {/* ไม่เขียน 41 ที่ขอบบน (ชนกับหัว °C) และ 35 ที่ขอบล่าง (ชนเส้นแถว RR) — เขียน 40…36 */}
-      {Array.from({ length: T_MAX - T_MIN - 1 }, (_, i) => {
-        const t = T_MAX - 1 - i;
+      {Array.from({ length: tLabelTop - T_MIN }, (_, i) => {
+        const t = tLabelTop - i;
         return <T key={t} x={XD - 6} y={tY(t)} size={8.5} anchor="end">{t}</T>;
       })}
       {/* สเกลฟาเรนไฮต์ ตรงกับเส้นหลักของ °C (°F = °C × 9/5 + 32) อยู่ระหว่างสเกลชีพจรกับ °C */}
-      {Array.from({ length: T_MAX - T_MIN - 1 }, (_, i) => {
-        const t = T_MAX - 1 - i;
+      {Array.from({ length: tLabelTop - T_MIN }, (_, i) => {
+        const t = tLabelTop - i;
         return <T key={`f${t}`} x={XD - 30} y={tY(t)} size={7.5} anchor="end" color={BLUE}>{toF(t)}</T>;
       })}
-      {[50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150].map(p => (
+      {/* สเกลชีพจรทุก 10 ไม่เขียนขอบบน (ผู้ใหญ่ถึง 150 · เด็กถึง 170/190) */}
+      {Array.from({ length: (tMax - T_MIN) * 2 - 1 }, (_, i) => 50 + i * 10).map(p => (
         <T key={p} x={X0 + 58} y={tY(pulseToT(p))} size={8} anchor="start">{p}-</T>
       ))}
       <g transform={`translate(${X0 + 22}, ${yGraph + GRAPH_H / 2}) rotate(-90)`}>
@@ -637,20 +696,74 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
 
       {/* ───── แถวตัวเลข ───── */}
       {/* yDia ไม่ลากเต็มแถว — เส้นแบ่ง Systolic/Diastolic เริ่มหลังคอลัมน์ "BP" (ด้านล่าง) ไม่ทับป้าย BP */}
-      {[yRR, ySys, yWt, yNews, ySpo2, yO2, yMedH, yCont, yPrn, yAbx].map(yy => <React.Fragment key={yy}>{hline(yy, X0, XR, 0.8)}</React.Fragment>)}
-      {label(yRR, 'Respiratory rate')}
+      {[yRR, ySys, yWt, ...(crit ? [yCrt, yPews] : [yNews]), ySpo2, yO2, yMedH, yCont, yPrn, yAbx].map(yy => <React.Fragment key={yy}>{hline(yy, X0, XR, 0.8)}</React.Fragment>)}
+      {!crit && label(yRR, 'Respiratory rate')}
       <T x={X0 + 22} y={ySys + RH} size={11}>BP</T>
       {hline(yDia, X0 + 44, XR, 0.6)}
       <line x1={X0 + 44} x2={X0 + 44} y1={ySys} y2={yWt} stroke={BLUE} strokeWidth={0.6} />
       <T x={X0 + 92} y={ySys + RH / 2} size={9.5}>Systolic</T>
       <T x={X0 + 92} y={yDia + RH / 2} size={9.5}>Diastolic</T>
-      {label(yNews, 'NEWS2 score')}
+      {!crit && label(yNews, 'NEWS2 score')}
       {label(ySpo2, 'O₂ saturation')}
       {label(yO2, 'O₂ therapy')}
-      {slotRow(yRR, v => v.r)}
+      {!crit && slotRow(yRR, v => v.r)}
+      {/* ───── ฟอร์มเด็ก: กราฟ RR + แถบสีเกณฑ์ PEWS · แถว CRT / PEWS ───── */}
+      {crit && (() => {
+        const [a, b] = crit.rrAxis;
+        const rrs = points(v => v.r, rrY);
+        return (
+          <g>
+            {/* เส้นทุก 2 ครั้ง ฟ้าอ่อน · ทุก 10 สลับม่วง (หลักสิบคู่) / ส้ม (หลักสิบคี่) ตามใบกระดาษ */}
+            {Array.from({ length: (b - a) / 2 + 1 }, (_, i) => a + i * 2).map(r => {
+              const ten = r % 10 === 0;
+              return <line key={`rg${r}`} x1={XD} x2={XR} y1={rrY(r)} y2={rrY(r)}
+                stroke={!ten ? P_MINOR : (r / 10) % 2 === 0 ? P_DEG : P_HALF} strokeWidth={ten ? 0.8 : 0.3} />;
+            })}
+            {Array.from({ length: (b - a) / 10 - 1 }, (_, i) => a + (i + 1) * 10).map(r => (
+              <T key={`rl${r}`} x={XD - 6} y={rrY(r)} size={8} anchor="end">{r}</T>
+            ))}
+            <g transform={`translate(${X0 + 30}, ${yRR + RR_H / 2}) rotate(-90)`}>
+              <text x={0} y={0} fontSize={11} textAnchor="middle" fill={BLUE} dominantBaseline="middle">Respiration rate</text>
+            </g>
+            <T x={X0 + 76} y={yRR + RR_H / 2} size={8} color={BLUE}>● = RR</T>
+            {rrs.length > 1 && <path d={path(rrs)} fill="none" stroke="#0f766e" strokeWidth={1.1} />}
+            {rrs.map((p, i) => (
+              <g key={`rr${i}`}>
+                <title>{`RR ${p.v} /min${p.mon ? `\n${monitorTip(p.mon)}` : ''}`}</title>
+                <circle cx={p.x} cy={p.y} r={2.8} fill={p.mon ? '#ffffff' : '#0f766e'} stroke="#0f766e" strokeWidth={p.mon ? 1.1 : 0} />
+                <T x={p.x} y={p.y - 6.5} size={6.5} color={p.mon ? MON : INK}>{p.v}</T>
+              </g>
+            ))}
+            {label(yCrt, 'CRT (sec)')}
+            {slotRow(yCrt, v => (v.crt === null || v.crt === undefined ? null : v.crt))}
+            {([['PEWS', 'pews_score'], ['Respi', 'pews_resp'], ['CVS', 'pews_cvs'], ['Behavior', 'pews_behavior']] as const).map(([t, k], i) => {
+              const yy = yPews + RH * i;
+              return (
+                <g key={k}>
+                  {i > 0 && hline(yy, X0, XR, 0.5, RED)}
+                  <T x={X0 + LBL / 2} y={yy + RH / 2} size={9.5} weight={i === 0 ? 700 : undefined} color={i === 0 ? RED : INK}>{t}</T>
+                  {days.flatMap((d, di) => SLOTS.map((_, si) => {
+                    const v = cell.get(`${dayKey(d)}|${si}`);
+                    const n = v?.[k];
+                    if (n === null || n === undefined) return null;
+                    return (
+                      <g key={`${k}-${di}-${si}`}>
+                        {i === 0 && <title>{`PEWS ${n} · Respi ${v?.pews_resp ?? '-'} · CVS ${v?.pews_cvs ?? '-'} · Behavior ${v?.pews_behavior ?? '-'}`}</title>}
+                        <T x={slotX(di, si)} y={yy + RH / 2} size={i === 0 ? 9 : 8} weight={700} color={i === 0 ? INK : PEWS_INK[n] ?? INK}>{n}</T>
+                      </g>
+                    );
+                  }))}
+                </g>
+              );
+            })}
+            {/* กรอบแดงของกลุ่ม PEWS ตามฟอร์มกระดาษ */}
+            <rect x={X0 + 1} y={yPews + 1} width={XR - X0 - 2} height={RH * 4 - 2} fill="none" stroke={RED} strokeWidth={1.2} />
+          </g>
+        );
+      })()}
       {slotRow(ySys, v => v.bp_s)}
       {slotRow(yDia, v => v.bp_d)}
-      {days.flatMap((d, di) => SLOTS.map((_, si) => {
+      {!crit && days.flatMap((d, di) => SLOTS.map((_, si) => {
         const v = cell.get(`${dayKey(d)}|${si}`);
         const n = v?.news2_score;
         if (n === null || n === undefined) return null;
@@ -725,7 +838,8 @@ export function SheetSvg({ sheet, start, admitDate, patient, onPainClick, onVita
         const tip = list.map(v => `${dayjs(v.at).format('HH:mm')}`
           + `${v.t !== null ? ` T ${v.t}` : ''}${v.p !== null ? ` P ${v.p}` : ''}${v.r !== null ? ` R ${v.r}` : ''}`
           + `${v.bp_s !== null && v.bp_d !== null ? ` BP ${v.bp_s}/${v.bp_d}` : ''}${v.spo2 !== null ? ` SpO₂ ${v.spo2}%` : ''}`
-          + `${v.news2_score !== null ? ` NEWS2 ${v.news2_score}` : ''}`).join('\n');
+          + `${v.news2_score !== null ? ` NEWS2 ${v.news2_score}` : ''}`
+          + `${v.crt !== null && v.crt !== undefined ? ` CRT ${v.crt}` : ''}${v.pews_score !== null && v.pews_score !== undefined ? ` PEWS ${v.pews_score}` : ''}`).join('\n');
         return (
           <rect key={`vc${di}-${si}`} x={XD + di * DAY_W + si * SLOT_W} y={yGraph} width={SLOT_W} height={yMedH - yGraph}
             fill="transparent" className="cursor-pointer print:hidden hover:fill-sky-300/25 hover:stroke-sky-600"
@@ -1091,7 +1205,44 @@ Output ${dayOut} ml`}</title><T x={x} y={yOut + RH * (OUT_N - 0.5)} size={8.5} w
       })}
 
       {/* ───── คำอธิบายท้ายใบ ───── */}
-      <rect x={X0} y={yLegend} width={XR - X0} height={156 + EXTRA_LEG + ABX_LEG} fill="none" stroke={BLUE} strokeWidth={1.6} />
+      <rect x={X0} y={yLegend} width={XR - X0} height={156 + EXTRA_LEG + ABX_LEG + (crit ? PEWS_LEG : 0)} fill="none" stroke={BLUE} strokeWidth={1.6} />
+      {/* เกณฑ์ PEWS ตามช่วงอายุ (ท้ายฟอร์มเด็ก) — ใบที่พิมพ์ออกไปต้องอ่านเกณฑ์ได้เอง */}
+      {crit && band && (() => {
+        const y0 = yLegend + 156 + EXTRA_LEG + ABX_LEG;
+        const txt = pewsCriteriaText(band);
+        const colW = (XR - X0 - 80) / 4;
+        return (
+          <g>
+            <line x1={X0} x2={XR} y1={y0} y2={y0} stroke={BLUE} strokeWidth={1.2} />
+            <T x={X0 + 18} y={y0 + 11} size={10} anchor="start" color={BLUE} weight={700}>{`PEWS ${crit.short} :`}</T>
+            <T x={X0 + 120} y={y0 + 11} size={9} anchor="start" color={BLUE}>PEWS = Respi + CVS + Behavior (0-9) · ตัวเลขในช่องสีตามคะแนน</T>
+            {[1, 2, 3].map(n => (
+              <T key={`pk${n}`} x={X0 + 470 + (n - 1) * 70} y={y0 + 11} size={9} anchor="start" weight={700} color={PEWS_INK[n]}>{`${n} = ${['', 'เขียว', 'เหลือง', 'ชมพู'][n]}`}</T>
+            ))}
+            {(['resp', 'cvs', 'behavior'] as PewsPart[]).map((k, ri) => {
+              const yy = y0 + 22 + ri * 23;
+              return (
+                <g key={`pl${k}`}>
+                  <line x1={X0} x2={XR} y1={yy} y2={yy} stroke={LIGHT} strokeWidth={0.6} />
+                  <T x={X0 + 40} y={yy + 11.5} size={9.5} weight={700} color={BLUE}>{PEWS_PART_LABEL[k]}</T>
+                  {txt[k].map((c, i) => {
+                    const cut = c.indexOf(' · ');
+                    const l1 = cut < 0 ? c : c.slice(0, cut), l2 = cut < 0 ? '' : c.slice(cut + 3);
+                    const x = X0 + 80 + i * colW + 4;
+                    return (
+                      <g key={i}>
+                        <line x1={x - 4} x2={x - 4} y1={yy} y2={yy + 23} stroke={LIGHT} strokeWidth={0.6} />
+                        <T x={x} y={l2 ? yy + 7 : yy + 11.5} size={7.5} anchor="start" weight={700} color={PEWS_INK[i]}>{`${i} = ${l1}`}</T>
+                        {l2 && <T x={x + 4} y={yy + 17} size={7} anchor="start" color={INK}>{l2}</T>}
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })}
+          </g>
+        );
+      })()}
       <line x1={X0 + 320} x2={X0 + 320} y1={yLegend} y2={yLegend + 112} stroke={BLUE} strokeWidth={1.4} />
       <line x1={X0 + 720} x2={X0 + 720} y1={yLegend} y2={yLegend + 112} stroke={BLUE} strokeWidth={1.4} />
       {/* Level ผู้ป่วย (1–5) และตัวย่อการหายใจ — ใบที่พิมพ์ออกไปต้องอ่านเองได้ · เลขใช้สีเดียวกับบนใบ */}

@@ -66,9 +66,17 @@ const clampPos = (p: Partial<StampPos> | null | undefined): StampPos => {
 
 export const RX_STAMP_API = '/api/v1/system/rx-stamp-setting';
 
-/* ถามครั้งเดียวต่อการเปิดหน้า อ่านไม่ได้ใช้ค่าเริ่มต้น การส่งใบต้องไม่สะดุดเพราะค่าตั้ง */
+/*
+  จำค่าไว้แค่ STAMP_POS_TTL_MS — หน้าส่งใบสั่งยามักเปิดค้างทั้งเวร (และ Next.js เปลี่ยนหน้าโดยไม่โหลดใหม่)
+  ถ้าจำตลอดอายุแท็บ แอดมินเปลี่ยนตำแหน่งแล้วใบที่ส่งต่อจากนั้นยังได้ตำแหน่งเก่าจนกว่าจะรีเฟรช
+  อ่านไม่ได้ใช้ค่าเริ่มต้น การส่งใบต้องไม่สะดุดเพราะค่าตั้ง
+*/
+const STAMP_POS_TTL_MS = 60_000;
 let cachedPos: Promise<StampPos> | null = null;
+let cachedAt = 0;
 export const fetchStampPos = (): Promise<StampPos> => {
+    if (cachedPos && Date.now() - cachedAt > STAMP_POS_TTL_MS) cachedPos = null;
+    if (!cachedPos) cachedAt = Date.now();
     cachedPos ??= (async () => {
         try {
             const token = document.cookie.split('; ').find(r => r.startsWith('token='))?.split('=')[1];
@@ -76,6 +84,8 @@ export const fetchStampPos = (): Promise<StampPos> => {
             const timer = setTimeout(() => ctl.abort(), 8000);
             const res = await fetch(RX_STAMP_API, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal: ctl.signal });
             clearTimeout(timer);
+            /* 401/404/500 ไม่จำค่า ครั้งหน้าถามใหม่ (เช่น backend ยังไม่ได้ deploy หรือ token หมดอายุชั่วคราว) */
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
             const json = await res.json();
             return clampPos(json?.data);
         } catch {
@@ -85,7 +95,7 @@ export const fetchStampPos = (): Promise<StampPos> => {
     })();
     return cachedPos;
 };
-export const setCachedStampPos = (p: StampPos) => { cachedPos = Promise.resolve(clampPos(p)); };
+export const setCachedStampPos = (p: StampPos) => { cachedPos = Promise.resolve(clampPos(p)); cachedAt = Date.now(); };
 
 /** มม. บน A4 → สัดส่วนของความกว้างหน้า */
 const frac = (p: StampPos) => ({

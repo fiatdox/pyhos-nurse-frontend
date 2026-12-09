@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import NotFoundView from './components/NotFoundView';
 
 export const metadata: Metadata = {
-    title: 'ไม่พบหน้าที่ต้องการ | PYHOS x NIS',
+    title: 'ไม่พบหน้าที่ต้องการ | PYHOS x SAPA⁷',
 };
 
 /**

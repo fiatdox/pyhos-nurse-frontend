@@ -3,7 +3,7 @@ import {
     PiPillBold, PiPaperPlaneTiltBold, PiFirstAidKitBold, PiVirusBold, PiMoneyWavyBold,
     PiIdentificationBadgeBold, PiBuildingsBold, PiForkKnifeBold, PiTagBold, PiSlidersHorizontalBold,
     PiClockCounterClockwiseBold, PiChartBarBold, PiGearSixBold, PiHospitalBold, PiUsersThreeBold,
-    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold, PiFlaskBold } from 'react-icons/pi';
+    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold, PiFlaskBold, PiClipboardTextBold, PiBowlFoodBold, PiStethoscopeBold } from 'react-icons/pi';
 import { VscAccount, VscChecklist } from 'react-icons/vsc';
 import { GrUserAdd } from 'react-icons/gr';
 import { SiWikibooks } from 'react-icons/si';
@@ -116,6 +116,23 @@ export const MENU: MenuSection[] = [
             { key: 'nutrition.dashboard', href: '/ipd/nutrition-dashboard', label: 'ยอดอาหารตามประเภท Dashboard', icon: TbReportSearch },
             { key: 'nutrition.orders', href: '/ipd/order-food', label: 'รายการสั่งอาหารรายหอผู้ป่วย', icon: TbReportSearch },
             { key: 'nutrition.items', href: '/ipd/food-items', label: 'จัดการรายการเมนูอาหาร', icon: IoFastFoodOutline },
+        ],
+    },
+    {
+        /*
+          งานคัดกรอง/ประเมินภาวะโภชนาการของผู้ป่วย แยกจากหมวดอาหาร (สั่ง/จ่ายเงิน/ฉลาก)
+          พยาบาลเป็นคนประเมิน NAF ข้างเตียง งานโภชนาการติดตามผู้ป่วย B/C — สองกลุ่มจึงเห็นโดยค่าเริ่มต้น
+        */
+        key: 'nutrition-care',
+        heading: 'งานโภชนาการ · คัดกรองและประเมิน',
+        icon: PiBowlFoodBold,
+        groups: ['nursing', 'nutrition', 'admin'],
+        items: [
+            { key: 'nutrition-care.naf', href: '/ipd/nutrition-assessment', label: 'ประเมินภาวะโภชนาการ (NAF-A)', icon: PiBowlFoodBold },
+            /* รหัส E40–E46 จาก HIS + ผลคัดกรองแรกรับของพยาบาล */
+            /* ให้คำปรึกษาโภชนาการผู้ป่วยนอก: เลือกวันที่ + HN → visit ใน HIS */
+            { key: 'nutrition-care.opd', href: '/ipd/nutrition-opd', label: 'แบบบันทึก OPD โภชนาการ', icon: PiStethoscopeBold },
+            { key: 'nutrition-care.malnutrition-report', href: '/ipd/malnutrition-report', label: 'รายงานการคัดกรองและประเมินโภชนาการ', icon: PiClipboardTextBold },
         ],
     },
     {

@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   Card, Form, Input, InputNumber, Select, DatePicker, Button, Row, Col, Tag,
-  Table, Popconfirm, Tabs, Segmented, Alert, Tooltip, Empty, Divider, TimePicker, Collapse, Drawer,
+  Table, Popconfirm, Tabs, Segmented, Alert, Tooltip, Empty, Divider, TimePicker, Collapse, Drawer, Radio,
 } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
 import type { ColumnsType } from 'antd/es/table';
@@ -21,6 +21,7 @@ import {
   type AgeGroup, type Avpu, type RangeVerdict,
 } from '../../../lib/news2';
 import { useThemeMode } from '../../../lib/theme';
+import { PEWS_BANDS, PEWS_PART_LABEL, pewsCriteriaText, pewsSuggest, pewsTotal, type PewsBand, type PewsPart } from '../../../lib/pews';
 import { registerNurseDark, chartThemeName } from '../../../lib/echartsTheme';
 import { VscSave, VscTrash, VscWarning, VscCheck } from 'react-icons/vsc';
 import { PiHeartbeatBold, PiChartLineBold, PiTableBold, PiGaugeBold, PiClockClockwiseBold, PiUserBold, PiPencilSimpleBold, PiPlusBold } from 'react-icons/pi';
@@ -84,6 +85,12 @@ interface VitalRecord {
 
   news2_score?: number;
   news2_risk?: keyof typeof RISK_STYLE;
+  /** มีเมื่อรัน sql/2026-12-09_vital_pews.sql แล้ว */
+  crt_sec?: string | number | null;
+  pews_resp?: number | null;
+  pews_cvs?: number | null;
+  pews_behavior?: number | null;
+  pews_score?: number | null;
   news2_scale?: number;
   monitor_freq?: string;
   nurse_name?: string;
@@ -94,6 +101,10 @@ interface PatientVitalMeta {
   age_group: AgeGroup | null;
   age_known: boolean;
   news2_applicable: boolean;
+  /** ช่วงอายุตามฟอร์มปรอทเด็ก (null = ผู้ใหญ่/ไม่รู้อายุ) — server รุ่นเก่าไม่ส่งมา */
+  pews_band?: PewsBand | null;
+  /** ฐานข้อมูลมีคอลัมน์ PEWS แล้ว (รัน sql แล้ว) — ยังไม่มีก็ไม่แสดงช่องกรอก จะได้ไม่กรอกแล้วหาย */
+  pews_ready?: boolean;
 }
 
 // ตัวเลือกและคำแปลอยู่ที่ไฟล์กลาง ใช้ร่วมกับรายงานสรุป (PDF) เพื่อไม่ให้แปลรหัสไม่ตรงกัน
@@ -272,7 +283,8 @@ function News2Panel({ result, applicable, ageKnown, ageYears }: {
           <span className="text-xs">
             NEWS2 ใช้กับอายุ {NEWS2_MIN_AGE} ปีขึ้นไปเท่านั้น
             {ageYears !== null && ` (ผู้ป่วยรายนี้อายุ ${ageYears} ปี)`}
-            {' '}ผู้ป่วยเด็กต้องใช้ PEWS ซึ่งมีเกณฑ์คนละชุด ระบบยังคงเทียบช่วงค่าปกติตามอายุให้
+            {' '}ผู้ป่วยเด็กใช้ PEWS แทน (กรอกในส่วน PEWS ของฟอร์ม · ฟอร์มปรอทแสดงเป็นแบบเด็กตามช่วงอายุ)
+            ระบบยังคงเทียบช่วงค่าปกติตามอายุให้
           </span>
         }
       />
@@ -627,6 +639,10 @@ const DEFAULTS = {
  */
 const SAVE_COOLDOWN_SECONDS = 5;
 
+const PEWS_FIELD: Record<PewsPart, 'pews_resp' | 'pews_cvs' | 'pews_behavior'> = { resp: 'pews_resp', cvs: 'pews_cvs', behavior: 'pews_behavior' };
+/** สีเลขคะแนนตามฟอร์มกระดาษ: 1 เขียว · 2 เหลือง · 3 ชมพู (คลาส Tailwind กลับเฉดเองในโหมดมืด) */
+const PEWS_TONE = ['text-gray-600', 'text-green-700', 'text-amber-600', 'text-pink-600'];
+
 interface FormValues {
   record_datetime?: Dayjs;
   vital_t?: number; temp_route?: string;
@@ -638,6 +654,7 @@ interface FormValues {
   pain_score?: number; pain_scale?: string; avpu?: Avpu;
   gcs_e?: number; gcs_v?: number; gcs_m?: number;
   blood_glucose?: number; glucose_timing?: string; urine_output_ml?: number;
+  crt_sec?: number; pews_resp?: number; pews_cvs?: number; pews_behavior?: number;
   entry_method?: string; device_id?: string;
   late_entry_reason?: string;
 }
@@ -703,6 +720,7 @@ const toFormValues = (r: VitalRecord | null, at: Dayjs): FormValues => r ? {
   pain_score: numOrUndef(r.pain_score), pain_scale: strOrUndef(r.pain_scale) ?? DEFAULTS.pain_scale, avpu: r.avpu ?? undefined,
   gcs_e: numOrUndef(r.gcs_e), gcs_v: numOrUndef(r.gcs_v), gcs_m: numOrUndef(r.gcs_m),
   blood_glucose: numOrUndef(r.blood_glucose), glucose_timing: strOrUndef(r.glucose_timing), urine_output_ml: numOrUndef(r.urine_output_ml),
+  crt_sec: numOrUndef(r.crt_sec), pews_resp: numOrUndef(r.pews_resp), pews_cvs: numOrUndef(r.pews_cvs), pews_behavior: numOrUndef(r.pews_behavior),
   entry_method: strOrUndef(r.entry_method) ?? DEFAULTS.entry_method, device_id: strOrUndef(r.device_id),
   late_entry_reason: strOrUndef(r.late_entry_reason),
 } : {
@@ -712,6 +730,7 @@ const toFormValues = (r: VitalRecord | null, at: Dayjs): FormValues => r ? {
   vital_o2sat: undefined, o2_device: undefined, o2_flow: undefined, fio2: undefined, pain_score: undefined,
   gcs_e: undefined, gcs_v: undefined, gcs_m: undefined, blood_glucose: undefined, glucose_timing: undefined,
   urine_output_ml: undefined, device_id: undefined, late_entry_reason: undefined,
+  crt_sec: undefined, pews_resp: undefined, pews_cvs: undefined, pews_behavior: undefined,
 };
 
 // ---------- คอมโพเนนต์หลัก ----------
@@ -909,6 +928,18 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
     [w.vital_r, w.vital_o2sat, onOxygen, w.vital_t, w.vital_bp_s, w.vital_p, w.avpu, news2Scale]
   );
 
+  /* PEWS: เฉพาะเด็กและเมื่อฐานข้อมูลพร้อมเก็บ */
+  const pewsBand = meta.pews_ready ? meta.pews_band ?? null : null;
+  const pewsText = pewsBand ? pewsCriteriaText(pewsBand) : null;
+  const pewsSug = useMemo(() => pewsBand
+    ? pewsSuggest(pewsBand, {
+      rr: w.vital_r, hr: w.vital_p, spo2: w.vital_o2sat, crt: w.crt_sec,
+      onOxygen, o2Flow: w.o2_flow, fio2: w.fio2, avpu: w.avpu,
+    })
+    : { resp: null, cvs: null, behavior: null },
+  [pewsBand, w.vital_r, w.vital_p, w.vital_o2sat, w.crt_sec, onOxygen, w.o2_flow, w.fio2, w.avpu]);
+  const pewsSum = pewsTotal({ resp: w.pews_resp, cvs: w.pews_cvs, behavior: w.pews_behavior });
+
   const refRange = meta.age_group ? REFERENCE_RANGE[meta.age_group] : REFERENCE_RANGE.adult;
   const tempRange = TEMP_RANGE[w.temp_route ?? DEFAULTS.temp_route];
 
@@ -1055,8 +1086,15 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
       ),
     },
     {
-      title: 'NEWS2', dataIndex: 'news2_score', width: 76, align: 'center',
+      title: pewsBand ? 'PEWS' : 'NEWS2', dataIndex: 'news2_score', width: 76, align: 'center',
       render: (v, r) => {
+        if (r.pews_score !== null && r.pews_score !== undefined) {
+          return (
+            <Tooltip title={`Respi ${r.pews_resp} · CVS ${r.pews_cvs} · Behavior ${r.pews_behavior}${r.crt_sec != null ? ` · CRT ${Number(r.crt_sec)} sec` : ''}`}>
+              <span className="inline-block px-2 py-0.5 rounded-md font-bold border text-xs bg-pink-50 border-pink-200 text-pink-700">{r.pews_score}</span>
+            </Tooltip>
+          );
+        }
         if (v === null || v === undefined) return <span className="text-gray-300">-</span>;
         const s = r.news2_risk ? RISK_STYLE[r.news2_risk] : null;
         return (
@@ -1418,7 +1456,8 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                     </Form.Item>
                     <Form.Item label="RR (/นาที)" name="vital_r"
                       extra={<RangeHint verdict={checkRange(w.vital_r, refRange.resp)} range={refRange.resp} />}>
-                      <InputNumber min={5} max={60} precision={0} placeholder="18" inputMode="numeric" />
+                      {/* ทารกหายใจเกิน 60 ได้ (เกณฑ์ PEWS) — server ตรวจเพดานตามฐานข้อมูลเอง */}
+                      <InputNumber min={5} max={120} precision={0} placeholder="18" inputMode="numeric" />
                     </Form.Item>
                     <Form.Item label="BP บน" name="vital_bp_s"
                       extra={<RangeHint verdict={checkRange(w.vital_bp_s, refRange.sbp)} range={refRange.sbp} />}>
@@ -1488,6 +1527,66 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                     ),
                   }]} />
                 </SectionCard>
+
+                {/* ---------- PEWS (ผู้ป่วยอายุต่ำกว่า 16 ปี) ---------- */}
+                {pewsBand && pewsText && (
+                  <SectionCard title={`PEWS · ${PEWS_BANDS[pewsBand].title}`} accent="#db2777"
+                    extra={pewsSug.resp !== null || pewsSug.cvs !== null || pewsSug.behavior !== null ? (
+                      <Button size="small" onClick={() => form.setFieldsValue({
+                        pews_resp: w.pews_resp ?? pewsSug.resp ?? undefined,
+                        pews_cvs: w.pews_cvs ?? pewsSug.cvs ?? undefined,
+                        pews_behavior: w.pews_behavior ?? pewsSug.behavior ?? undefined,
+                      })}>เติมจากค่าที่วัด</Button>
+                    ) : undefined}>
+                    <Row gutter={8} align="bottom">
+                      <Col span={12}>
+                        <Form.Item label="CRT (วินาที)" name="crt_sec">
+                          <InputNumber min={0} max={10} step={0.5} placeholder="2" inputMode="decimal" />
+                        </Form.Item>
+                      </Col>
+                      <Col span={12}>
+                        <Form.Item label="PEWS รวม" colon={false}>
+                          <div className={`h-10 flex items-center justify-center rounded-lg font-bold text-base border ${pewsSum === null
+                            ? 'bg-gray-50 border-gray-200 text-gray-300'
+                            : 'bg-pink-50 border-pink-200 text-pink-700'}`}>
+                            {pewsSum ?? '–'}
+                          </div>
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                    {(['resp', 'cvs', 'behavior'] as PewsPart[]).map(k => {
+                      const field = PEWS_FIELD[k];
+                      const picked = w[field];
+                      const sug = pewsSug[k];
+                      return (
+                        <Form.Item key={k} name={field} className="mb-2!"
+                          label={<span className="font-semibold">{PEWS_PART_LABEL[k]}
+                            {sug !== null && <span className="ml-2 font-normal text-[11px] text-gray-500">ค่าที่วัดได้บ่งบอก ≥ {sug}</span>}
+                          </span>}
+                          extra={typeof picked === 'number' && sug !== null && picked < sug
+                            ? <span className="text-[11px] text-amber-600">เลือกต่ำกว่าที่ค่าที่วัดได้บ่งบอก ({sug}) — ตรวจอีกครั้ง</span>
+                            : undefined}>
+                          <Radio.Group className="w-full">
+                            <div className="flex flex-col gap-0.5">
+                              {pewsText[k].map((t, i) => (
+                                <Radio key={i} value={i} className="items-start!">
+                                  <span className={`font-bold mr-1.5 ${PEWS_TONE[i]}`}>{i}</span>
+                                  <span className="text-xs">{t}</span>
+                                </Radio>
+                              ))}
+                            </div>
+                          </Radio.Group>
+                        </Form.Item>
+                      );
+                    })}
+                    {(w.pews_resp !== undefined || w.pews_cvs !== undefined || w.pews_behavior !== undefined) && (
+                      <Button type="link" size="small" className="px-0!"
+                        onClick={() => form.setFieldsValue({ pews_resp: undefined, pews_cvs: undefined, pews_behavior: undefined })}>
+                        ล้างคะแนน PEWS
+                      </Button>
+                    )}
+                  </SectionCard>
+                )}
 
                 {/* ---------- สัญญาณชีพที่ 6 ---------- */}
                 <SectionCard title="สัญญาณชีพที่ 6 และตัวชี้วัดเสริม" accent="#7c3aed">

@@ -13,8 +13,8 @@ const sarabun = Sarabun({
 });
 
 export const metadata: Metadata = {
-  title: "PYHOS x NIS | ระบบสารสนเทศทางการพยาบาล",
-  description: "ระบบสารสนเทศทางการพยาบาล (Nursing Information System) โรงพยาบาลพะเยา",
+  title: "PYHOS x SAPA⁷ | ระบบสารสนเทศทางการพยาบาล",
+  description: "SAPA⁷ — System for Admission, Progress & Assessment · ระบบสารสนเทศทางการพยาบาล โรงพยาบาลพะเยา",
 };
 
 export default function RootLayout({

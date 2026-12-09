@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { App, Card, Input, Button, Table, Drawer, Form, Select, DatePicker, Tag, Tooltip } from 'antd';
+import { App, Card, Input, InputNumber, Button, Table, Drawer, Form, Select, DatePicker, Tag, Tooltip, Segmented } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -10,7 +10,7 @@ import 'dayjs/locale/th';
 import Navbar from '../../components/Navbar';
 import SectionHead from '@/app/components/SectionHead';
 import { VscSearch, VscSave, VscRefresh } from "react-icons/vsc";
-import { PiUserPlusBold, PiClockBold, PiStethoscopeBold, PiHospitalBold, PiArrowsLeftRightBold, PiBabyBold, PiInfoBold } from 'react-icons/pi';
+import { PiUserPlusBold, PiClockBold, PiStethoscopeBold, PiHospitalBold, PiArrowsLeftRightBold, PiBabyBold, PiInfoBold, PiScalesBold } from 'react-icons/pi';
 import Swal from 'sweetalert2';
 import { ChoiceButtons } from '../nursing-records/components/formKit';
 
@@ -76,7 +76,20 @@ interface RegisterPayload {
   status?: number | null;
   admission_change_shift_type_id?: number | null;
   incharge_doctor?: string;
+  weight_kg?: number | null;
+  height_cm?: number | null;
+  body_measure_source?: string | null;
 }
+
+/** น้ำหนัก/ส่วนสูงที่มีอยู่แล้วของ AN (GET /patients/body-measure/:an) */
+interface BodyValue { weight_kg: number | null; height_cm: number | null; bmi: number | null }
+interface BodyMeasure {
+  register: (BodyValue & { source: string | null; ward: string | null; reg_datetime: string | null }) | null;
+  his: (BodyValue & { vstdate: string | null }) | null;
+}
+/** ที่มาของค่า ต้องตรงกับ BODY_SOURCES ฝั่ง backend */
+type BodySource = 'measured' | 'reported' | 'his' | 'carried';
+const beYmd = (d: string | null | undefined) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${String(Number(d.slice(0, 4)) + 543).slice(-2)}` : '');
 
 interface RegisterForm {
   wardId: string;
@@ -88,6 +101,8 @@ interface RegisterForm {
   shiftTypeId?: number;
   bed?: string;
   birthDate?: dayjs.Dayjs;
+  weight_kg?: number | null;
+  height_cm?: number | null;
 }
 
 /** หอที่เลือกล่าสุด — ใช้ร่วมกับหน้าทะเบียนผู้ป่วย (ค่าของเครื่องนี้เท่านั้น) */
@@ -115,6 +130,10 @@ export default function RegisterPage() {
   const [searchMode, setSearchMode] = useState(false);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  /* น้ำหนัก/ส่วนสูงแรกรับ: ที่มาของค่า และค่าที่ระบบหาได้ (สำหรับบอกที่มาใต้ช่อง) */
+  const [bodySource, setBodySource] = useState<BodySource>('measured');
+  const [bodyFound, setBodyFound] = useState<BodyMeasure | null>(null);
+  const [bodyReady, setBodyReady] = useState(true);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
 
@@ -126,6 +145,9 @@ export default function RegisterPage() {
   const admissionTypeIdValue = Form.useWatch('admissionTypeId', form);
   const shiftIdValue = Form.useWatch('shiftTypeId', form);
   const drawerWard = Form.useWatch('wardId', form);
+  const weightValue = Form.useWatch('weight_kg', form) as number | null | undefined;
+  const heightValue = Form.useWatch('height_cm', form) as number | null | undefined;
+  const bmiValue = weightValue && heightValue ? Math.round((weightValue / (heightValue / 100) ** 2) * 10) / 10 : null;
 
   // --- Fetch Dropdown Data ---
   useEffect(() => {
@@ -314,6 +336,27 @@ export default function RegisterPage() {
       specialtyCode: toLocalSpclty(patient.his_spclty, patient.his_spclty_name),
     });
     setIsDrawerOpen(true);
+    /*
+      เติมน้ำหนัก/ส่วนสูงให้ก่อน: ที่ลงไว้ตอนรับเข้าหอก่อนหน้า (รับย้าย) > ซักประวัติใน HIS
+      พยาบาลแก้ได้ แก้แล้วที่มาเปลี่ยนเป็น "ชั่ง/วัดจริง" เอง
+    */
+    setBodyFound(null);
+    setBodySource('measured');
+    const an = patient.an;
+    axios.get(`/api/v1/patients/body-measure/${encodeURIComponent(an)}`, { headers: authHeaders() })
+      .then(res => {
+        const d: BodyMeasure | null = res.data?.data ?? null;
+        setBodyReady(res.data?.ready !== false);
+        setBodyFound(d);
+        if (form.getFieldValue('weight_kg') != null || form.getFieldValue('height_cm') != null) return;
+        const reg = d?.register, his = d?.his;
+        const w = reg?.weight_kg ?? his?.weight_kg ?? null;
+        const h = reg?.height_cm ?? his?.height_cm ?? null;
+        if (w === null && h === null) return;
+        form.setFieldsValue({ weight_kg: w, height_cm: h });
+        setBodySource(reg && (reg.weight_kg !== null || reg.height_cm !== null) ? 'carried' : 'his');
+      })
+      .catch(() => setBodyFound(null));
   };
 
   const onCloseDrawer = () => {
@@ -374,6 +417,10 @@ export default function RegisterPage() {
         ? { incharge_doctor: values.doctor_name.trim() }
         : {}
       ),
+
+      weight_kg: values.weight_kg ?? null,
+      height_cm: values.height_cm ?? null,
+      body_measure_source: values.weight_kg != null || values.height_cm != null ? bodySource : null,
     };
 
     setSubmitting(true);
@@ -649,6 +696,46 @@ export default function RegisterPage() {
                 <Form.Item label="วันเกิด (จาก HIS)" name="birthDate" className="mb-0!">
                   <DatePicker format="DD/MM/YYYY" className="w-full" placeholder="ไม่ระบุ" disabled />
                 </Form.Item>
+              </div>
+            </section>
+
+            {/* น้ำหนัก ส่วนสูง แรกรับ — งานโภชนาการใช้ต่อ (NAF, SPENT, BMI) */}
+            <section className="mt-3 rounded-xl border border-blue-200 bg-blue-50/50 p-3" aria-label="น้ำหนัก ส่วนสูง">
+              <SectionHead className="border-blue-200 bg-blue-100 text-blue-800" icon={<PiScalesBold />} title="น้ำหนัก ส่วนสูง"
+                right={<span className="text-xs font-normal text-blue-800">ใช้ต่อในงานโภชนาการ</span>} />
+              <div className="grid grid-cols-3 gap-3">
+                <Form.Item label="น้ำหนัก (กก.)" name="weight_kg" className="mb-0!">
+                  <InputNumber min={0.3} max={400} step={0.1} className="w-full!" placeholder="กก."
+                    onChange={() => setBodySource(s => (s === 'reported' ? s : 'measured'))} />
+                </Form.Item>
+                <Form.Item label="ส่วนสูง (ซม.)" name="height_cm" className="mb-0!">
+                  <InputNumber min={20} max={250} step={0.5} className="w-full!" placeholder="ซม."
+                    onChange={() => setBodySource(s => (s === 'reported' ? s : 'measured'))} />
+                </Form.Item>
+                <div>
+                  <div className="mb-2 text-sm">BMI</div>
+                  <div className="flex h-8 items-center rounded-md border border-gray-200 bg-white px-3 font-semibold tabular-nums">{bmiValue ?? '–'}</div>
+                </div>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-gray-600">ที่มา</span>
+                <Segmented<BodySource> size="small" value={bodySource}
+                  onChange={setBodySource}
+                  options={[
+                    { value: 'measured', label: 'ชั่ง/วัดจริง' },
+                    { value: 'reported', label: 'ผู้ป่วย/ญาติบอก' },
+                    ...(bodySource === 'his' ? [{ value: 'his' as const, label: 'จาก HIS' }] : []),
+                    ...(bodySource === 'carried' ? [{ value: 'carried' as const, label: 'จากหอก่อนหน้า' }] : []),
+                  ]} aria-label="ที่มาของน้ำหนัก/ส่วนสูง" />
+              </div>
+              <div className="mt-1.5 text-[11px] text-gray-500">
+                {bodyFound?.register && (bodyFound.register.weight_kg !== null || bodyFound.register.height_cm !== null)
+                  ? <>รับเข้าหอก่อนหน้า: {bodyFound.register.weight_kg ?? '–'} กก. · {bodyFound.register.height_cm ?? '–'} ซม. · </>
+                  : null}
+                {bodyFound?.his && (bodyFound.his.weight_kg !== null || bodyFound.his.height_cm !== null)
+                  ? <>HIS (ซักประวัติ {beYmd(bodyFound.his.vstdate)}): {bodyFound.his.weight_kg ?? '–'} กก. · {bodyFound.his.height_cm ?? '–'} ซม.</>
+                  : bodyFound ? 'ไม่มีน้ำหนัก/ส่วนสูงใน HIS — ชั่ง/วัด แล้วกรอก' : 'กำลังดึงจาก HIS…'}
+                {!bodyReady && <span className="ml-1 text-orange-600">· ฐานข้อมูลยังไม่พร้อมเก็บค่านี้ (ต้องรัน sql/2026-12-09_admission_body_measure.sql)</span>}
               </div>
             </section>
           </Form>
