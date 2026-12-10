@@ -467,7 +467,7 @@ function HisBlock({ code, d }: { code: StepCode; d: CaseData }) {
             return (
                 <Section title="hs Troponin I จาก HIS (ตั้งแต่วันมาถึงจำหน่าย)">
                     {h.troponin.length === 0 ? <Empty text="ยังไม่มีการสั่ง Troponin" /> : (
-                        <Table size="small" pagination={false} rowKey={(_, i) => String(i)} dataSource={h.troponin} scroll={{ x: 'max-content' }}
+                        <Table size="small" pagination={false} rowKey={t => `${t.order_at}|${t.report_at}|${t.value}`} dataSource={h.troponin} scroll={{ x: 'max-content' }}
                             columns={[
                                 { title: 'ชม.', dataIndex: 'hour', render: (x: number | null, _r, i) => i === 0 ? '0' : x ?? '-' },
                                 { title: 'สั่ง', dataIndex: 'order_at', render: thDT },
