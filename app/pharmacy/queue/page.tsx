@@ -7,7 +7,7 @@ import dayjs, { type Dayjs } from 'dayjs';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import {
-    Alert, App, Button, Card, DatePicker, Empty, Input, Modal, Radio, Segmented, Select, Spin,
+    Alert, App, Button, Card, Checkbox, DatePicker, Empty, Input, Modal, Radio, Segmented, Select, Spin,
     Table, Tag, TimePicker, Tooltip, Typography,
 } from 'antd';
 import { tableLoading } from '@/app/components/Skeletons';
@@ -402,6 +402,8 @@ export default function PharmacyQueuePage() {
     const [reason, setReason] = useState('');
     /** กลุ่มเหตุผลที่ส่งกลับ บังคับเลือก · ข้อความเพิ่มเติมบังคับเฉพาะ "อื่น ๆ" */
     const [rejectCat, setRejectCat] = useState('');
+    /** ส่งกลับหลังคีย์ลง HIS แล้ว ต้องยืนยันว่ายกเลิก/แก้รายการใน HIS แล้ว (กันยาซ้ำเมื่อหอส่งฉบับแก้มา) */
+    const [hisCancelled, setHisCancelled] = useState(false);
     /* กลุ่มที่เปิดใช้ (เภสัชตั้งที่ /pharmacy/reject-categories) โหลดตอนกด "ส่งกลับ" ทุกครั้ง จะได้เห็นค่าล่าสุด */
     const [rejectCats, setRejectCats] = useState<RejectCategory[]>([]);
     const startReject = () => {
@@ -848,6 +850,7 @@ export default function PharmacyQueuePage() {
             setRejecting(false);
             setReason('');
             setRejectCat('');
+            setHisCancelled(false);
         }
     };
 
@@ -1663,6 +1666,11 @@ export default function PharmacyQueuePage() {
                             <div className="p-3 border-t border-gray-200 flex flex-col gap-2">
                                 {rejecting ? (
                                     <>
+                                        {(open.status === 'completed' || open.status === 'prepared') && (
+                                            <Alert type="warning" showIcon className="text-xs!"
+                                                title="ใบนี้คีย์ลง HIS แล้ว"
+                                                description="ยกเลิก/แก้รายการยาใน HIS ก่อนส่งกลับ ไม่งั้นเมื่อหอส่งฉบับแก้มาจะคีย์ซ้ำเป็นยาสองชุด" />
+                                        )}
                                         {/* กลุ่มเหตุผล = ใช้ทำสถิติ · ข้อความ = รายละเอียดให้หอรู้ว่าต้องแก้อะไร */}
                                         <Text className="text-xs text-gray-500">กลุ่มเหตุผลที่ส่งกลับ</Text>
                                         <Radio.Group value={rejectCat} onChange={e => setRejectCat(e.target.value)} className="w-full">
@@ -1682,13 +1690,22 @@ export default function PharmacyQueuePage() {
                                                 : 'รายละเอียดเพิ่มเติมให้หอ (ไม่บังคับ) เช่น หน้าที่ 2 ไม่ชัด'}
                                             maxLength={300}
                                         />
+                                        {(open.status === 'completed' || open.status === 'prepared') && (
+                                            <Checkbox checked={hisCancelled} onChange={e => setHisCancelled(e.target.checked)} className="text-sm">
+                                                ยกเลิก/แก้รายการใน HIS แล้ว
+                                            </Checkbox>
+                                        )}
                                         <div className="flex gap-2">
-                                            <Button onClick={() => { setRejecting(false); setReason(''); setRejectCat(''); }} className="flex-1">
+                                            <Button onClick={() => { setRejecting(false); setReason(''); setRejectCat(''); setHisCancelled(false); }} className="flex-1">
                                                 ยกเลิก
                                             </Button>
                                             <Button danger type="primary" loading={busy} className="flex-1"
-                                                disabled={!rejectCat || (rejectNeedsNote && reason.trim().length < 3)}
-                                                onClick={() => act('reject', { category: rejectCat, reason: reason.trim() })}>
+                                                disabled={!rejectCat || (rejectNeedsNote && reason.trim().length < 3)
+                                                    || ((open.status === 'completed' || open.status === 'prepared') && !hisCancelled)}
+                                                onClick={() => act('reject', {
+                                                    category: rejectCat, reason: reason.trim(),
+                                                    ...(open.status === 'completed' || open.status === 'prepared' ? { his_cancelled: hisCancelled } : {}),
+                                                })}>
                                                 ยืนยันส่งกลับ
                                             </Button>
                                         </div>
@@ -1723,7 +1740,12 @@ export default function PharmacyQueuePage() {
                                                 จัดยาเสร็จ พร้อมให้มารับ
                                             </Button>
                                         )}
-                                        {(open.status === 'submitted' || open.status === 'acknowledged') && (
+                                        {/*
+                                          ส่งกลับได้จนถึงจัดยาเสร็จ (ยังไม่ถึงมือตึก) — เช่น ระหว่างจัดยาเห็นว่าแปะสติกเกอร์ HN ผิดคน
+                                          ตีกลับให้หอแก้แทนการแก้ HN เอง · หลังคีย์แล้วต้องยืนยันยกเลิกใน HIS ก่อน (ดูในฟอร์มส่งกลับ)
+                                        */}
+                                        {(open.status === 'submitted' || open.status === 'acknowledged'
+                                            || open.status === 'completed' || open.status === 'prepared') && (
                                             <Button danger icon={<PiArrowUUpLeftBold />} onClick={startReject}>
                                                 ส่งกลับให้หอแก้
                                             </Button>
