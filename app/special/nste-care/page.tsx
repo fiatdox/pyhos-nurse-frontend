@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Card, Button, Table, Tag, Typography, Alert, DatePicker, Select, Tabs, Tooltip, Empty, Badge } from 'antd';
+import { Card, Button, Table, Tag, Typography, Alert, DatePicker, Select, Tooltip, Empty } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -15,7 +15,9 @@ import { STEP_CODES, STEPS, STATUS, STATUS_DOT, type StepStatus } from './steps'
 
 /* Workspace ใช้ antd Drawer + ฟอร์มขนาดใหญ่ โหลดเมื่อเปิดครั้งแรก */
 const CaseWorkspace = dynamic(() => import('./CaseWorkspace'), { ssr: false });
-import { PiHeartbeatBold, PiPlusBold, PiUserGearBold, PiBellRingingBold, PiArrowRightBold } from 'react-icons/pi';
+const CandidatePreview = dynamic(() => import('./CandidatePreview'), { ssr: false });
+import { TropValue, TropLegend, VitalValue, VitalLegend, type TropFlag } from './his-ui';
+import { PiHeartbeatBold, PiPlusBold, PiUserGearBold, PiBellRingingBold, PiArrowRightBold, PiEyeBold, PiFoldersBold, PiListChecksBold, PiChartBarBold } from 'react-icons/pi';
 
 dayjs.extend(buddhistEra);
 dayjs.locale('th');
@@ -39,7 +41,10 @@ interface CaseRow {
 interface Candidate {
     vn: string; hn: string; an: string | null; name: string; sex: string | null; age_y: number | null;
     visit_date: string; arrive_at: string | null; entry_point: 'ER' | 'OPD'; clinic: string | null;
-    trop_first: { value: string | null; order_at: string | null } | null; icd10: string[]; trigger: 'troponin' | 'icd';
+    trop_first: { value: string | null; order_at: string | null; ref_upper?: number | null; flag?: TropFlag | null } | null; icd10: string[]; trigger: 'troponin' | 'icd';
+    trop_series?: { count: number; max: { value: string | null; ref_upper: number | null; flag: TropFlag | null } | null; delta_pct: number | null; last_at: string | null };
+    vitals?: { bps: number | null; bpd: number | null; pulse: number | null; rr: number | null; o2sat: number | null } | null;
+    admit?: { ward: string | null; admit_at: string | null } | null;
     case_id: number | null;
 }
 
@@ -51,6 +56,16 @@ const errMsg = (e: unknown) => (axios.isAxiosError(e) ? e.response?.data?.messag
 const statusOf = (e: unknown) => (axios.isAxiosError(e) ? e.response?.status ?? null : null);
 const thDT = (s: string | null) => (s ? dayjs(s).format('DD/MM/BB HH:mm') : '-');
 const icd = (c: string | null) => (c ? `${c.slice(0, 3)}.${c.slice(3)}` : '-');
+
+/** นาที → ข้อความสั้น (นาที / ชม. / วัน) */
+const dur = (mins: number | null) => {
+    if (mins === null || !Number.isFinite(mins) || mins < 0) return null;
+    if (mins < 60) return `${Math.round(mins)} นาที`;
+    if (mins < 1440) { const h = Math.floor(mins / 60), m = Math.round(mins % 60); return m ? `${h} ชม. ${m} น.` : `${h} ชม.`; }
+    const d = Math.floor(mins / 1440), h = Math.floor((mins % 1440) / 60);
+    return h ? `${d} วัน ${h} ชม.` : `${d} วัน`;
+};
+const minsBetween = (a: string | null | undefined, b: string | null | undefined) => (a && b ? dayjs(b).diff(dayjs(a), 'minute') : null);
 
 const CASE_STATUS: Record<CaseRow['status'], { label: string; color: string }> = {
     open: { label: 'ติดตามอยู่', color: 'blue' }, closed: { label: 'ปิดเคส', color: 'green' }, cancelled: { label: 'ยกเลิก', color: 'default' },
@@ -66,7 +81,8 @@ export default function NsteCarePage() {
     const [caseStatus, setCaseStatus] = useState<string>('all');
     const [reload, setReload] = useState(0);
     const caseKey = `${range[0].format('YYYY-MM-DD')}|${range[1].format('YYYY-MM-DD')}|${caseStatus}|${reload}`;
-    const [cases, setCases] = useState<{ key: string; rows: CaseRow[]; error: string | null; status: number | null }>({ key: '', rows: [], error: null, status: null });
+    /** at = เวลาที่โหลด ใช้คำนวณ "ผ่านมาแล้ว" (ไม่เรียก Date.now() ระหว่าง render) */
+    const [cases, setCases] = useState<{ key: string; rows: CaseRow[]; error: string | null; status: number | null; at: number }>({ key: '', rows: [], error: null, status: null, at: 0 });
     const casesLoading = cases.key !== caseKey;
 
     const [candDate, setCandDate] = useState(dayjs());
@@ -74,6 +90,8 @@ export default function NsteCarePage() {
     const [cands, setCands] = useState<{ key: string; rows: Candidate[]; error: string | null }>({ key: '', rows: [], error: null });
     const candLoading = cands.key !== candKey;
     const [opening, setOpening] = useState<string | null>(null);
+    /** ผู้ป่วยที่กำลังดูรายละเอียดก่อนเปิดเคส (VN) */
+    const [preview, setPreview] = useState<string | null>(null);
 
     useEffect(() => {
         let alive = true;
@@ -89,8 +107,8 @@ export default function NsteCarePage() {
             params: { from: range[0].format('YYYY-MM-DD'), to: range[1].format('YYYY-MM-DD'), ...(caseStatus !== 'all' ? { status: caseStatus } : {}) },
             headers: authHeaders(),
         })
-            .then(res => { if (alive) setCases({ key: caseKey, rows: res.data?.data ?? [], error: null, status: null }); })
-            .catch(e => { if (alive) setCases({ key: caseKey, rows: [], error: errMsg(e), status: statusOf(e) }); });
+            .then(res => { if (alive) setCases({ key: caseKey, rows: res.data?.data ?? [], error: null, status: null, at: Date.now() }); })
+            .catch(e => { if (alive) setCases({ key: caseKey, rows: [], error: errMsg(e), status: statusOf(e), at: Date.now() }); });
         return () => { alive = false; };
     }, [caseKey, range, caseStatus]);
 
@@ -116,6 +134,7 @@ export default function NsteCarePage() {
             const res = await axios.post('/api/v1/nste/cases', { vn: c.vn }, { headers: authHeaders() });
             const id = Number(res.data?.data?.case_id);
             setReload(x => x + 1);
+            setPreview(null);
             /* ลงทะเบียนแล้วเข้า Workspace ของเคสทันที เริ่มที่ F2 ประเมินแรกรับ */
             if (id) setWorkspace(id);
         } catch (e) {
@@ -178,10 +197,51 @@ export default function NsteCarePage() {
             },
         },
         {
-            title: 'Case Manager', key: 'ack', width: 170,
-            render: (_, r) => r.ack_at
-                ? <div className="text-xs leading-tight"><div>{r.ack_by_name}</div><div className="text-gray-400">รับ {thDT(r.ack_at)}</div></div>
-                : r.status === 'open' ? <Tag color="red" icon={<PiBellRingingBold className="inline mr-1" />}>รอรับเคส</Tag> : <span className="text-gray-300">-</span>,
+            title: 'ขั้นถัดไป', key: 'next', width: 190,
+            render: (_, r) => {
+                if (r.status !== 'open') return <span className="text-gray-300">-</span>;
+                const c = STEP_CODES.find(k => !['done', 'cancelled'].includes(r.steps[k]?.status ?? 'pending'));
+                if (!c) return <span className="text-xs text-gray-500">ครบทุกขั้น · รอปิดเคส</span>;
+                const s = r.steps[c]?.status ?? 'pending';
+                return (
+                    <div className="leading-tight text-xs">
+                        <div className="flex items-center gap-1.5">
+                            <span className="inline-block w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: STATUS_DOT[s] }} />
+                            <b className="text-[13px]">{c}</b> <span className="truncate max-w-35">{STEPS[c].title}</span>
+                        </div>
+                        <div className="text-gray-500 mt-0.5">{STATUS[s].label} · {STEPS[c].who}</div>
+                    </div>
+                );
+            },
+        },
+        {
+            title: 'Case Manager', key: 'ack', width: 190,
+            render: (_, r) => {
+                if (r.ack_at) {
+                    const m = minsBetween(r.opened_at, r.ack_at);
+                    return <div className="text-xs leading-tight"><div>{r.ack_by_name}</div><div className="text-gray-400">รับ {thDT(r.ack_at)}{m !== null && m >= 0 ? ` · หลังเปิด ${dur(m)}` : ''}</div></div>;
+                }
+                if (r.status !== 'open') return <span className="text-gray-300">-</span>;
+                const wait = cases.at ? Math.round((cases.at - dayjs(r.opened_at).valueOf()) / 60000) : null;
+                return (
+                    <div className="flex flex-col items-start gap-0.5">
+                        <Tag color="red" className="m-0!" icon={<PiBellRingingBold className="inline mr-1" />}>รอรับเคส</Tag>
+                        {dur(wait) && <span className="text-[11px] text-red-600 font-semibold">รอมาแล้ว {dur(wait)}</span>}
+                    </div>
+                );
+            },
+        },
+        {
+            title: 'ระยะเวลา', key: 'dur', width: 120,
+            render: (_, r) => {
+                const start = r.arrive_at ?? r.visit_date;
+                if (r.status === 'open') {
+                    const m = cases.at ? Math.round((cases.at - dayjs(start).valueOf()) / 60000) : null;
+                    return <div className="text-xs leading-tight"><div className="font-semibold tabular-nums">{dur(m) ?? '-'}</div><div className="text-gray-400">นับจากมาถึง</div></div>;
+                }
+                const m = minsBetween(start, r.closed_at);
+                return <div className="text-xs leading-tight"><div className="tabular-nums">{dur(m) ?? '-'}</div><div className="text-gray-400">{r.status === 'closed' ? 'มาถึง → ปิดเคส' : 'ยกเลิก'}</div></div>;
+            },
         },
         {
             title: 'สถานะ', key: 'st', width: 100, align: 'center',
@@ -205,24 +265,88 @@ export default function NsteCarePage() {
             ),
         },
         {
-            title: 'จุดรับ', key: 'e', width: 150,
-            render: (_, c) => <div className="flex flex-col items-start gap-1"><Tag color={c.entry_point === 'ER' ? 'red' : 'blue'} className="m-0!">{c.entry_point}</Tag><span className="text-xs text-gray-500">{c.clinic}</span></div>,
-        },
-        {
-            title: 'เหตุที่เสนอ', key: 't',
+            title: 'จุดรับ / Admit', key: 'e', width: 170,
             render: (_, c) => (
-                <div className="flex flex-col gap-1 text-xs">
-                    {c.trop_first && <span>hs Troponin I {c.trop_first.value ?? 'รอผล'} <span className="text-gray-400">· สั่ง {thDT(c.trop_first.order_at)}</span></span>}
-                    {c.icd10.length > 0 && <span>ICD-10 {c.icd10.map(icd).join(', ')}</span>}
+                <div className="flex flex-col items-start gap-1">
+                    <Tag color={c.entry_point === 'ER' ? 'red' : 'blue'} className="m-0!">{c.entry_point}</Tag>
+                    <span className="text-xs text-gray-500">{c.clinic}</span>
+                    {c.admit
+                        ? <span className="text-xs leading-tight"><b>Admit</b> {c.admit.ward ?? ''}<span className="block text-gray-400">{thDT(c.admit.admit_at)}</span></span>
+                        : <span className="text-[11px] text-gray-400">ยังไม่ได้ Admit</span>}
                 </div>
             ),
         },
         {
-            title: '', key: 'x', width: 120, align: 'center', fixed: 'right',
-            render: (_, c) => c.case_id
-                ? <Button size="small" onClick={() => setWorkspace(c.case_id)}>เคส #{c.case_id}</Button>
-                : <Button size="small" type="primary" icon={<PiPlusBold />} loading={opening === c.vn} onClick={() => openCase(c)}
-                    className="bg-amber-700! hover:bg-amber-800! border-none">เปิดเคส</Button>,
+            title: 'เหตุที่เสนอ', key: 't', width: 280,
+            render: (_, c) => {
+                const d2t = minsBetween(c.arrive_at, c.trop_first?.order_at);
+                return (
+                    <div className="flex flex-col gap-1 text-xs">
+                        {c.trop_first && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <span className="text-gray-500">hs Troponin I ครั้งแรก</span>
+                                <TropValue value={c.trop_first.value} flag={c.trop_first.flag} refUpper={c.trop_first.ref_upper} />
+                            </div>
+                        )}
+                        {c.trop_first && (
+                            <span className="text-gray-400">สั่ง {thDT(c.trop_first.order_at)}{d2t !== null && d2t >= 0 ? ` · หลังมาถึง ${dur(d2t)}` : ''}</span>
+                        )}
+                        {c.icd10.length > 0 && <span>ICD-10 <b>{c.icd10.map(icd).join(', ')}</b></span>}
+                    </div>
+                );
+            },
+        },
+        {
+            title: 'Troponin ทุกครั้ง', key: 'ts', width: 200,
+            render: (_, c) => {
+                const t = c.trop_series;
+                if (!t || t.count === 0) return <span className="text-xs text-gray-400">ยังไม่มีผล</span>;
+                const big = t.delta_pct !== null && Math.abs(t.delta_pct) >= 20;
+                return (
+                    <div className="flex flex-col gap-1 text-xs">
+                        <div className="flex items-center gap-1.5">
+                            <span className="text-gray-500">สูงสุด</span>
+                            {t.max && <TropValue value={t.max.value} flag={t.max.flag} refUpper={t.max.ref_upper} compact />}
+                        </div>
+                        <span className="text-gray-500">
+                            ตรวจ <b className="text-gray-700">{t.count}</b> ครั้ง
+                            {t.delta_pct !== null && <> · Δ <b className="tabular-nums" style={big ? { color: '#dc2626' } : undefined}>{t.delta_pct > 0 ? '+' : ''}{t.delta_pct}%</b></>}
+                            {t.count === 1 && <span className="text-amber-700"> · รอตรวจซ้ำ</span>}
+                        </span>
+                    </div>
+                );
+            },
+        },
+        {
+            title: 'สัญญาณชีพแรกรับ', key: 'v', width: 210,
+            render: (_, c) => {
+                const v = c.vitals;
+                if (!v || (v.bps === null && v.pulse === null && v.o2sat === null)) return <span className="text-xs text-gray-400">ไม่มีข้อมูล</span>;
+                return (
+                    <div className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 text-xs items-center">
+                        <span className="text-gray-500">BP</span>
+                        <span><VitalValue kind="sbp" value={v.bps} dbp={v.bpd} text={v.bps !== null ? `${v.bps}/${v.bpd ?? '-'}` : undefined} compact /></span>
+                        <span className="text-gray-500">HR · SpO₂</span>
+                        <span className="flex items-center gap-1.5">
+                            <VitalValue kind="hr" value={v.pulse} compact /><span className="text-gray-300">·</span>
+                            <VitalValue kind="spo2" value={v.o2sat} text={v.o2sat !== null ? `${v.o2sat}%` : undefined} compact />
+                        </span>
+                    </div>
+                );
+            },
+        },
+        {
+            title: '', key: 'x', width: 190, align: 'center', fixed: 'right',
+            render: (_, c) => (
+                /* ปุ่มในแถวไม่ให้ไปเปิดหน้ารายละเอียดซ้อน (คลิกแถว = ดูรายละเอียด) */
+                <div className="flex justify-center gap-1.5" onClick={e => e.stopPropagation()}>
+                    <Button size="small" icon={<PiEyeBold />} onClick={() => setPreview(c.vn)}>ดู</Button>
+                    {c.case_id
+                        ? <Button size="small" onClick={() => setWorkspace(c.case_id)}>เคส #{c.case_id}</Button>
+                        : <Button size="small" type="primary" icon={<PiPlusBold />} loading={opening === c.vn} onClick={() => openCase(c)}
+                            className="bg-amber-700! hover:bg-amber-800! border-none">เปิดเคส</Button>}
+                </div>
+            ),
         },
     ];
 
@@ -233,7 +357,7 @@ export default function NsteCarePage() {
     return (
         <div className="bg-slate-50 dark:bg-[#141414] min-h-screen font-sans">
             <Navbar />
-            <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-4">
+            <div className="p-4 md:p-6 space-y-4">
                 <Card className="shadow-xl rounded-2xl border-none">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 mb-4">
                         <div className="flex items-center gap-3">
@@ -245,9 +369,12 @@ export default function NsteCarePage() {
                                 </Text>
                             </div>
                         </div>
-                        {access?.data?.is_admin && (
-                            <Link href="/special/nste-care/case-managers"><Button icon={<PiUserGearBold />}>ตั้งค่า Case Manager</Button></Link>
-                        )}
+                        <div className="flex flex-wrap gap-2">
+                            <Link href="/special/nste-care/dashboard"><Button icon={<PiChartBarBold />}>Dashboard วิเคราะห์เวลา</Button></Link>
+                            {access?.data?.is_admin && (
+                                <Link href="/special/nste-care/case-managers"><Button icon={<PiUserGearBold />}>ตั้งค่า Case Manager</Button></Link>
+                            )}
+                        </div>
                     </div>
 
                     {denied ? (
@@ -266,10 +393,11 @@ export default function NsteCarePage() {
                                 <Stat label="ปิดเคสแล้ว" value={stats.closed} />
                                 <Stat label="ขั้นที่ติดรหัสล่าช้า" value={stats.delays} />
                             </div>
-                            <Tabs activeKey={tab} onChange={setTab} items={[
-                                {
-                                    key: 'cases', label: 'เคสทั้งหมด',
-                                    children: (
+                            <TabBar value={tab} onChange={setTab} items={[
+                                { key: 'cases', icon: <PiFoldersBold className="w-4.5 h-4.5" />, label: 'เคสทั้งหมด', count: casesLoading ? null : cases.rows.length },
+                                ...(canNurse ? [{ key: 'candidates', icon: <PiListChecksBold className="w-4.5 h-4.5" />, label: 'รายชื่อเสนอเปิดเคส', count: candLoading ? null : pendingCands, alert: pendingCands > 0 }] : []),
+                            ]} />
+                            {tab === 'cases' || !canNurse ? (
                                         <>
                                             <div className="flex flex-wrap items-end gap-3 mb-3">
                                                 <div>
@@ -303,12 +431,7 @@ export default function NsteCarePage() {
                                                 onRow={r => ({ onClick: () => setWorkspace(r.case_id) })}
                                                 locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ยังไม่มีเคสในช่วงนี้" /> }} />
                                         </>
-                                    ),
-                                },
-                                ...(canNurse ? [{
-                                    key: 'candidates',
-                                    label: <span>รายชื่อเสนอเปิดเคส {pendingCands > 0 && <Badge count={pendingCands} size="small" className="ml-1" />}</span>,
-                                    children: (
+                            ) : (
                                         <>
                                             <div className="flex flex-wrap items-end gap-3 mb-3">
                                                 <div>
@@ -316,25 +439,69 @@ export default function NsteCarePage() {
                                                     <DatePicker value={candDate} format="DD/MM/BBBB" allowClear={false} onChange={d => d && setCandDate(d)}
                                                         disabledDate={d => d.isAfter(dayjs(), 'day')} />
                                                 </div>
-                                                <Text type="secondary" className="text-xs">
-                                                    เสนอจาก: สั่ง hs Troponin I ที่ ER/OPD หรือภายใน 1 วันหลังรับไว้ · หรือได้รหัส R07.4 / I20.0 / I21.4 (รหัสมักลงทีหลัง)
-                                                </Text>
+                                                <div className="space-y-1">
+                                                    <Text type="secondary" className="text-xs block">
+                                                        เสนอจาก: สั่ง hs Troponin I ที่ ER/OPD หรือภายใน 1 วันหลังรับไว้ · หรือได้รหัส R07.4 / I20.0 / I21.4 (รหัสมักลงทีหลัง)
+                                                    </Text>
+                                                    <TropLegend refText="เกณฑ์ปกติตามเพศจากแล็บ (ชาย < 19.8 · หญิง < 11.6 ng/L) · กดแถวเพื่อดูรายละเอียดก่อนเปิดเคส" />
+                                                    <VitalLegend />
+                                                </div>
                                             </div>
                                             {cands.error && !candLoading && <Alert type="error" showIcon className="mb-3" title="โหลดรายชื่อไม่สำเร็จ" description={cands.error} />}
                                             <Table<Candidate> rowKey="vn" size="small" bordered loading={candLoading} columns={candColumns} dataSource={cands.rows}
                                                 scroll={{ x: 'max-content' }} pagination={false}
+                                                rowClassName={c => `cursor-pointer ${c.case_id ? 'opacity-70' : ''}`}
+                                                onRow={c => ({ onClick: () => setPreview(c.vn) })}
                                                 locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ไม่มีผู้ป่วยเข้าเกณฑ์ในวันนี้" /> }} />
                                         </>
-                                    ),
-                                }] : []),
-                            ]} />
+                            )}
                         </>
                     )}
                 </Card>
             </div>
+            {preview !== null && (
+                <CandidatePreview vn={preview} opening={opening === preview} onClose={() => setPreview(null)}
+                    onGoCase={id => { setPreview(null); setWorkspace(id); }}
+                    onOpenCase={vn => { const c = cands.rows.find(x => x.vn === vn); if (c) openCase(c); }} />
+            )}
             {workspace !== null && (
                 <CaseWorkspace open caseId={workspace} onClose={() => setWorkspace(null)} onChanged={() => setReload(x => x + 1)} />
             )}
+        </div>
+    );
+}
+
+/**
+ * แถบแท็บแบบปุ่มแคปซูล: แท็บที่เลือกพื้นสีหลักของหน้า (amber-700) ตัวขาว · แท็บอื่นพื้นเทา
+ * สีที่ต้องคงที่ใช้ hex (โหมดมืดกลับสเกลสีของ Tailwind) · ไม่ซ้อน ConfigProvider เพื่อไม่ให้หลุดโหมดมืด
+ */
+function TabBar({ value, onChange, items }: {
+    value: string; onChange: (k: string) => void;
+    items: { key: string; icon: React.ReactNode; label: string; count: number | null; alert?: boolean }[];
+}) {
+    return (
+        <div role="tablist" className="flex flex-col sm:flex-row gap-1.5 p-1.5 mb-4 rounded-xl bg-slate-100 border border-gray-200 w-full sm:w-fit">
+            {items.map(it => {
+                const on = it.key === value;
+                return (
+                    <button key={it.key} type="button" role="tab" aria-selected={on} onClick={() => onChange(it.key)}
+                        className={`inline-flex items-center justify-start sm:justify-center gap-2 min-h-11 px-4 rounded-lg text-[15px] font-bold whitespace-nowrap transition-colors cursor-pointer
+                            focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600
+                            ${on ? 'shadow-md' : 'text-gray-600 hover:bg-white hover:text-gray-900'}`}
+                        style={on ? { background: '#b45309', color: '#ffffff' } : undefined}>
+                        {it.icon}
+                        <span className="flex-1 sm:flex-none text-left">{it.label}</span>
+                        {it.count !== null && (
+                            <span className="min-w-6 px-1.5 rounded-full text-xs leading-5 tabular-nums text-center"
+                                style={on
+                                    ? { background: 'rgba(255,255,255,.25)', color: '#ffffff' }
+                                    : it.alert ? { background: '#dc2626', color: '#ffffff' } : { background: '#e2e8f0', color: '#334155' }}>
+                                {it.count}
+                            </span>
+                        )}
+                    </button>
+                );
+            })}
         </div>
     );
 }

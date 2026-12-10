@@ -91,6 +91,7 @@ export const MENU: MenuSection[] = [
         groups: ['nursing', 'admin'],
         items: [
             { key: 'special.nste', href: '/special/nste-care', label: 'NSTE-CARE ติดตามผู้ป่วยเจ็บหน้าอก', icon: PiHeartbeatBold, tasks: ['nste_cm'] },
+            { key: 'special.nste-dash', href: '/special/nste-care/dashboard', label: 'NSTE-CARE Dashboard เวลาในกระบวนการ', icon: PiChartBarBold, tasks: ['nste_cm'] },
             { key: 'special.nste-cm', href: '/special/nste-care/case-managers', label: 'ตั้งค่า Case Manager (NSTE-CARE)', icon: PiUserGearBold, groups: ['admin'] },
         ],
     },

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    Button, Tag, Typography, Alert, Drawer, Form, Select, DatePicker, InputNumber, Input, Checkbox, Switch, Radio, Skeleton, Tooltip, Table,
+    Button, Tag, Typography, Alert, Drawer, Form, Select, DatePicker, InputNumber, Input, Checkbox, Switch, Radio, Skeleton, Tooltip,
 } from 'antd';
 import axios from 'axios';
 import dayjs from 'dayjs';
@@ -13,6 +13,7 @@ import {
     STEP_CODES, STEPS, STATUS, STATUS_DOT, FIELDS, DELAY_CODES, MED_CLASS, optionList, labelOf,
     type StepCode, type StepStatus, type FieldSpec,
 } from './steps';
+import { Section, KV, TropTable, VitalValue, VitalLegend, type Trop } from './his-ui';
 import {
     PiHeartbeatBold, PiHandGrabbingBold, PiCheckCircleBold, PiProhibitBold, PiArrowCounterClockwiseBold, PiFloppyDiskBold,
     PiGaugeBold, PiCaretLeftBold, PiCaretRightBold,
@@ -30,7 +31,6 @@ interface StepRow {
     responsible_name: string | null; delay_code: string | null; delay_note: string | null;
     data: Record<string, unknown>; version: number; updated_by_name: string | null; updated_at: string | null;
 }
-interface Trop { item: string | null; unit: string | null; value: string | null; value_num: number | null; order_at: string | null; receive_at: string | null; report_at: string | null; hour: number | null; delta_pct: number | null }
 interface Med { first_at: string | null; names: string[]; at_discharge: boolean; orders: number }
 interface His {
     patient: { name: string; sex: string | null; age_y: number | null; pttype: string | null };
@@ -418,17 +418,6 @@ function Adh({ ok, label }: { ok: boolean | null; label: string }) {
     return <Tag color={ok ? 'green' : 'red'} className="m-0!">{ok ? '✓' : '✗'} {label}</Tag>;
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-    return (
-        <div className="rounded-xl border border-gray-200 dark:border-gray-700 p-3 bg-slate-50 dark:bg-[#141414]">
-            <div className="text-xs font-semibold text-gray-500 mb-2">{title}</div>
-            {children}
-        </div>
-    );
-}
-const KV = ({ k, v }: { k: string; v: React.ReactNode }) => (
-    <div className="flex justify-between gap-3 text-sm py-0.5"><span className="text-gray-500">{k}</span><span className="text-right font-medium tabular-nums">{v ?? '-'}</span></div>
-);
 const Empty = ({ text }: { text: string }) => <div className="text-sm text-gray-400">{text}</div>;
 
 /** ข้อมูลจาก HIS ของแต่ละขั้น (อ่านอย่างเดียว) */
@@ -451,32 +440,23 @@ function HisBlock({ code, d }: { code: StepCode; d: CaseData }) {
             const v = h.vitals;
             return (
                 <Section title="สัญญาณชีพแรกรับ (OPD screen) · ไต">
-                    <KV k="BP" v={v.bps ? `${v.bps}/${v.bpd ?? '-'} mmHg` : null} />
-                    <KV k="HR" v={v.pulse ? `${v.pulse} /นาที` : null} />
-                    <KV k="RR" v={v.rr ? `${v.rr} /นาที` : null} />
-                    <KV k="SpO₂" v={v.o2sat ? `${v.o2sat}%` : null} />
-                    <KV k="อุณหภูมิ" v={v.temperature ? `${v.temperature} °C` : null} />
+                    <KV k="BP" v={v.bps ? <VitalValue kind="sbp" value={v.bps} dbp={v.bpd} text={`${v.bps}/${v.bpd ?? '-'} mmHg`} /> : null} />
+                    <KV k="HR" v={v.pulse ? <VitalValue kind="hr" value={v.pulse} text={`${v.pulse} /นาที`} /> : null} />
+                    <KV k="RR" v={v.rr ? <VitalValue kind="rr" value={v.rr} text={`${v.rr} /นาที`} /> : null} />
+                    <KV k="SpO₂" v={v.o2sat ? <VitalValue kind="spo2" value={v.o2sat} text={`${v.o2sat}%`} /> : null} />
+                    <KV k="อุณหภูมิ" v={v.temperature ? <VitalValue kind="temp" value={v.temperature} text={`${v.temperature} °C`} /> : null} />
                     <KV k="Creatinine" v={h.renal.creatinine ? `${h.renal.creatinine.value} (${thDT(h.renal.creatinine.date)})` : null} />
-                    <KV k="eGFR" v={h.renal.egfr ? `${h.renal.egfr.value} (${thDT(h.renal.egfr.date)})` : null} />
+                    <KV k="eGFR" v={h.renal.egfr ? <VitalValue kind="egfr" value={h.renal.egfr.value} text={`${h.renal.egfr.value} (${thDT(h.renal.egfr.date)})`} /> : null} />
                     {v.cc && <div className="text-sm mt-2"><span className="text-gray-500">CC:</span> {v.cc}</div>}
-                    <div className="text-[11px] text-gray-400 mt-2">HIS ไม่มีเวลาทำ ECG จริงและผลอ่าน ECG — กรอกในแบบบันทึก</div>
+                    <div className="mt-2"><VitalLegend /></div>
+                    <div className="text-[11px] text-gray-400 mt-1">HIS ไม่มีเวลาทำ ECG จริงและผลอ่าน ECG — กรอกในแบบบันทึก</div>
                 </Section>
             );
         }
         case 'F3':
             return (
                 <Section title="hs Troponin I จาก HIS (ตั้งแต่วันมาถึงจำหน่าย)">
-                    {h.troponin.length === 0 ? <Empty text="ยังไม่มีการสั่ง Troponin" /> : (
-                        <Table size="small" pagination={false} rowKey={t => `${t.order_at}|${t.report_at}|${t.value}`} dataSource={h.troponin} scroll={{ x: 'max-content' }}
-                            columns={[
-                                { title: 'ชม.', dataIndex: 'hour', render: (x: number | null, _r, i) => i === 0 ? '0' : x ?? '-' },
-                                { title: 'สั่ง', dataIndex: 'order_at', render: thDT },
-                                { title: 'ผลออก', dataIndex: 'report_at', render: thDT },
-                                { title: 'ค่า', key: 'v', align: 'right', render: (_, t: Trop) => <b>{t.value ?? 'รอผล'}</b> },
-                                { title: 'Δ%', dataIndex: 'delta_pct', align: 'right', render: (x: number | null) => x === null ? '-' : <span className={Math.abs(x) >= 20 ? 'text-red-600 font-semibold' : ''}>{x > 0 ? '+' : ''}{x}%</span> },
-                            ]} />
-                    )}
-                    <div className="text-[11px] text-gray-400 mt-2">Δ% เทียบกับครั้งแรก · ตัวแดง = เปลี่ยน ≥ 20%</div>
+                    {h.troponin.length === 0 ? <Empty text="ยังไม่มีการสั่ง Troponin" /> : <TropTable rows={h.troponin} />}
                 </Section>
             );
         case 'F4':
@@ -501,8 +481,8 @@ function HisBlock({ code, d }: { code: StepCode; d: CaseData }) {
             return (
                 <Section title="ข้อมูลประกอบ GRACE / HEART">
                     <KV k="อายุ" v={h.patient.age_y !== null ? `${h.patient.age_y} ปี` : null} />
-                    <KV k="HR" v={h.vitals.pulse} />
-                    <KV k="SBP" v={h.vitals.bps} />
+                    <KV k="HR" v={<VitalValue kind="hr" value={h.vitals.pulse} />} />
+                    <KV k="SBP" v={<VitalValue kind="sbp" value={h.vitals.bps} />} />
                     <KV k="Creatinine" v={h.renal.creatinine?.value} />
                     <KV k="Killip (F2)" v={labelOf('killip', f2.killip) || null} />
                     <KV k="ECG (F2)" v={labelOf('ecg_result', f2.ecg_result) || null} />
