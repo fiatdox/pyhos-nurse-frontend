@@ -43,6 +43,8 @@ export default function VendorWardSummaryPage() {
     const [rows, setRows] = useState<WardRow[]>([]);
     const [loading, setLoading] = useState(false);
     const [searched, setSearched] = useState(false);
+    /** รวมตามหอ = หอละแถว แยกประเภท · แยกมื้อ = หอ × เช้า/กลางวัน/เย็น */
+    const [view, setView] = useState<'รวมตามหอ' | 'แยกมื้อ'>('รวมตามหอ');
 
     const period = useMemo(() => mode === 'รายวัน'
         ? { date1: day.format('YYYY-MM-DD'), date2: day.format('YYYY-MM-DD') }
@@ -78,6 +80,19 @@ export default function VendorWardSummaryPage() {
         wards: new Set(rows.map(r => r.ward)).size,
     }), [rows, types]);
 
+    /* รวมทุกมื้อของหอเดียวกันเป็นแถวเดียว */
+    const wardRows = useMemo(() => {
+        const m = new Map<string, WardRow>();
+        for (const r of rows) {
+            const cur = m.get(r.ward) ?? { ...r, meal: 0, meal_name: mode === 'รายวัน' ? 'ทั้งวัน' : 'ทั้งช่วง', qty_by_type: {}, total: 0 };
+            for (const [k, v] of Object.entries(r.qty_by_type)) cur.qty_by_type[Number(k)] = (cur.qty_by_type[Number(k)] ?? 0) + v;
+            cur.total += r.total;
+            m.set(r.ward, cur);
+        }
+        return [...m.values()];
+    }, [rows, mode]);
+    const shown = view === 'รวมตามหอ' ? wardRows : rows;
+
     const columns: ColumnsType<WardRow> = [
         {
             title: 'หอผู้ป่วย', dataIndex: 'ward_name', key: 'w', width: 180, fixed: 'left',
@@ -86,12 +101,13 @@ export default function VendorWardSummaryPage() {
               ถ้าพิมพ์ชื่อซ้ำทุกแถว ตาจะไล่ยากว่าบล็อกไหนเป็นของหอไหน
             */
             onCell: (r, index) => {
+                if (view === 'รวมตามหอ') return {};
                 const first = rows.findIndex(x => x.ward === r.ward);
                 return { rowSpan: first === index ? rows.filter(x => x.ward === r.ward).length : 0 };
             },
             render: (v: string) => <span className="font-semibold">{v}</span>,
         },
-        { title: 'มื้อ', dataIndex: 'meal_name', key: 'm', width: 110 },
+        ...(view === 'แยกมื้อ' ? [{ title: 'มื้อ', dataIndex: 'meal_name', key: 'm', width: 110 }] : []),
         ...types.map(t => ({
             title: t.food_type_name,
             key: `t${t.food_type_id}`,
@@ -112,7 +128,8 @@ export default function VendorWardSummaryPage() {
     ];
 
     const exportExcel = () => {
-        const head = ['หอผู้ป่วย', 'มื้อ', ...types.map(t => t.food_type_name), 'รวม'];
+        const split = view === 'แยกมื้อ';
+        const head = ['หอผู้ป่วย', ...(split ? ['มื้อ'] : []), ...types.map(t => t.food_type_name), 'รวม'];
         const pad = (t: string) => [t, ...Array(head.length - 1).fill('')];
         const profile = getVendorProfile();
 
@@ -125,10 +142,10 @@ export default function VendorWardSummaryPage() {
             pad(`ออกรายงานเมื่อ ${dayjs().format('DD/MM/BBBB HH:mm')} น.`),
             [],
             head,
-            ...rows.map(r => [r.ward_name, r.meal_name,
+            ...shown.map(r => [r.ward_name, ...(split ? [r.meal_name] : []),
                 ...types.map(t => r.qty_by_type[t.food_type_id] ?? 0), r.total]),
             [],
-            ['รวมทั้งสิ้น', '', ...types.map(t => totals.byType[t.food_type_id] ?? 0), totals.total],
+            ['รวมทั้งสิ้น', ...(split ? [''] : []), ...types.map(t => totals.byType[t.food_type_id] ?? 0), totals.total],
         ];
 
         const ws = XLSX.utils.aoa_to_sheet(sheet);
@@ -143,6 +160,7 @@ export default function VendorWardSummaryPage() {
             <Card>
                 <div className="flex flex-wrap items-center gap-3 mb-4">
                     <Title level={5} className="m-0! mr-auto">ยอดสั่งอาหารตามหอผู้ป่วย</Title>
+                    <Segmented value={view} onChange={v => setView(v as typeof view)} options={['รวมตามหอ', 'แยกมื้อ']} aria-label="มุมมอง" />
                     <Segmented value={mode} onChange={v => setMode(v as typeof mode)} options={['รายวัน', 'ช่วงวันที่']} />
                     {mode === 'รายวัน'
                         ? <DatePicker value={day} onChange={d => d && setDay(d)} format="DD/MM/BBBB" allowClear={false} />
@@ -190,7 +208,7 @@ export default function VendorWardSummaryPage() {
                 <Table
                     rowKey={r => `${r.ward}-${r.meal}`}
                     columns={columns}
-                    dataSource={rows}
+                    dataSource={shown}
                     {...tableLoading(loading, rows, (
                         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
                             description={searched ? 'ช่วงที่เลือกไม่มีรายการอาหารของบริษัท' : 'เลือกวันที่แล้วกดดูยอด'} />
@@ -202,11 +220,11 @@ export default function VendorWardSummaryPage() {
                     summary={() => rows.length === 0 ? null : (
                         <Table.Summary fixed>
                             <Table.Summary.Row className="bg-teal-50 dark:bg-[#113536]">
-                                <Table.Summary.Cell index={0} colSpan={2}>
+                                <Table.Summary.Cell index={0} colSpan={view === 'แยกมื้อ' ? 2 : 1}>
                                     <span className="font-bold">รวมทั้งสิ้น</span>
                                 </Table.Summary.Cell>
                                 {types.map((t, i) => (
-                                    <Table.Summary.Cell key={t.food_type_id} index={2 + i} align="right">
+                                    <Table.Summary.Cell key={t.food_type_id} index={(view === 'แยกมื้อ' ? 2 : 1) + i} align="right">
                                         <span className="font-bold">{(totals.byType[t.food_type_id] ?? 0).toLocaleString('th-TH')}</span>
                                     </Table.Summary.Cell>
                                 ))}

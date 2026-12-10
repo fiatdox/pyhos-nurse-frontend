@@ -1,4 +1,5 @@
-import { Document, Page, View, Text, StyleSheet, Font } from '@react-pdf/renderer';
+import { Document, Page, View, StyleSheet, Font } from '@react-pdf/renderer';
+import { Text } from '@/app/lib/pdfThai';
 
 Font.register({
   family: 'Sarabun',

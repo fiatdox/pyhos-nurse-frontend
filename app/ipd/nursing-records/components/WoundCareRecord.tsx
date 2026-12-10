@@ -15,6 +15,7 @@ import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type S
 import { VscSave, VscTrash } from 'react-icons/vsc';
 import { PiBandaidsBold, PiListBulletsBold, PiPencilSimpleBold, PiClockBold, PiFirstAidKitBold, PiDropBold, PiFlagBold, PiMapPinBold } from 'react-icons/pi';
 import { ChoiceButtons, ChipSelect, asText, type Choice } from './formKit';
+import WoundBodyMap, { WoundMapThumb, type WoundMark } from './WoundBodyMap';
 
 const { TextArea } = Input;
 
@@ -56,6 +57,8 @@ interface WoundRecord extends SignatureMeta {
   procedure_detail?: string;
   wound_status: string;
   next_dressing?: string;
+  /** แผนผังตำแหน่งแผลบนรูปร่างกาย (หมุด + เส้นรอบแผล) */
+  wound_map?: WoundMark[] | null;
   nurse_name?: string;
 }
 
@@ -117,6 +120,8 @@ const toFormValues = (r: WoundRecord | null, at: Dayjs, prev?: WoundRecord | nul
   return {
     record_datetime: r ? dayjs(r.record_datetime) : at,
     wound_type: one(b?.wound_type), wound_location: one(b?.wound_location),
+    /* แผลเดิม: หมุดอยู่ที่เดิม ปรับได้ถ้าขนาด/ขอบแผลเปลี่ยน */
+    wound_map: b?.wound_map?.length ? b.wound_map : undefined,
     wound_size: r?.wound_size ?? undefined, wound_stage: b?.wound_stage ?? undefined,
     wound_appearance: r ? one(r.wound_appearance) : undefined,
     exudate_type: r ? one(r.exudate_type) : undefined, exudate_amount: r?.exudate_amount ?? undefined,
@@ -222,6 +227,7 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
         record_datetime: at.format('YYYY-MM-DD HH:mm:ss'),
         shift: shiftOfTime(at),
         wound_type: values.wound_type, wound_location: values.wound_location,
+        wound_map: Array.isArray(values.wound_map) && values.wound_map.length ? values.wound_map : null,
         wound_size: s('wound_size'), wound_stage: s('wound_stage'), wound_appearance: values.wound_appearance,
         exudate_type: s('exudate_type'), exudate_amount: s('exudate_amount'), surrounding_skin: s('surrounding_skin'), odor: s('odor'),
         pain_score: values.pain_score ?? null,
@@ -348,7 +354,12 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
                 <section className="mb-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3" aria-label="ข้อมูลแผล">
                   <SectionHead className="border-rose-200 bg-rose-100 text-rose-800" icon={<PiMapPinBold />} title="แผล"
                     right={watched.wound_location ? <span className="text-xs">{watched.wound_location}</span> : undefined} />
-                  {label('ตำแหน่ง', true, true)}
+                  {label('ตำแหน่งบนร่างกาย', false, true)}
+                  <Form.Item name="wound_map">
+                    {/* ปักหมุดแล้วเติมช่อง "ตำแหน่ง" ให้ถ้ายังว่าง (แก้ได้) */}
+                    <WoundBodyMap onPlaced={loc => { if (!form.getFieldValue('wound_location')) form.setFieldValue('wound_location', loc); }} />
+                  </Form.Item>
+                  {label('ตำแหน่ง', true)}
                   <Form.Item name="wound_location" rules={[{ required: true, message: 'เลือกตำแหน่ง' }]}>
                     <ChipSelect single options={woundLocations} onTone="border-rose-600 bg-rose-600 text-white" />
                   </Form.Item>
@@ -479,6 +490,7 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
                     expandable={{
                       expandedRowRender: r => (
                         <div className="space-y-1 text-xs text-gray-700">
+                          <WoundMapThumb marks={r.wound_map} height={140} />
                           <div><b>ลักษณะ:</b> {APPEAR_TH[one(r.wound_appearance) ?? ''] ?? asText(r.wound_appearance)}{r.wound_size ? ` · ขนาด ${r.wound_size}` : ''}{r.wound_stage ? ` · ${r.wound_stage}` : ''}{r.exudate_type ? ` · Exudate ${asText(r.exudate_type)} ${r.exudate_amount ?? ''}` : ''}{r.odor ? ` · กลิ่น ${r.odor}` : ''}{r.surrounding_skin ? ` · ผิวรอบแผล ${asText(r.surrounding_skin)}` : ''}</div>
                           <div><b>ทำแผล:</b> {asText(r.cleansing_solution)} · {asText(r.dressing_type)}{r.procedure_detail ? ` · ${r.procedure_detail}` : ''}</div>
                           {r.next_dressing && <div><b>ครั้งถัดไป:</b> {r.next_dressing}</div>}

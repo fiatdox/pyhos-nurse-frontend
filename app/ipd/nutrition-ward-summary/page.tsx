@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
-import { Card, Button, Table, DatePicker, Typography, Empty } from 'antd';
+import { Card, Button, Table, DatePicker, Typography, Empty, Segmented } from 'antd';
 import { tableLoading } from '@/app/components/Skeletons';
 import type { TableColumnsType } from 'antd';
 import axios from 'axios';
@@ -9,8 +9,9 @@ import dayjs from 'dayjs';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import Swal from 'sweetalert2';
+import * as XLSX from 'xlsx';
 import Navbar from '../../components/Navbar';
-import { PiBowlFoodBold, PiMagnifyingGlassBold } from 'react-icons/pi';
+import { PiBowlFoodBold, PiMagnifyingGlassBold, PiFileXlsBold } from 'react-icons/pi';
 
 dayjs.extend(buddhistEra);
 dayjs.locale('th');
@@ -25,6 +26,8 @@ interface SummaryRow {
     normal: number;
     special: number;
     vip: number;
+    /** สายยาง — มีเมื่อเพิ่มประเภทแล้ว (แสดงคอลัมน์เมื่อมียอด) */
+    tube?: number;
     npo: number;
     unspecified: number;
     total: number;
@@ -35,6 +38,8 @@ interface Totals {
     normal: number;
     special: number;
     vip: number;
+    /** สายยาง — มีเมื่อเพิ่มประเภทแล้ว (แสดงคอลัมน์เมื่อมียอด) */
+    tube?: number;
     npo: number;
     unspecified: number;
     total: number;
@@ -45,6 +50,7 @@ const TYPE_COLOR: Record<string, string> = {
     normal: 'text-emerald-600',
     special: 'text-blue-600',
     vip: 'text-amber-600',
+    tube: 'text-violet-600',
 };
 
 const num = (v: number, cls?: string) => v > 0
@@ -57,6 +63,8 @@ export default function NutritionWardSummaryPage() {
     const [totals, setTotals] = useState<Totals | null>(null);
     const [loading, setLoading] = useState(false);
     const [searched, setSearched] = useState(false);
+    /** รวมทั้งวัน = หอละแถว (ใบสรุปประจำวัน) · แยกมื้อ = หอ × เช้า/กลางวัน/เย็น */
+    const [view, setView] = useState<'รวมทั้งวัน' | 'แยกมื้อ'>('รวมทั้งวัน');
 
     const authHeaders = useCallback((): Record<string, string> => {
         const token = document.cookie.split('; ').find(r => r.startsWith('token='))?.split('=')[1];
@@ -93,6 +101,19 @@ export default function NutritionWardSummaryPage() {
     const showNpo = rows.some(r => r.npo > 0);
     const showUnspecified = rows.some(r => r.unspecified > 0);
 
+    /* รวมทั้งวัน: บวกทุกมื้อของหอเดียวกันเป็นแถวเดียว */
+    const dayRows = useMemo(() => {
+        const m = new Map<string, SummaryRow>();
+        for (const r of rows) {
+            const cur = m.get(r.ward) ?? { ...r, meal: 0, meal_name: 'ทั้งวัน', normal: 0, special: 0, vip: 0, tube: 0, npo: 0, unspecified: 0, total: 0 };
+            cur.normal += r.normal; cur.special += r.special; cur.vip += r.vip; cur.tube = (cur.tube ?? 0) + (r.tube ?? 0);
+            cur.npo += r.npo; cur.unspecified += r.unspecified; cur.total += r.total;
+            m.set(r.ward, cur);
+        }
+        return [...m.values()];
+    }, [rows]);
+    const shown = view === 'รวมทั้งวัน' ? dayRows : rows;
+
     // หาว่าแต่ละหอเริ่มที่แถวไหน เพื่อรวมช่องชื่อหอเป็นช่องเดียวสูงสามมื้อ
     const wardSpan = useMemo(() => {
         const first = new Map<string, number>();
@@ -107,12 +128,12 @@ export default function NutritionWardSummaryPage() {
     const columns: TableColumnsType<SummaryRow> = [
         {
             title: 'หอผู้ป่วย', dataIndex: 'ward_name', key: 'ward_name', width: 220,
-            onCell: (r, index) => ({
+            onCell: (r, index) => (view === 'รวมทั้งวัน' ? {} : {
                 rowSpan: wardSpan.first.get(r.ward) === index ? (wardSpan.count.get(r.ward) ?? 1) : 0,
             }),
             render: (v: string) => <span className="font-semibold">{v}</span>,
         },
-        { title: 'มื้อ', dataIndex: 'meal_name', key: 'meal_name', width: 110, align: 'center' },
+        ...(view === 'แยกมื้อ' ? [{ title: 'มื้อ', dataIndex: 'meal_name', key: 'meal_name', width: 110, align: 'center' as const }] : []),
         {
             title: 'สามัญ', dataIndex: 'normal', key: 'normal', width: 110, align: 'right',
             render: (v: number) => num(v, TYPE_COLOR.normal),
@@ -124,6 +145,11 @@ export default function NutritionWardSummaryPage() {
         {
             title: 'VIP', dataIndex: 'vip', key: 'vip', width: 110, align: 'right',
             render: (v: number) => num(v, TYPE_COLOR.vip),
+        },
+        /* สายยางแสดงเสมอ ครบสี่ประเภทตามสัญญา (สามัญ พิเศษ VIP สายยาง) */
+        {
+            title: 'สายยาง', dataIndex: 'tube', key: 'tube', width: 110, align: 'right' as const,
+            render: (v: number) => num(v ?? 0, TYPE_COLOR.tube),
         },
         ...(showNpo ? [{
             title: 'งดอาหาร', dataIndex: 'npo', key: 'npo', width: 110, align: 'right' as const,
@@ -140,6 +166,27 @@ export default function NutritionWardSummaryPage() {
                 : <span className="text-gray-300">-</span>,
         },
     ];
+
+    const exportExcel = () => {
+        const head = ['หอผู้ป่วย', ...(view === 'แยกมื้อ' ? ['มื้อ'] : []), 'สามัญ', 'พิเศษ', 'VIP', 'สายยาง',
+            ...(showNpo ? ['งดอาหาร'] : []), ...(showUnspecified ? ['ไม่ระบุประเภท'] : []), 'รวม'];
+        const line = (r: SummaryRow) => [r.ward_name, ...(view === 'แยกมื้อ' ? [r.meal_name] : []), r.normal, r.special, r.vip, r.tube ?? 0,
+            ...(showNpo ? [r.npo] : []), ...(showUnspecified ? [r.unspecified] : []), r.total];
+        const t = totals;
+        const ws = XLSX.utils.aoa_to_sheet([
+            [`สรุปยอดการสั่งอาหารรายหอผู้ป่วย (${view}) ประจำวันที่ ${date.format('DD/MM/BBBB')}`],
+            [`ออกรายงานเมื่อ ${dayjs().format('DD/MM/BBBB HH:mm')} น.`],
+            [],
+            head,
+            ...shown.map(line),
+            ...(t ? [[`รวมทุกหอผู้ป่วย (${t.wards} หอ)`, ...(view === 'แยกมื้อ' ? [''] : []), t.normal, t.special, t.vip, t.tube ?? 0,
+                ...(showNpo ? [t.npo] : []), ...(showUnspecified ? [t.unspecified] : []), t.total]] : []),
+        ]);
+        ws['!cols'] = head.map((_, i) => ({ wch: i === 0 ? 26 : 12 }));
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, 'ยอดตามหอ');
+        XLSX.writeFile(wb, `ยอดอาหารตามหอ_${date.format('YYYY-MM-DD')}.xlsx`);
+    };
 
     const cell = (v: number, cls?: string) => (
         <Table.Summary.Cell index={0} align="right">
@@ -160,7 +207,7 @@ export default function NutritionWardSummaryPage() {
                             <div>
                                 <Title level={4} className="m-0!">สรุปยอดการสั่งอาหารรายหอผู้ป่วย</Title>
                                 <Text type="secondary" className="text-sm">
-                                    แยกตามมื้อและประเภทห้อง สำหรับคิดต้นทุนและจัดสรรวัตถุดิบประจำวัน
+                                    รายวัน แยกประเภท สามัญ · พิเศษ · VIP · สายยาง — ดูรวมทั้งวันหรือแยกมื้อ สำหรับคิดต้นทุนและจัดสรรวัตถุดิบ
                                 </Text>
                             </div>
                         </div>
@@ -189,13 +236,15 @@ export default function NutritionWardSummaryPage() {
                             >
                                 แสดงข้อมูล
                             </Button>
+                            <Segmented value={view} onChange={v => setView(v as typeof view)} options={['รวมทั้งวัน', 'แยกมื้อ']} aria-label="มุมมอง" />
+                            <Button icon={<PiFileXlsBold />} onClick={exportExcel} disabled={rows.length === 0}>ส่งออก Excel</Button>
                         </div>
                     </div>
 
                     <Table
                         rowKey={r => `${r.ward}-${r.meal}`}
                         columns={columns}
-                        dataSource={rows}
+                        dataSource={shown}
                         {...tableLoading(loading, rows, (
                             <Empty
                                 image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -209,12 +258,13 @@ export default function NutritionWardSummaryPage() {
                         summary={() => totals && rows.length > 0 ? (
                             <Table.Summary fixed>
                                 <Table.Summary.Row className="bg-teal-50 dark:bg-[#113536]">
-                                    <Table.Summary.Cell index={0} colSpan={2}>
+                                    <Table.Summary.Cell index={0} colSpan={view === 'แยกมื้อ' ? 2 : 1}>
                                         <span className="font-bold">รวมทุกหอผู้ป่วย ({totals.wards} หอ)</span>
                                     </Table.Summary.Cell>
                                     {cell(totals.normal, TYPE_COLOR.normal)}
                                     {cell(totals.special, TYPE_COLOR.special)}
                                     {cell(totals.vip, TYPE_COLOR.vip)}
+                                    {cell(totals.tube ?? 0, TYPE_COLOR.tube)}
                                     {showNpo && cell(totals.npo, 'text-gray-500')}
                                     {showUnspecified && cell(totals.unspecified, 'text-rose-600')}
                                     {cell(totals.total, 'text-[#006b5f]')}

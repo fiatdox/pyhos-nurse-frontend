@@ -18,6 +18,8 @@ import { PiPrinterBold, PiWarningBold } from 'react-icons/pi';
 import Navbar from '../../../components/Navbar';
 import { getUserProfile } from '../../../lib/auth';
 import { serverMessage } from '../../../lib/recordSign';
+import { FIELD_LABELS, FIELD_VALUES, MH_QUESTIONS, mhAnswer, isMhTool } from './chartLabels';
+import { WoundMapThumb, markLabel, type WoundMark } from './WoundBodyMap';
 
 type Row = Record<string, unknown>;
 interface Signature { signed_name?: string | null; signed_position?: string | null; signed_at?: string | null; version?: number; late_entry?: boolean; hash_ok?: boolean | null }
@@ -74,11 +76,21 @@ const SKIP = new Set(['id', 'an', 'shift', '_signature', 'signed_name', 'signed_
 /** คอลัมน์ jsonb ที่แตกเป็นช่องแยก (รายละเอียดของแบบบันทึก) */
 const NESTED = new Set(['data', 'items', 'details']);
 
+/** คำถามสุขภาพจิตทั้งชุด (แสดงแทน q1..qn) */
+const MH_ITEMS = '__mh_items';
+/** ช่องที่แสดงเป็นบล็อกเต็มความกว้าง (รูป/รายการ) */
+const BLOCK = new Set(['wound_map', MH_ITEMS]);
+
 /** ช่องที่จะแสดงของแถวหนึ่ง: แตก data/items/details ออกเป็นช่องของตัวเอง */
-const fieldsOf = (row: Row, timeColumn: string, hideEmpty: boolean): [string, unknown][] => {
+const fieldsOf = (row: Row, timeColumn: string, hideEmpty: boolean, secKey: string): [string, unknown][] => {
     const out: [string, unknown][] = [];
     for (const [k, v] of Object.entries(row)) {
         if (SKIP.has(k) || k === timeColumn) continue;
+        /* สุขภาพจิต: items เก็บเป็น q1..qn — แสดงเป็นคำถามพร้อมคำตอบตามเครื่องมือที่ใช้ */
+        if (secKey === 'mental_health' && k === 'items' && v && typeof v === 'object') {
+            out.push([MH_ITEMS, { items: v, tool: (row.details as Row | undefined)?.assessment_tool }]);
+            continue;
+        }
         if (NESTED.has(k) && v && typeof v === 'object' && !Array.isArray(v)) {
             for (const [k2, v2] of Object.entries(v as Row)) if (!(hideEmpty && isEmpty(v2))) out.push([k2, v2]);
             continue;
@@ -91,7 +103,51 @@ const fieldsOf = (row: Row, timeColumn: string, hideEmpty: boolean): [string, un
 const isEmpty = (v: unknown) => v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)
     || (typeof v === 'object' && !Array.isArray(v) && Object.keys(v as Row).length === 0);
 
-const text = (v: unknown): string => {
+/** ค่ารหัสของช่องนั้น → คำอ่าน (รายการคั่นจุลภาคแปลทีละตัว) */
+const fieldText = (k: string, v: unknown): string => {
+    const map = FIELD_VALUES[k];
+    if (map && typeof v === 'string') return v.split(',').map(x => x.trim()).filter(Boolean).map(x => map[x] ?? x).join(', ');
+    if (map && Array.isArray(v)) return v.map(x => map[String(x)] ?? text(x)).join(', ');
+    return text(v);
+};
+const labelOf = (k: string) => FIELD_LABELS[k] ?? LABELS[k] ?? k;
+
+/** แผนผังแผล: รูปเฉพาะด้านที่มีแผล + รายการแผลเป็นข้อความ (อ่านได้แม้พิมพ์ขาวดำ) */
+function WoundMapBlock({ marks }: { marks: WoundMark[] }) {
+    return (
+        <div className="flex flex-wrap items-start gap-4">
+            <WoundMapThumb marks={marks} height={200} pinScale={2} paper />
+            <ol className="m-0 list-decimal pl-5 text-sm">
+                {[...marks].sort((a, b) => a.no - b.no).map(m => (
+                    /* เลขตรงกับเลขบนหมุดในรูป */
+                    <li key={m.no} value={m.no}>{markLabel(m)}{m.path ? ' · วาดขอบแผลไว้' : ''}</li>
+                ))}
+            </ol>
+        </div>
+    );
+}
+
+/** คำถามสุขภาพจิตพร้อมคำตอบ — ข้อทำร้ายตนเองที่ตอบมีเน้นตัวหนา */
+function MhItemsBlock({ value }: { value: { items: Row; tool: unknown } }) {
+    const tool = isMhTool(value.tool) ? value.tool : null;
+    if (!tool) return <span>{text(value.items)}</span>;
+    return (
+        <ol className="m-0 list-decimal pl-5 text-sm">
+            {MH_QUESTIONS[tool].map((q, i) => {
+                const raw = value.items[`q${i + 1}`];
+                const v = raw === undefined || raw === null ? null : Number(raw);
+                const flag = q.selfHarm && v !== null && v > 0;
+                return (
+                    <li key={i} className={flag ? 'font-bold text-[#b91c1c]' : undefined}>
+                        {q.label} — <b>{v === null ? '-' : `${mhAnswer(tool, v)} (${v})`}</b>
+                    </li>
+                );
+            })}
+        </ol>
+    );
+}
+
+function text(v: unknown): string {
     if (isEmpty(v)) return '-';
     if (typeof v === 'boolean') return v ? '✓' : '✗';
     if (Array.isArray(v)) return v.map(text).join(', ');
@@ -99,7 +155,7 @@ const text = (v: unknown): string => {
     const s = String(v);
     if (VALUES[s]) return VALUES[s];
     return /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(s) ? dayjs(s).format('DD/MM/YYYY HH:mm') : s;
-};
+}
 
 const fmt = (v?: string | null) => (v ? dayjs(v).format('DD/MM/YYYY HH:mm') : '-');
 
@@ -146,7 +202,7 @@ export default function ChartExport({ an }: { an: string }) {
                     เวชระเบียนทางการพยาบาลทั้งชุด · {total} รายการ · ใช้ปุ่มพิมพ์แล้วเลือก “บันทึกเป็น PDF” เพื่อเก็บเป็นไฟล์
                 </div>
                 <div className="flex items-center gap-3">
-                    <Checkbox checked={hideEmpty} onChange={e => setHideEmpty(e.target.checked)}>ซ่อนช่องที่ว่าง</Checkbox>
+                    <Checkbox checked={hideEmpty} onChange={e => setHideEmpty(e.target.checked)}><span className="text-[#334155]">ซ่อนช่องที่ว่าง</span></Checkbox>
                     <Button type="primary" icon={<PiPrinterBold />} disabled={!chart} onClick={() => window.print()}
                         className="bg-[#006b5f]! hover:bg-[#00554c]!">
                         พิมพ์ / บันทึก PDF
@@ -154,7 +210,7 @@ export default function ChartExport({ an }: { an: string }) {
                 </div>
             </div>
 
-            <div className="chart-paper bg-white text-[#0f172a] max-w-5xl mx-auto my-4 p-6 sm:p-8 shadow-md rounded-lg print:rounded-none">
+            <div className="chart-paper bg-[#ffffff] text-[#0f172a] max-w-5xl mx-auto my-4 p-6 sm:p-8 shadow-md rounded-lg print:rounded-none">
                 <header className="border-b-2 border-[#0f172a] pb-3 mb-4">
                     <h1 className="text-xl font-bold m-0">บันทึกทางการพยาบาล (เวชระเบียนผู้ป่วยใน)</h1>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 text-sm mt-2">
@@ -183,7 +239,7 @@ export default function ChartExport({ an }: { an: string }) {
                                 <h2 className="text-base font-bold bg-[#e2e8f0] px-2 py-1 m-0 mb-2">{sec.title} <span className="font-normal text-sm text-[#475569]">({sec.rows.length})</span></h2>
                                 {sec.rows.map((row, i) => {
                                     const sig = row._signature ?? {};
-                                    const fields = fieldsOf(row, sec.time_column, hideEmpty);
+                                    const fields = fieldsOf(row, sec.time_column, hideEmpty, sec.key);
                                     return (
                                         <div key={String(row.id ?? i)} className="chart-rec border-b border-[#cbd5e1] py-2 text-sm">
                                             <div className="flex flex-wrap items-baseline gap-x-3 font-semibold">
@@ -197,10 +253,19 @@ export default function ChartExport({ an }: { an: string }) {
                                                 )}
                                             </div>
                                             <dl className="grid grid-cols-1 sm:grid-cols-2 print:grid-cols-2 gap-x-6 gap-y-0.5 m-0 mt-1">
-                                                {fields.map(([k, v]) => (
+                                                {fields.map(([k, v]) => BLOCK.has(k) ? (
+                                                    <div key={k} className="sm:col-span-2 print:col-span-2 min-w-0 my-1">
+                                                        <dt className="text-[#64748b]">{k === MH_ITEMS ? 'คำตอบรายข้อ' : labelOf(k)}</dt>
+                                                        <dd className="m-0 mt-1">
+                                                            {k === 'wound_map' && Array.isArray(v)
+                                                                ? <WoundMapBlock marks={v as WoundMark[]} />
+                                                                : <MhItemsBlock value={v as { items: Row; tool: unknown }} />}
+                                                        </dd>
+                                                    </div>
+                                                ) : (
                                                     <div key={k} className="flex gap-2 min-w-0">
-                                                        <dt className="text-[#64748b] shrink-0">{LABELS[k] ?? k}</dt>
-                                                        <dd className="m-0 wrap-break-word whitespace-pre-line min-w-0">{text(v)}</dd>
+                                                        <dt className="text-[#64748b] shrink-0">{labelOf(k)}</dt>
+                                                        <dd className="m-0 wrap-break-word whitespace-pre-line min-w-0">{fieldText(k, v)}</dd>
                                                     </div>
                                                 ))}
                                             </dl>

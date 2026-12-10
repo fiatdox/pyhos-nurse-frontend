@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Page,
-  Text,
   View,
   Document,
   StyleSheet,
@@ -11,6 +10,7 @@ import {
   Image,
   PDFViewer,
 } from '@react-pdf/renderer';
+import { Text } from '@/app/lib/pdfThai';
 import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
 import type { Sheet as GraphicSheetData } from '../../nursing-records/components/GraphicSheet';

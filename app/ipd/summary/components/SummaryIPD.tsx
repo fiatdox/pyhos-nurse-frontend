@@ -3,13 +3,13 @@
 import React from 'react';
 import {
   Page,
-  Text,
   View,
   Document,
   StyleSheet,
   Font,
   PDFViewer,
 } from '@react-pdf/renderer';
+import { Text } from '@/app/lib/pdfThai';
 
 // 1. ลงทะเบียน Font Sarabun
 Font.register({

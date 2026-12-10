@@ -15,7 +15,7 @@ import Swal from 'sweetalert2';
 import Navbar from '../../components/Navbar';
 import { formatMoney } from '../../lib/money';
 import type { ContractPDFProps } from './ContractPDF';
-import { PiMoneyWavyBold, PiPencilSimpleBold, PiTrashBold, PiPlusBold, PiFilePdfBold } from 'react-icons/pi';
+import { PiMoneyWavyBold, PiPencilSimpleBold, PiTrashBold, PiPlusBold, PiFilePdfBold, PiCookieBold } from 'react-icons/pi';
 
 // @react-pdf/renderer แตะ API ของเบราว์เซอร์ตั้งแต่ตอน import จึงต้องปิด ssr
 const ContractPDFViewer = dynamic(() => import('./PDFViewerClient').then(m => m.ContractPDFViewer), {
@@ -35,6 +35,8 @@ interface PriceType {
     food_type_name: string;
     is_active: boolean;
     billable: boolean;
+    /** 'set' = คิดเป็นชุด (ของว่างผู้บริจาคโลหิต): price_per_day คือราคาต่อชุด */
+    billing_unit?: 'meal' | 'set';
     price_per_day: number | null;
     meals_per_day: number | null;
     price_per_meal: number | null;
@@ -48,6 +50,7 @@ interface Contract {
     food_type_price_id: number;
     food_type_id: number;
     food_type_name: string;
+    billing_unit?: 'meal' | 'set';
     price_per_day: number;
     meals_per_day: number;
     effective_from: string;
@@ -69,7 +72,11 @@ const TYPE_COLOR: Record<string, string> = {
     'สามัญ': 'green',
     'พิเศษ': 'blue',
     'VIP': 'gold',
+    'สายยาง': 'purple',
+    'ของว่างผู้บริจาคโลหิต': 'magenta',
 };
+/** หน่วยราคา: อาหารคิดต่อวัน · ของว่างผู้บริจาคโลหิตคิดต่อชุด */
+const unitOf = (u?: 'meal' | 'set') => (u === 'set' ? 'ชุด' : 'วัน');
 
 const baht = formatMoney;
 const thDate = (d: string) => dayjs(d).format('DD/MM/BBBB');
@@ -81,8 +88,8 @@ export default function FoodPricesPage() {
     const [vendors, setVendors] = useState<Vendor[]>([]);
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
-    /** null = ปิดอยู่ · 'new' = เพิ่มฉบับใหม่ · Contract = แก้ไขฉบับนั้น */
-    const [editing, setEditing] = useState<Contract | 'new' | null>(null);
+    /** null = ปิดอยู่ · 'new' = เพิ่มสัญญาค่าอาหาร · 'new-set' = เพิ่มสัญญาค่าของว่าง · Contract = แก้ไขฉบับนั้น */
+    const [editing, setEditing] = useState<Contract | 'new' | 'new-set' | null>(null);
     const [printing, setPrinting] = useState(false);
     const [form] = Form.useForm();
 
@@ -115,15 +122,22 @@ export default function FoodPricesPage() {
     useEffect(() => { fetchPrices(); }, [fetchPrices]);
 
     const billableTypes = types.filter(t => t.billable && t.is_active);
+    /*
+      ของว่างผู้บริจาคโลหิตไม่ใช่ประเภทอาหาร (ไม่มีสามัญ/พิเศษ/VIP) เป็นรายการเดียวในสัญญา คิดเป็นชุด
+      จึงแยกออกจากการ์ด/ช่องเลือกประเภทอาหาร มีปุ่มเพิ่มสัญญาของตัวเอง
+    */
+    const foodTypes = billableTypes.filter(t => t.billing_unit !== 'set');
+    const snackTypes = billableTypes.filter(t => t.billing_unit === 'set');
 
     /*
       ตั้งค่าเริ่มต้นผ่าน initialValues ไม่ใช่ setFieldsValue ตอนกดปุ่ม
       เพราะ Modal ใช้ destroyOnHidden — ตอนกดปุ่ม Form ยังไม่ถูกวาด
       การสั่ง form ตอนนั้นจึงสั่งใส่อากาศ และ antd จะเตือนว่า useForm ไม่ได้ต่อกับ Form ไหน
     */
-    const row = editing === 'new' ? null : editing;
+    const row = editing === 'new' || editing === 'new-set' ? null : editing;
+    const formIsSet = row ? row.billing_unit === 'set' : editing === 'new-set';
     const initialValues = {
-        food_type_id: row?.food_type_id ?? billableTypes[0]?.food_type_id,
+        food_type_id: row?.food_type_id ?? (formIsSet ? snackTypes : foodTypes)[0]?.food_type_id,
         price_per_day: row?.price_per_day ?? undefined,
         meals_per_day: row?.meals_per_day ?? 3,
         period: row
@@ -180,7 +194,7 @@ export default function FoodPricesPage() {
             icon: 'warning',
             title: 'ลบสัญญาฉบับนี้?',
             html: `<div style="text-align:left">
-                    <b>${c.food_type_name}</b> ${baht(c.price_per_day)} บาท/วัน<br/>
+                    <b>${c.food_type_name}</b> ${baht(c.price_per_day)} บาท/${unitOf(c.billing_unit)}<br/>
                     ${thDate(c.effective_from)} ถึง ${c.effective_to ? thDate(c.effective_to) : 'ไม่กำหนด'}<br/><br/>
                     ใช้เมื่อบันทึกผิดเท่านั้น — สัญญาที่เคยใช้คิดยอดไปแล้วไม่ควรลบ
                     เพราะรายงานย้อนหลังจะคิดราคาไม่ได้
@@ -221,7 +235,7 @@ export default function FoodPricesPage() {
         asOfLabel: dayjs().format('DD/MM/BBBB'),
         printedAt: dayjs().format('DD/MM/BBBB HH:mm'),
         formatDate: thDate,
-        current: billableTypes.map(t => ({
+        current: foodTypes.map(t => ({
             food_type_name: t.food_type_name,
             price_per_day: t.price_per_day,
             meals_per_day: t.meals_per_day,
@@ -233,7 +247,7 @@ export default function FoodPricesPage() {
 
     const columns: TableColumnsType<Contract> = [
         {
-            title: 'ประเภทอาหาร', dataIndex: 'food_type_name', key: 'food_type_name', width: 130,
+            title: 'รายการ', dataIndex: 'food_type_name', key: 'food_type_name', width: 130,
             render: (v: string) => <Tag color={TYPE_COLOR[v] ?? 'default'} className="font-semibold">{v}</Tag>,
         },
         {
@@ -249,12 +263,12 @@ export default function FoodPricesPage() {
                 : <Tooltip title="ใช้ไปจนกว่าจะมีสัญญาใหม่"><span className="text-gray-400">ไม่กำหนด</span></Tooltip>,
         },
         {
-            title: 'ราคา/วัน', dataIndex: 'price_per_day', key: 'price_per_day', width: 120, align: 'right',
-            render: (v: number) => <span className="text-base font-bold text-[#006b5f]">{baht(v)}</span>,
+            title: 'ราคา', dataIndex: 'price_per_day', key: 'price_per_day', width: 130, align: 'right',
+            render: (v: number, c) => <span className="text-base font-bold text-[#006b5f]">{baht(v)}<span className="text-xs font-normal text-gray-400 ml-1">/{unitOf(c.billing_unit)}</span></span>,
         },
         {
-            title: 'มื้อ/วัน', dataIndex: 'meals_per_day', key: 'meals_per_day', width: 80, align: 'center',
-            render: (v: number) => `${v} มื้อ`,
+            title: 'มื้อ/วัน', dataIndex: 'meals_per_day', key: 'meals_per_day', width: 90, align: 'center',
+            render: (v: number, c) => c.billing_unit === 'set' ? <span className="text-gray-400 text-xs">คิดเป็นชุด</span> : `${v} มื้อ`,
         },
         {
             title: 'สถานะ', key: 'status', width: 100, align: 'center',
@@ -303,7 +317,7 @@ export default function FoodPricesPage() {
         }] : []),
     ];
 
-    const unpriced = billableTypes.filter(t => t.price_per_day === null);
+    const unpriced = foodTypes.filter(t => t.price_per_day === null);
 
     return (
         <div className="bg-slate-50 dark:bg-[#141414] min-h-screen font-sans">
@@ -318,7 +332,7 @@ export default function FoodPricesPage() {
                             <div>
                                 <Title level={4} className="m-0!">สัญญาราคาอาหาร</Title>
                                 <Text type="secondary" className="text-sm">
-                                    หนึ่งฉบับ = ประเภทอาหาร + ช่วงวันที่ + ราคา · ช่วงวันที่ของประเภทเดียวกันซ้อนกันไม่ได้
+                                    หนึ่งฉบับ = ประเภทอาหาร (หรือค่าของว่างผู้บริจาคโลหิต) + ช่วงวันที่ + ราคา · ช่วงวันที่ของรายการเดียวกันซ้อนกันไม่ได้
                                 </Text>
                             </div>
                         </div>
@@ -333,6 +347,11 @@ export default function FoodPricesPage() {
                                     รายงาน PDF
                                 </Button>
                             </Tooltip>
+                            {canManage && snackTypes.length > 0 && (
+                                <Button icon={<PiCookieBold />} onClick={() => setEditing('new-set')}>
+                                    เพิ่มสัญญาค่าของว่าง
+                                </Button>
+                            )}
                             {canManage && (
                                 <Button
                                     type="primary"
@@ -340,15 +359,15 @@ export default function FoodPricesPage() {
                                     onClick={() => setEditing('new')}
                                     className="bg-[#006b5f] hover:bg-[#005a50] border-none shadow-md"
                                 >
-                                    เพิ่มสัญญา
+                                    เพิ่มสัญญาค่าอาหาร
                                 </Button>
                             )}
                         </div>
                     </div>
 
                     {/* ราคาที่ใช้อยู่วันนี้ ดูแยกจากรายการสัญญา เพราะเป็นคนละคำถาม */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
-                        {billableTypes.map(t => (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+                        {foodTypes.map(t => (
                             <div key={t.food_type_id} className="border border-gray-200 dark:border-gray-700 rounded-xl p-3">
                                 <div className="flex items-center justify-between mb-1">
                                     <Tag color={TYPE_COLOR[t.food_type_name] ?? 'default'} className="m-0">{t.food_type_name}</Tag>
@@ -360,7 +379,7 @@ export default function FoodPricesPage() {
                                     <>
                                         <div className="text-2xl font-bold text-[#006b5f] leading-none">
                                             {baht(t.price_per_day)}
-                                            <span className="text-xs font-normal text-gray-400 ml-1">บาท/วัน</span>
+                                            <span className="text-xs font-normal text-gray-400 ml-1">บาท/{unitOf(t.billing_unit)}</span>
                                         </div>
                                         <div className="text-[11px] text-gray-400 mt-1">
                                             เฉลี่ยมื้อละ {baht(t.price_per_meal)} · ถึง {t.effective_to ? thDate(t.effective_to) : 'ไม่กำหนด'}
@@ -371,12 +390,33 @@ export default function FoodPricesPage() {
                         ))}
                     </div>
 
+                    {/* ค่าของว่างผู้บริจาคโลหิต — รายการเดียว ไม่แยกประเภท คิดจำนวนชุด × ราคาต่อชุด */}
+                    {snackTypes.map(t => (
+                        <div key={t.food_type_id} className="flex flex-wrap items-center gap-x-4 gap-y-1 border border-pink-200 bg-pink-50 rounded-xl px-4 py-3 mb-4">
+                            <div className="flex items-center gap-2 font-semibold">
+                                <PiCookieBold className="text-pink-600" /> {t.food_type_name}
+                            </div>
+                            {t.price_per_day === null ? (
+                                <span className="text-sm text-rose-600 font-medium">ยังไม่มีสัญญาที่ใช้ได้วันนี้ — ชุดที่บันทึกจะคิดเงินไม่ได้</span>
+                            ) : (
+                                <span className="text-xl font-bold text-[#006b5f]">
+                                    {baht(t.price_per_day)}
+                                    <span className="text-xs font-normal text-gray-400 ml-1">บาท/ชุด</span>
+                                </span>
+                            )}
+                            <span className="text-xs text-gray-500">
+                                ไม่แยกประเภทอาหาร · ยอดเงิน = จำนวนชุดที่งานบริจาคโลหิตบันทึก × ราคาต่อชุด
+                                {t.price_per_day !== null && ` · ถึง ${t.effective_to ? thDate(t.effective_to) : 'ไม่กำหนด'}`}
+                            </span>
+                        </div>
+                    ))}
+
                     <Alert
                         type="info"
                         showIcon
                         className="mb-4"
-                        title="ราคาที่กรอกคือราคาต่อผู้ป่วยหนึ่งคนหนึ่งวัน ไม่ใช่ต่อมื้อ"
-                        description="รายงานจะเลือกราคาตามวันที่สั่งอาหารแต่ละมื้อ การเพิ่มสัญญาใหม่จึงไม่กระทบยอดของช่วงที่ผ่านมา"
+                        title="ราคาที่กรอกคือราคาต่อผู้ป่วยหนึ่งคนหนึ่งวัน ไม่ใช่ต่อมื้อ (ยกเว้นของว่างผู้บริจาคโลหิต = ราคาต่อชุด)"
+                        description="รายงานจะเลือกราคาตามวันที่สั่งอาหาร/วันที่ใช้ การเพิ่มสัญญาใหม่จึงไม่กระทบยอดของช่วงที่ผ่านมา"
                     />
 
                     {!canManage && (
@@ -433,7 +473,7 @@ export default function FoodPricesPage() {
             </Modal>
 
             <Modal
-                title={row ? `แก้ไขสัญญา — ${row.food_type_name}` : 'เพิ่มสัญญาราคาอาหาร'}
+                title={row ? `แก้ไขสัญญา — ${row.food_type_name}` : formIsSet ? 'เพิ่มสัญญาค่าของว่างผู้บริจาคโลหิต' : 'เพิ่มสัญญาราคาอาหาร'}
                 open={editing !== null}
                 onCancel={() => setEditing(null)}
                 onOk={handleSave}
@@ -447,9 +487,10 @@ export default function FoodPricesPage() {
                         label="ประเภทอาหาร"
                         name="food_type_id"
                         rules={[{ required: true, message: 'กรุณาเลือกประเภท' }]}
+                        hidden={formIsSet}
                     >
                         <Select
-                            options={billableTypes.map(t => ({ label: t.food_type_name, value: t.food_type_id }))}
+                            options={foodTypes.map(t => ({ label: t.food_type_name, value: t.food_type_id }))}
                             placeholder="เลือกประเภทอาหาร"
                         />
                     </Form.Item>
@@ -473,17 +514,20 @@ export default function FoodPricesPage() {
                     </Form.Item>
 
                     <Form.Item
-                        label="ราคาต่อวัน (บาท)"
+                        label={`ราคาต่อ${unitOf(formIsSet ? 'set' : 'meal')} (บาท)`}
                         name="price_per_day"
                         rules={[{ required: true, message: 'กรุณากรอกราคา' }]}
+                        extra={formIsSet ? 'ยอดเงิน = จำนวนชุดที่งานบริจาคโลหิตบันทึกแต่ละวัน × ราคาต่อชุด' : undefined}
                     >
                         {/* หน่วยใช้ suffix ไม่ใช่ addonAfter เพราะ antd v6 เลิกใช้ addon แล้ว */}
-                        <InputNumber min={0} max={100000} step={1} precision={2} className="w-full!" suffix="บาท/วัน" />
+                        <InputNumber min={0} max={100000} step={1} precision={2} className="w-full!" suffix={`บาท/${unitOf(formIsSet ? 'set' : 'meal')}`} />
                     </Form.Item>
 
+                    {/* คิดเป็นชุดไม่มีเรื่องมื้อต่อวัน — เซิร์ฟเวอร์บังคับเป็น 1 */}
                     <Form.Item
                         label="จำนวนมื้อที่ถือว่าครบหนึ่งวัน"
                         name="meals_per_day"
+                        hidden={formIsSet}
                         rules={[{ required: true, message: 'กรุณากรอกจำนวนมื้อ' }]}
                     >
                         <InputNumber min={1} max={6} className="w-full!" suffix="มื้อ" />

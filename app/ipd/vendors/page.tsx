@@ -147,8 +147,9 @@ export default function VendorAdminPage() {
               รวมกับประเภทที่ผูกไว้แล้วด้วย เผื่อวันหนึ่งมีประเภทที่ถูกปิดใช้งาน
               จะได้ยังเห็นว่าบริษัทผูกอะไรอยู่ ไม่ใช่หายไปเงียบๆ จากช่องเลือก
             */
+            /* ของว่างผู้บริจาคโลหิต (คิดเป็นชุด) ไม่ใช่ประเภทอาหาร — บริษัทเห็นยอดผ่านสัญญาที่ระบุบริษัทอยู่แล้ว */
             const billable: FoodType[] = (t?.data?.data?.types ?? [])
-                .filter((x: { billable?: boolean }) => x.billable !== false);
+                .filter((x: { billable?: boolean; billing_unit?: string }) => x.billable !== false && x.billing_unit !== 'set');
             const fromVendors = (v.data?.data ?? []).flatMap((x: Vendor) => x.food_types);
             const merged = new Map<number, string>();
             for (const f of [...billable, ...fromVendors]) merged.set(f.food_type_id, f.food_type_name);

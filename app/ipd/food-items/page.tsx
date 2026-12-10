@@ -25,7 +25,7 @@ const { Title, Text } = Typography;
   แต่หน้าจอนี้รวมเป็นอาหารละแถว แล้วเปิด/ปิดแยกประเภทในแถวเดียวกัน
   (เดิมแสดงแถวละประเภท อาหารหนึ่งอย่างกระจายเป็นสามแถว คนใช้หาไม่เจอว่าเปิดประเภทไหนไว้บ้าง)
 */
-const FOOD_CLASSES = ['สามัญ', 'พิเศษ', 'VIP'] as const;
+const FOOD_CLASSES = ['สามัญ', 'พิเศษ', 'VIP', 'สายยาง'] as const;
 type FoodClass = typeof FOOD_CLASSES[number];
 const isFoodClass = (v: string | null): v is FoodClass => FOOD_CLASSES.includes(v as FoodClass);
 
@@ -34,11 +34,12 @@ const CLASS_DOT: Record<string, string> = {
     'สามัญ': 'bg-emerald-500',
     'พิเศษ': 'bg-blue-500',
     'VIP': 'bg-amber-500',
+    'สายยาง': 'bg-violet-500',
 };
 
 /** ตัดวงเล็บประเภทที่ผู้ใช้พิมพ์ติดมาท้ายชื่อ ให้ตัวอย่างบนหน้าจอตรงกับที่เซิร์ฟเวอร์จะบันทึกจริง */
 const stripClassSuffix = (name: string) =>
-    name.replace(/\s*\(\s*(สามัญ|พิเศษ|VIP)\s*\)\s*$/i, '').trim();
+    name.replace(/\s*\(\s*(สามัญ|พิเศษ|VIP|สายยาง)\s*\)\s*$/i, '').trim();
 
 /** เทียบชื่อซ้ำแบบตัดช่องว่างและไม่สนตัวพิมพ์ ให้ตรงกับกติกาของเซิร์ฟเวอร์ */
 const normalizeName = (name: string) => name.replace(/\s+/g, '').toLowerCase();

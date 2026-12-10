@@ -37,6 +37,8 @@ const SECTION_COLOR: Record<string, [light: string, dark: string]> = {
   /* เดิมส้ม #ea580c ใกล้แดงของ IC จนแยกหมวดไม่ออก — หมวดอาหารใช้เขียวมะนาว คัดกรอง/ประเมินใช้น้ำเงิน */
   nutrition: ['#4d7c0f', '#a3e635'],
   'nutrition-care': ['#1d4ed8', '#60a5fa'],
+  /* งานบริจาคโลหิต — ชมพูเลือดหมู ไม่ใช้แดงสดซ้ำกับหมวด IC */
+  'blood-bank': ['#be185d', '#f472b6'],
   settings: ['#475569', '#94a3b8'],
   admin: ['#334155', '#cbd5e1'],
 };

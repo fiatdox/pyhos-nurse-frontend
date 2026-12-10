@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Affix,
   Alert,
@@ -26,7 +26,7 @@ import {
   Tag,
   Typography,
 } from 'antd';
-import type { DescriptionsProps } from 'antd';
+import type { DescriptionsProps, FormInstance, SegmentedProps } from 'antd';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import Navbar from '../../../components/Navbar';
@@ -575,14 +575,44 @@ const checkVitals = (v: {
   return w;
 };
 
+/**
+ * หมวดของแบบบันทึก — ลิ้นชักรับผู้ป่วยใช้ทำเมนูหมวดและนับว่ากรอกไปกี่ช่อง
+ * fields = ช่องหลักของหมวด (ไม่นับช่องรายละเอียดที่โผล่เมื่อตอบ "มี") ลำดับตรงกับที่แสดงบนจอ
+ */
+export const ADMIT_SECTIONS: { key: string; title: string; short: string; fields: string[]; maternity?: boolean }[] = [
+  { key: 'admit', title: 'ข้อมูลการรับเข้า', short: 'รับเข้า', fields: ['admit_from', 'admit_method', 'readmit_28_days', 'admit_reason', 'chief_complaint', 'present_illness', 'initial_symptoms', 'allergies', 'current_medications'] },
+  { key: 'initial', title: 'ประเมินแรกรับ / สัญญาณชีพ', short: 'V/S', fields: ['vital_t', 'vital_p', 'vital_r', 'vital_bp', 'vital_o2sat', 'consciousness', 'nutrition_screening', 'pain_score'] },
+  { key: 'history', title: 'ประวัติการเจ็บป่วยในอดีต', short: 'ประวัติ', fields: ['allergy_status', 'surgery_status', 'substance_status', 'chronic_status', 'treatment_status'] },
+  { key: 'social', title: 'ข้อมูลทั่วไป / สังคม', short: 'สังคม', fields: ['social_role', 'family_housing', 'caregiver_status', 'disability_status', 'environment_status', 'economic_status', 'spiritual_belief', 'contact_phone'] },
+  { key: 'physical', title: 'สภาพร่างกายแรกรับ', short: 'ร่างกาย', fields: ['general_appearance', 'mobility', 'breathing', 'circulation', 'edema', 'skin_condition'] },
+  { key: 'communication', title: 'สื่อสาร / สภาพจิตใจ', short: 'สื่อสาร', fields: ['hearing', 'hearing_aid', 'vision', 'eyeglasses', 'speech', 'adl_level', 'emotional_state'] },
+  { key: 'maternity', title: 'แรกรับผู้คลอด', short: 'ผู้คลอด', maternity: true, fields: ['gravida', 'parity', 'lmp', 'anc_place', 'fundal_height', 'fetal_presentation', 'uc_interval', 'cervical_dilation', 'membrane_status', 'fetal_heart_sound'] },
+  { key: 'risk', title: 'ความเสี่ยง / อุปกรณ์ติดตัว', short: 'ความเสี่ยง', fields: ['fall_risk_screen', 'pressure_sore_screen', 'devices', 'smoking', 'alcohol', 'orientation_given', 'valuables'] },
+  { key: 'caregiver', title: 'ผู้ดูแล / ญาติ', short: 'ผู้ดูแล', fields: ['caregiver_name', 'caregiver_relation', 'caregiver_phone'] },
+  { key: 'plan', title: 'วินิจฉัย / แผนการพยาบาล', short: 'แผน', fields: ['diagnosis_summary', 'treatment_summary', 'nursing_diagnosis', 'nursing_plan'] },
+  { key: 'audit', title: 'มาตรฐานการบันทึก / แผนจำหน่าย', short: 'Audit', fields: ['patient_identified', 'informed_consent', 'isolation_precaution', 'discharge_plan_topics', 'expected_los'] },
+];
+export const sectionDomId = (key: string) => `admit-sec-${key}`;
+
+/**
+ * Segmented ที่ยังไม่ได้ตอบต้องไม่มีตัวเลือกไหนถูกเลือก
+ * Form.Item ส่ง value=undefined มา antd จะถือว่าไม่ได้คุมค่าแล้วไฮไลต์ตัวเลือกแรกให้เอง
+ * (เช่น "ไม่มี") ทั้งที่ค่าที่บันทึกยังว่าง — พยาบาลเข้าใจผิดว่าตอบแล้ว · ส่ง null แทนให้ว่างจริง
+ */
+function Seg(props: SegmentedProps<string>) {
+  return <Segmented {...props} value={props.value ?? (null as unknown as string)} />;
+}
+
 /** การ์ดหัวข้อของแต่ละส่วนในแบบบันทึก */
 function SectionCard({
+  id,
   icon,
   title,
   accentColor,
   extra,
   children,
 }: {
+  id?: string;
   icon: React.ReactNode;
   title: string;
   accentColor: string;
@@ -591,6 +621,9 @@ function SectionCard({
 }) {
   return (
     <Card
+      id={id}
+      /* ลิ้นชักรับผู้ป่วยกระโดดมาที่หมวดนี้ — เว้นที่ให้แถบหมวดบนมือถือ */
+      className="scroll-mt-16 lg:scroll-mt-4"
       size="small"
       variant="outlined"
       styles={{
@@ -616,9 +649,68 @@ function SectionCard({
   );
 }
 
-function AdmitRecordInner({ an }: { an: string }) {
+/** สถานะของแบบบันทึก ให้ลิ้นชักที่ฝังไว้แสดงว่ามีบันทึกเดิมหรือยัง */
+export interface AdmitRecordState {
+  loading: boolean;
+  exists: boolean;
+  updatedAt: string | null;
+}
+
+export type AdmitSaveFn = (opts?: { admissionListId?: number | null }) => Promise<boolean>;
+
+export interface AdmitRecordFormProps {
+  an: string;
+  /**
+   * ฝังในลิ้นชักลงทะเบียน/แก้ไขการรับเข้า (AdmissionDrawer)
+   * ไม่แสดงหัวข้อผู้ป่วยและแถบบันทึกของตัวเอง เพราะลิ้นชักมีให้แล้ว และลิ้นชักเป็นคนสั่งบันทึกผ่าน saveRef
+   */
+  embedded?: boolean;
+  form?: FormInstance;
+  /**
+   * ลิ้นชักเรียก saveRef.current() เพื่อตรวจและบันทึก ได้ true เมื่อบันทึกสำเร็จ
+   * ส่ง admissionListId มาได้ — เพิ่งลงทะเบียนในคลิกเดียวกัน ค่าใน props ยังไม่ทันเปลี่ยน
+   */
+  saveRef?: React.RefObject<AdmitSaveFn | null>;
+  /** หอและแถวทะเบียนที่ลิ้นชักรู้แน่กว่า HIS (เพิ่งลงทะเบียน/ย้ายหอ) */
+  wardCode?: string;
+  wardName?: string;
+  admissionListId?: number | null;
+  /** เติมให้เฉพาะช่องที่ยังว่างตอนเปิดฟอร์ม เช่น รับย้าย → รับจาก Ward อื่น */
+  defaults?: Record<string, unknown>;
+  /**
+   * น้ำหนัก/ส่วนสูงจากขั้นลงทะเบียน — ส่งมาแล้วแบบบันทึกจะไม่มีช่องกรอกของตัวเอง
+   * ให้มีที่กรอกที่เดียว ค่าไม่ขัดกันระหว่างทะเบียน (งานโภชนาการใช้) กับแบบบันทึก
+   */
+  body?: { weight_kg?: number | null; height_cm?: number | null } | null;
+  onState?: (s: AdmitRecordState) => void;
+  /** พยาบาลแก้ช่องใดช่องหนึ่ง (ไม่นับค่าที่ระบบเติมให้) — ลิ้นชักใช้ตัดสินว่าต้องบันทึกแบบบันทึกนี้ไหม */
+  onDirty?: () => void;
+}
+
+export function AdmitRecordForm({
+  an,
+  embedded = false,
+  form: externalForm,
+  saveRef,
+  wardCode,
+  wardName,
+  admissionListId,
+  defaults,
+  body,
+  onState,
+  onDirty,
+}: AdmitRecordFormProps) {
   const { modal } = App.useApp();
-  const [form] = Form.useForm();
+  const [ownForm] = Form.useForm();
+  const form = externalForm ?? ownForm;
+  /* ค่าเริ่มต้นใช้ตอนโหลดเสร็จครั้งเดียว — เก็บใน ref ไม่ให้การเปลี่ยนค่าในลิ้นชักไปเขียนทับที่พยาบาลกรอกแล้ว */
+  const defaultsRef = useRef(defaults);
+  useEffect(() => {
+    defaultsRef.current = defaults;
+  }, [defaults]);
+  const lockedBody = embedded && body != null;
+  /* ในลิ้นชักเรียงหมวดเป็นคอลัมน์เดียว ให้ลำดับตรงกับเมนูหมวดด้านซ้าย */
+  const halfCol = embedded ? { span: 24 } : { xs: 24, xl: 12 };
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
@@ -660,7 +752,19 @@ function AdmitRecordInner({ an }: { an: string }) {
   }, [an, getHeaders, form]);
 
   useEffect(() => {
+    onState?.({ loading, exists: !!existingRecord, updatedAt: existingRecord?.updated_at ?? null });
+  }, [loading, existingRecord, onState]);
+
+  useEffect(() => {
     if (loading) return;
+    /* เติมเฉพาะช่องที่ยังว่าง ไม่ทับสิ่งที่บันทึกไว้แล้ว */
+    const fillBlank = (base: Record<string, unknown>) => {
+      const out = { ...base };
+      for (const [k, v] of Object.entries(defaultsRef.current ?? {})) {
+        if (out[k] === undefined || out[k] === null || out[k] === '') out[k] = v;
+      }
+      return out;
+    };
     if (existingRecord) {
       // คอลัมน์เก็บเป็นข้อความคั่นจุลภาค แต่ช่อง mode="tags" ต้องการ array
       const toTags = (v?: string | null) =>
@@ -668,7 +772,7 @@ function AdmitRecordInner({ an }: { an: string }) {
       // DatePicker ต้องการ dayjs — ค่าว่างต้องเป็น undefined ไม่ใช่ dayjs(null) ที่จะกลายเป็นวันนี้
       const toDate = (v?: string | null) => (v ? dayjs(v) : undefined);
 
-      form.setFieldsValue({
+      form.setFieldsValue(fillBlank({
         ...existingRecord,
         nurse_name: existingRecord.nurse_name || (getUserProfile()?.fullname || getUserProfile()?.name) || '',
         pain_score:
@@ -687,9 +791,9 @@ function AdmitRecordInner({ an }: { an: string }) {
         edc: toDate(existingRecord.edc),
         labour_assess_datetime: toDate(existingRecord.labour_assess_datetime),
         membrane_rupture_datetime: toDate(existingRecord.membrane_rupture_datetime),
-      });
+      }));
     } else {
-      form.setFieldsValue({ record_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' });
+      form.setFieldsValue(fillBlank({ record_datetime: dayjs(), nurse_name: (getUserProfile()?.fullname || getUserProfile()?.name) || '' }));
     }
   }, [loading, existingRecord, form]);
 
@@ -749,7 +853,7 @@ function AdmitRecordInner({ an }: { an: string }) {
   /** ปุ่มลัดสำหรับช่องที่พยาบาลกรอกค่าเดิมซ้ำๆ */
   const setField = (field: string, value: string) => form.setFieldValue(field, value);
 
-  const onFinish = async (values: Record<string, unknown>) => {
+  const save = async (values: Record<string, unknown>, listIdNow?: number | null): Promise<boolean> => {
     setSaving(true);
     try {
       const headers = getHeaders();
@@ -762,9 +866,9 @@ function AdmitRecordInner({ an }: { an: string }) {
       const payload: Record<string, unknown> = {
         ...values,
         an,
-        admission_list_id: patient?.admission_list_id ?? null,
-        ward_code: patient?.ward || getUserProfile()?.ward_code || '',
-        ward_name: patient?.ward_name || patient?.wardName || getUserProfile()?.ward_name || '',
+        admission_list_id: listIdNow ?? admissionListId ?? patient?.admission_list_id ?? null,
+        ward_code: wardCode || patient?.ward || getUserProfile()?.ward_code || '',
+        ward_name: wardName || patient?.ward_name || patient?.wardName || getUserProfile()?.ward_name || '',
         id: getUserProfile()?.id || null,
         staff_id: String(getUserProfile()?.id || ''),
         record_datetime: values.record_datetime
@@ -831,6 +935,16 @@ function AdmitRecordInner({ an }: { an: string }) {
         fetal_station: num(values.fetal_station),
       };
 
+      /* น้ำหนัก/ส่วนสูงกรอกที่ขั้นลงทะเบียน — ใช้ค่านั้น (ว่างก็คงค่าเดิมของแบบบันทึกไว้) */
+      if (lockedBody) {
+        const w = body?.weight_kg ?? null;
+        const h = body?.height_cm ?? null;
+        if (w !== null) payload.weight = w;
+        if (h !== null) payload.height = h;
+        const pw = num(payload.weight), ph = num(payload.height);
+        payload.bmi = pw && ph ? Math.round((pw / (ph / 100) ** 2) * 10) / 10 : payload.bmi;
+      }
+
       Object.keys(payload).forEach(key => {
         if (payload[key] === undefined) payload[key] = null;
       });
@@ -838,12 +952,15 @@ function AdmitRecordInner({ an }: { an: string }) {
       const response = await axios.post('/api/v1/nursing-records/admit', payload, { headers });
       if (response.data?.data) setExistingRecord(response.data.data);
 
-      modal.success({
-        title: 'บันทึกสำเร็จ',
-        content: response.data?.message ?? 'บันทึกข้อมูลการรับผู้ป่วยเรียบร้อยแล้ว',
-        okText: 'ตกลง',
-        centered: true,
-      });
+      if (!embedded) {
+        modal.success({
+          title: 'บันทึกสำเร็จ',
+          content: response.data?.message ?? 'บันทึกข้อมูลการรับผู้ป่วยเรียบร้อยแล้ว',
+          okText: 'ตกลง',
+          centered: true,
+        });
+      }
+      return true;
     } catch (error) {
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       const detail = axios.isAxiosError(error)
@@ -855,10 +972,32 @@ function AdmitRecordInner({ an }: { an: string }) {
         okText: 'ตกลง',
         centered: true,
       });
+      return false;
     } finally {
       setSaving(false);
     }
   };
+
+  const onFinish = (values: Record<string, unknown>) => {
+    void save(values);
+  };
+
+  /* ลิ้นชักสั่งบันทึก: ตรวจช่องก่อน แล้วบันทึก — คืน false ถ้ากรอกไม่ผ่านหรือบันทึกไม่สำเร็จ */
+  useEffect(() => {
+    if (!saveRef) return;
+    saveRef.current = async opts => {
+      let values: Record<string, unknown>;
+      try {
+        values = await form.validateFields();
+      } catch {
+        return false;
+      }
+      return save(values, opts?.admissionListId);
+    };
+    return () => {
+      saveRef.current = null;
+    };
+  });
 
   const patientName = patient?.ptname || patient?.name || patient?.patient_name || '-';
   const admitDate = patient?.admitDateTimeIso || patient?.reg_datetime || patient?.regdate;
@@ -877,9 +1016,13 @@ function AdmitRecordInner({ an }: { an: string }) {
     <Form
       form={form}
       /* มือถือ: ตัวเลือกแบบปุ่มเรียง (Segmented) ตัดเป็นแถวละ 2 ปุ่ม ไม่อัด 4 ปุ่มจนชื่อถูกตัด ("Wheelchai") */
-      className="admit-form max-sm:[&_.ant-segmented-group]:flex-wrap! max-sm:[&_.ant-segmented-item]:min-w-[calc(50%-2px)]!"
+      className={`admit-form max-sm:[&_.ant-segmented-group]:flex-wrap! max-sm:[&_.ant-segmented-item]:min-w-[calc(50%-2px)]!${
+        /* ในลิ้นชักการ์ดแคบกว่าหน้าเต็ม — ให้ปุ่มขึ้นแถวใหม่แทนการตัดชื่อ */
+        embedded ? ' [&_.ant-segmented-group]:flex-wrap! sm:[&_.ant-segmented-item]:min-w-max!' : ''
+      }`}
       layout="vertical"
       onFinish={onFinish}
+      onValuesChange={onDirty ? () => onDirty() : undefined}
       requiredMark={false}
     >
       {/*
@@ -890,7 +1033,8 @@ function AdmitRecordInner({ an }: { an: string }) {
         .admit-form .ant-form-item-label > label { font-weight: 600; }
       `}</style>
 
-      {/* ── หัวเรื่อง + ข้อมูลผู้ป่วย ── */}
+      {/* ── หัวเรื่อง + ข้อมูลผู้ป่วย (ในลิ้นชักมีแถบผู้ป่วยอยู่แล้ว) ── */}
+      {!embedded && (
       <Card
         size="small"
         variant="borderless"
@@ -921,6 +1065,7 @@ function AdmitRecordInner({ an }: { an: string }) {
           }}
         />
       </Card>
+      )}
 
       {loading ? (
         <Card>
@@ -929,9 +1074,9 @@ function AdmitRecordInner({ an }: { an: string }) {
       ) : (
         <Row gutter={[16, 16]}>
           {/* ── แถวบน: ข้อมูลการรับเข้า คู่กับสัญญาณชีพ ── */}
-          <Col xs={24} xl={12}>
+          <Col {...halfCol}>
             <Flex vertical gap={16}>
-              <SectionCard icon={<PiClipboardTextBold />} title="ข้อมูลการรับเข้า" accentColor={BRAND}>
+              <SectionCard icon={<PiClipboardTextBold />} id={sectionDomId('admit')} title="ข้อมูลการรับเข้า" accentColor={BRAND}>
                 <Row gutter={12}>
                   <Col xs={24} sm={8}>
                     <Form.Item label="รับจาก" name="admit_from">
@@ -947,7 +1092,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                   </Col>
                   <Col xs={24} sm={16}>
                     <Form.Item label="วิธีการมา" name="admit_method">
-                      <Segmented
+                      <Seg
                         block
                         options={segOptions(ADMIT_METHODS, watched?.admit_method as string)}
                         style={segStyle(ADMIT_METHODS, watched?.admit_method as string)}
@@ -966,7 +1111,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                   name="readmit_28_days"
                   tooltip="ใช้เฝ้าระวังการกลับมานอนซ้ำด้วยโรคเดิม"
                 >
-                  <Segmented
+                  <Seg
                     block
                     options={segOptions(YESNO_STATES, watched?.readmit_28_days as string)}
                     style={segStyle(YESNO_STATES, watched?.readmit_28_days as string)}
@@ -1036,11 +1181,11 @@ function AdmitRecordInner({ an }: { an: string }) {
               </SectionCard>
             </Flex>
           </Col>
-          <Col xs={24} xl={12}>
+          <Col {...halfCol}>
             <Flex vertical gap={16}>
               <SectionCard
                 icon={<PiHeartbeatBold />}
-                title="การประเมินแรกรับ (Initial Assessment)"
+                id={sectionDomId('initial')} title="การประเมินแรกรับ (Initial Assessment)"
                 accentColor="#ef4444"
               >
                 <Card
@@ -1060,28 +1205,28 @@ function AdmitRecordInner({ an }: { an: string }) {
                     },
                   }}
                 >
-                  <Row gutter={8}>
-                    <Col span={5}>
+                  <Row gutter={[8, 8]}>
+                    <Col xs={8} sm={5}>
                       <Form.Item label="T (°C)" name="vital_t" style={{ marginBottom: 0 }}>
                         <InputNumber placeholder="36.5" min={30} max={45} step={0.1} style={{ width: '100%' }} />
                       </Form.Item>
                     </Col>
-                    <Col span={5}>
+                    <Col xs={8} sm={5}>
                       <Form.Item label="P (bpm)" name="vital_p" style={{ marginBottom: 0 }}>
                         <InputNumber placeholder="80" min={0} max={300} style={{ width: '100%' }} />
                       </Form.Item>
                     </Col>
-                    <Col span={4}>
+                    <Col xs={8} sm={4}>
                       <Form.Item label="R (/min)" name="vital_r" style={{ marginBottom: 0 }}>
                         <InputNumber placeholder="20" min={0} max={99} style={{ width: '100%' }} />
                       </Form.Item>
                     </Col>
-                    <Col span={5}>
+                    <Col xs={8} sm={5}>
                       <Form.Item label="BP (mmHg)" name="vital_bp" style={{ marginBottom: 0 }}>
                         <Input placeholder="120/80" inputMode="numeric" />
                       </Form.Item>
                     </Col>
-                    <Col span={5}>
+                    <Col xs={8} sm={5}>
                       <Form.Item label="O2Sat (%)" name="vital_o2sat" style={{ marginBottom: 0 }}>
                         <InputNumber placeholder="98" min={0} max={100} style={{ width: '100%' }} />
                       </Form.Item>
@@ -1108,7 +1253,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Card>
 
                 <Form.Item label="ความรู้สึกตัว" name="consciousness">
-                  <Segmented
+                  <Seg
                     block
                     options={segOptions(CONSCIOUSNESS_LEVELS, watched?.consciousness as string)}
                     style={segStyle(CONSCIOUSNESS_LEVELS, watched?.consciousness as string)}
@@ -1117,7 +1262,7 @@ function AdmitRecordInner({ an }: { an: string }) {
 
                 {/* เต็มแถวเพราะ "ขาดสารอาหาร" มีข้อความยาว จะตกหล่นถ้าอยู่ครึ่งแถว */}
                 <Form.Item label="Nutrition" name="nutrition_screening">
-                  <Segmented
+                  <Seg
                     block
                     options={segOptions(NUTRITION_LEVELS, watched?.nutrition_screening as string)}
                     style={segStyle(NUTRITION_LEVELS, watched?.nutrition_screening as string)}
@@ -1163,6 +1308,28 @@ function AdmitRecordInner({ an }: { an: string }) {
                     },
                   }}
                 >
+                  {lockedBody ? (
+                    /* กรอกที่ขั้นลงทะเบียนที่เดียว — แสดงให้เห็นค่าที่จะบันทึกลงแบบบันทึกนี้ */
+                    <Flex align="center" gap={16} wrap>
+                      {(() => {
+                        const w = body?.weight_kg ?? (watched?.weight != null ? Number(watched.weight) : null);
+                        const h = body?.height_cm ?? (watched?.height != null ? Number(watched.height) : null);
+                        const b = w && h ? Math.round((w / (h / 100) ** 2) * 10) / 10 : null;
+                        const info = b ? bmiLabel(b) : null;
+                        return (
+                          <>
+                            <Text>น้ำหนัก <Text strong>{w ?? '–'}</Text> กก.</Text>
+                            <Text>ส่วนสูง <Text strong>{h ?? '–'}</Text> ซม.</Text>
+                            <Text>
+                              BMI <Text strong style={{ color: BRAND }}>{b ?? '–'}</Text>
+                              {info && <Tag color={info.color} style={{ margin: '0 0 0 6px' }}>{info.text}</Tag>}
+                            </Text>
+                          </>
+                        );
+                      })()}
+                      <Text type="secondary" style={{ fontSize: 12 }}>แก้ได้ที่ขั้น &quot;ลงทะเบียนรับเข้า&quot;</Text>
+                    </Flex>
+                  ) : (
                   <Row gutter={8}>
                     <Col span={8}>
                       <Form.Item label="น้ำหนัก (kg)" name="weight" style={{ marginBottom: 0 }}>
@@ -1193,6 +1360,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                       </Form.Item>
                     </Col>
                   </Row>
+                  )}
                 </Card>
               </SectionCard>
             </Flex>
@@ -1201,11 +1369,11 @@ function AdmitRecordInner({ an }: { an: string }) {
           {/* ── ประวัติการเจ็บป่วยในอดีต ตามใบบันทึกการรวบรวมข้อมูลแรกรับ ──
               ทุกข้อเป็นคู่ "ไม่มี/มี" ช่องระบุจึงโผล่เฉพาะเมื่อตอบว่ามี */}
           <Col span={24}>
-            <SectionCard icon={<PiClipboardTextBold />} title="ประวัติการเจ็บป่วยในอดีต" accentColor="#b45309">
+            <SectionCard icon={<PiClipboardTextBold />} id={sectionDomId('history')} title="ประวัติการเจ็บป่วยในอดีต" accentColor="#b45309">
               <Row gutter={12}>
                 <Col xs={24} xl={8}>
                   <Form.Item label="ประวัติการแพ้ยา / อาหาร" name="allergy_status">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(PRESENCE_STATES, watched?.allergy_status as string)}
                       style={segStyle(PRESENCE_STATES, watched?.allergy_status as string)}
@@ -1219,7 +1387,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} xl={8}>
                   <Form.Item label="ประวัติการผ่าตัด" name="surgery_status">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(EVER_STATES, watched?.surgery_status as string)}
                       style={segStyle(EVER_STATES, watched?.surgery_status as string)}
@@ -1233,7 +1401,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} xl={8}>
                   <Form.Item label="ประวัติการติดยา / สารเสพติด" name="substance_status">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(PRESENCE_STATES, watched?.substance_status as string)}
                       style={segStyle(PRESENCE_STATES, watched?.substance_status as string)}
@@ -1247,7 +1415,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} xl={12}>
                   <Form.Item label="โรคประจำตัว" name="chronic_status">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(PRESENCE_STATES, watched?.chronic_status as string)}
                       style={segStyle(PRESENCE_STATES, watched?.chronic_status as string)}
@@ -1281,7 +1449,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} xl={12}>
                   <Form.Item label="ประวัติการรักษา" name="treatment_status">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(PRESENCE_STATES, watched?.treatment_status as string)}
                       style={segStyle(PRESENCE_STATES, watched?.treatment_status as string)}
@@ -1299,13 +1467,13 @@ function AdmitRecordInner({ an }: { an: string }) {
 
           {/* ── ข้อมูลทั่วไป / สถานภาพทางสังคม ตามใบบันทึกการรวบรวมข้อมูลแรกรับ ── */}
           <Col span={24}>
-            <SectionCard icon={<PiUsersFourBold />} title="ข้อมูลทั่วไป / สถานภาพทางสังคม" accentColor="#0e7490">
+            <SectionCard icon={<PiUsersFourBold />} id={sectionDomId('social')} title="ข้อมูลทั่วไป / สถานภาพทางสังคม" accentColor="#0e7490">
               {/* สถานภาพสมรส ศาสนา อาชีพ สิทธิการรักษา ไม่ได้อยู่ที่นี่
                   เพราะทะเบียนผู้ป่วยใน HIS เก็บไว้อยู่แล้ว การให้พิมพ์ซ้ำเสี่ยงได้ค่าที่ขัดกันเอง */}
               <Row gutter={12}>
                 <Col xs={24} xl={12}>
                   <Form.Item label="สถานภาพทางสังคม" name="social_role">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(SOCIAL_ROLES, watched?.social_role as string)}
                       style={segStyle(SOCIAL_ROLES, watched?.social_role as string)}
@@ -1325,7 +1493,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} sm={12} xl={6}>
                   <Form.Item label="ลักษณะครอบครัว — ที่อยู่อาศัย" name="family_housing">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(HOUSING_STATES, watched?.family_housing as string)}
                       style={segStyle(HOUSING_STATES, watched?.family_housing as string)}
@@ -1334,7 +1502,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} sm={12} xl={6}>
                   <Form.Item label="ลักษณะครอบครัว — ผู้ดูแล" name="caregiver_status">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(CAREGIVER_STATES, watched?.caregiver_status as string)}
                       style={segStyle(CAREGIVER_STATES, watched?.caregiver_status as string)}
@@ -1344,7 +1512,7 @@ function AdmitRecordInner({ an }: { an: string }) {
 
                 <Col xs={24} xl={8}>
                   <Form.Item label="ความพิการที่พบ" name="disability_status">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(PRESENCE_STATES, watched?.disability_status as string)}
                       style={segStyle(PRESENCE_STATES, watched?.disability_status as string)}
@@ -1361,7 +1529,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                     label="สภาพแวดล้อมที่มีผลต่อการเจ็บป่วยครั้งนี้"
                     name="environment_status"
                   >
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(PRESENCE_STATES, watched?.environment_status as string)}
                       style={segStyle(PRESENCE_STATES, watched?.environment_status as string)}
@@ -1375,7 +1543,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} xl={8}>
                   <Form.Item label="ปัญหาทางด้านเศรษฐกิจ" name="economic_status">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(PRESENCE_STATES, watched?.economic_status as string)}
                       style={segStyle(PRESENCE_STATES, watched?.economic_status as string)}
@@ -1413,7 +1581,7 @@ function AdmitRecordInner({ an }: { an: string }) {
           {/* ── เต็มความกว้าง: ช่องตัวเลือกเยอะ ต้องการพื้นที่แนวนอน ── */}
           <Col span={24}>
             {/* หัวข้อตามแบบฟอร์ม "สภาพร่างกายผู้ป่วยแรกรับ" — เต็มความกว้างเพราะแต่ละช่องมีตัวเลือกหลายข้อ */}
-            <SectionCard icon={<PiUserBold />} title="สภาพร่างกายแรกรับ" accentColor="#7c3aed">
+            <SectionCard icon={<PiUserBold />} id={sectionDomId('physical')} title="สภาพร่างกายแรกรับ" accentColor="#7c3aed">
               <Row gutter={12}>
                 <Col xs={24} sm={12} xl={5}>
                   <Form.Item label="ลักษณะทั่วไป" name="general_appearance">
@@ -1437,7 +1605,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} xl={14}>
                   <Form.Item label="การหายใจ" name="breathing">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(BREATHING_LEVELS, watched?.breathing as string)}
                       style={segStyle(BREATHING_LEVELS, watched?.breathing as string)}
@@ -1460,7 +1628,7 @@ function AdmitRecordInner({ an }: { an: string }) {
               <Row gutter={12}>
                 <Col xs={24} xl={16}>
                   <Form.Item label="การไหลเวียนโลหิต / สีผิว" name="circulation">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(CIRCULATION_LEVELS, watched?.circulation as string)}
                       style={segStyle(CIRCULATION_LEVELS, watched?.circulation as string)}
@@ -1469,7 +1637,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} sm={watched?.edema === 'present' ? 8 : 24} xl={8}>
                   <Form.Item label="อาการบวม" name="edema">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(EDEMA_STATES, watched?.edema as string)}
                       style={segStyle(EDEMA_STATES, watched?.edema as string)}
@@ -1506,14 +1674,14 @@ function AdmitRecordInner({ an }: { an: string }) {
           <Col span={24}>
             <SectionCard
               icon={<PiChatCircleTextBold />}
-              title="การติดต่อสื่อสาร / สภาพจิตใจแรกรับ"
+              id={sectionDomId('communication')} title="การติดต่อสื่อสาร / สภาพจิตใจแรกรับ"
               accentColor="#db2777"
             >
               {/* หู · ตา อยู่แถวเดียวกันได้เมื่อการ์ดเต็มความกว้าง */}
               <Row gutter={12}>
                 <Col xs={24} sm={14} xl={7}>
                   <Form.Item label="หู — การได้ยิน" name="hearing">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(HEARING_LEVELS, watched?.hearing as string)}
                       style={segStyle(HEARING_LEVELS, watched?.hearing as string)}
@@ -1522,7 +1690,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} sm={10} xl={5}>
                   <Form.Item label="อุปกรณ์ช่วยฟัง" name="hearing_aid">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(HEARING_AID_STATES, watched?.hearing_aid as string)}
                       style={segStyle(HEARING_AID_STATES, watched?.hearing_aid as string)}
@@ -1531,7 +1699,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} sm={14} xl={7}>
                   <Form.Item label="ตา — การมองเห็น" name="vision">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(VISION_LEVELS, watched?.vision as string)}
                       style={segStyle(VISION_LEVELS, watched?.vision as string)}
@@ -1540,7 +1708,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Col>
                 <Col xs={24} sm={10} xl={5}>
                   <Form.Item label="แว่นตา" name="eyeglasses">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(EYEGLASSES_STATES, watched?.eyeglasses as string)}
                       style={segStyle(EYEGLASSES_STATES, watched?.eyeglasses as string)}
@@ -1552,7 +1720,7 @@ function AdmitRecordInner({ an }: { an: string }) {
               <Row gutter={12}>
                 <Col xs={24} xl={watched?.speech === 'other' ? 8 : 12}>
                   <Form.Item label="การพูด" name="speech">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(SPEECH_LEVELS, watched?.speech as string)}
                       style={segStyle(SPEECH_LEVELS, watched?.speech as string)}
@@ -1568,7 +1736,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 )}
                 <Col xs={24} xl={12}>
                   <Form.Item label="ความสามารถในการทำกิจวัตรประจำวัน (ADL)" name="adl_level">
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(ADL_LEVELS, watched?.adl_level as string)}
                       style={segStyle(ADL_LEVELS, watched?.adl_level as string)}
@@ -1587,7 +1755,7 @@ function AdmitRecordInner({ an }: { an: string }) {
               <Row gutter={12}>
                 <Col xs={24} xl={16}>
                   <Form.Item label="อารมณ์ที่แสดงออก" name="emotional_state" style={{ marginBottom: 0 }}>
-                    <Segmented
+                    <Seg
                       block
                       options={segOptions(EMOTIONAL_STATES, watched?.emotional_state as string)}
                       style={segStyle(EMOTIONAL_STATES, watched?.emotional_state as string)}
@@ -1619,7 +1787,7 @@ function AdmitRecordInner({ an }: { an: string }) {
           <Col span={24}>
             <SectionCard
               icon={<PiBabyBold />}
-              title="บันทึกข้อมูลแรกรับผู้คลอด"
+              id={sectionDomId('maternity')} title="บันทึกข้อมูลแรกรับผู้คลอด"
               accentColor="#e11d48"
               extra={
                 <Form.Item name="is_maternity" valuePropName="checked" noStyle>
@@ -1773,7 +1941,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                     </Col>
                     <Col xs={24} xl={12}>
                       <Form.Item label="ท่าของทารก (Presentation)" name="fetal_presentation">
-                        <Segmented
+                        <Seg
                           block
                           options={segOptions(PRESENTATION_LEVELS, watched?.fetal_presentation as string)}
                           style={segStyle(PRESENTATION_LEVELS, watched?.fetal_presentation as string)}
@@ -1834,7 +2002,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                     </Col>
                     <Col xs={24} xl={10}>
                       <Form.Item label="ความแรงการหดรัดตัว" name="uc_intensity">
-                        <Segmented
+                        <Seg
                           block
                           options={segOptions(UC_INTENSITY_LEVELS, watched?.uc_intensity as string)}
                           style={segStyle(UC_INTENSITY_LEVELS, watched?.uc_intensity as string)}
@@ -1867,7 +2035,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                     </Col>
                     <Col xs={24} sm={16} xl={8}>
                       <Form.Item label="ถุงน้ำคร่ำ (Membrane)" name="membrane_status">
-                        <Segmented
+                        <Seg
                           block
                           options={segOptions(MEMBRANE_STATES, watched?.membrane_status as string)}
                           style={segStyle(MEMBRANE_STATES, watched?.membrane_status as string)}
@@ -1886,7 +2054,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                       </Col>
                       <Col xs={24} xl={18}>
                         <Form.Item label="ลักษณะน้ำคร่ำ" name="amniotic_fluid">
-                          <Segmented
+                          <Seg
                             block
                             options={segOptions(AMNIOTIC_STATES, watched?.amniotic_fluid as string)}
                             style={segStyle(AMNIOTIC_STATES, watched?.amniotic_fluid as string)}
@@ -1916,7 +2084,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                     </Col>
                     <Col xs={24} sm={14} xl={7}>
                       <Form.Item label="จังหวะการเต้น" name="fhs_regularity">
-                        <Segmented
+                        <Seg
                           block
                           options={segOptions(FHS_REGULARITY, watched?.fhs_regularity as string)}
                           style={segStyle(FHS_REGULARITY, watched?.fhs_regularity as string)}
@@ -1970,13 +2138,13 @@ function AdmitRecordInner({ an }: { an: string }) {
           </Col>
 
           {/* ── แถวล่าง ── */}
-          <Col xs={24} xl={12}>
+          <Col {...halfCol}>
             <Flex vertical gap={16}>
-              <SectionCard icon={<PiShieldWarningBold />} title="ประเมินความเสี่ยง / อุปกรณ์ติดตัว" accentColor="#0891b2">
+              <SectionCard icon={<PiShieldWarningBold />} id={sectionDomId('risk')} title="ประเมินความเสี่ยง / อุปกรณ์ติดตัว" accentColor="#0891b2">
                 <Row gutter={12}>
                   <Col xs={24} sm={12}>
                     <Form.Item label="ความเสี่ยงพลัดตกหกล้ม" name="fall_risk_screen">
-                      <Segmented
+                      <Seg
                         block
                         options={segOptions(RISK_LEVELS, watched?.fall_risk_screen as string)}
                         style={segStyle(RISK_LEVELS, watched?.fall_risk_screen as string)}
@@ -1985,7 +2153,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                   </Col>
                   <Col xs={24} sm={12}>
                     <Form.Item label="ความเสี่ยงแผลกดทับ" name="pressure_sore_screen">
-                      <Segmented
+                      <Seg
                         block
                         options={segOptions(RISK_LEVELS, watched?.pressure_sore_screen as string)}
                         style={segStyle(RISK_LEVELS, watched?.pressure_sore_screen as string)}
@@ -2006,14 +2174,14 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Form.Item>
                 {/* แยกคนละบรรทัด เพราะ 4 ตัวเลือกของ "ดื่มสุรา" มีข้อความยาวจนตกหล่นเมื่ออยู่ครึ่งแถว */}
                 <Form.Item label="สูบบุหรี่" name="smoking">
-                  <Segmented
+                  <Seg
                     block
                     options={segOptions(SMOKING_LEVELS, watched?.smoking as string)}
                     style={segStyle(SMOKING_LEVELS, watched?.smoking as string)}
                   />
                 </Form.Item>
                 <Form.Item label="ดื่มสุรา" name="alcohol">
-                  <Segmented
+                  <Seg
                     block
                     options={segOptions(ALCOHOL_LEVELS, watched?.alcohol as string)}
                     style={segStyle(ALCOHOL_LEVELS, watched?.alcohol as string)}
@@ -2034,7 +2202,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                 </Form.Item>
               </SectionCard>
 
-              <SectionCard icon={<PiUsersFourBold />} title="ผู้ดูแล / ญาติ" accentColor="#f59e0b">
+              <SectionCard icon={<PiUsersFourBold />} id={sectionDomId('caregiver')} title="ผู้ดูแล / ญาติ" accentColor="#f59e0b">
                 <Row gutter={12}>
                   <Col span={8}>
                     <Form.Item label="ชื่อผู้ดูแล" name="caregiver_name">
@@ -2062,11 +2230,11 @@ function AdmitRecordInner({ an }: { an: string }) {
               </SectionCard>
             </Flex>
           </Col>
-          <Col xs={24} xl={12}>
+          <Col {...halfCol}>
             <Flex vertical gap={16}>
               <SectionCard
                 icon={<PiNotePencilBold />}
-                title="การวินิจฉัยและแผนการรักษา/พยาบาล"
+                id={sectionDomId('plan')} title="การวินิจฉัยและแผนการรักษา/พยาบาล"
                 accentColor="#6366f1"
               >
                 <Row gutter={12}>
@@ -2111,11 +2279,11 @@ function AdmitRecordInner({ an }: { an: string }) {
               </SectionCard>
 
               {/* หัวข้อบังคับตามเกณฑ์ตรวจประเมินคุณภาพการบันทึกทางการพยาบาล */}
-              <SectionCard icon={<PiSealCheckBold />} title="มาตรฐานการบันทึก (Audit)" accentColor="#0d9488">
+              <SectionCard icon={<PiSealCheckBold />} id={sectionDomId('audit')} title="มาตรฐานการบันทึก (Audit)" accentColor="#0d9488">
                 <Row gutter={12}>
                   <Col xs={24} sm={12}>
                     <Form.Item label="การระบุตัวผู้ป่วย / ป้ายข้อมือ" name="patient_identified">
-                      <Segmented
+                      <Seg
                         block
                         options={segOptions(DONE_STATES, watched?.patient_identified as string)}
                         style={segStyle(DONE_STATES, watched?.patient_identified as string)}
@@ -2124,7 +2292,7 @@ function AdmitRecordInner({ an }: { an: string }) {
                   </Col>
                   <Col xs={24} sm={12}>
                     <Form.Item label="แจ้งข้อมูล / ขอความยินยอม" name="informed_consent">
-                      <Segmented
+                      <Seg
                         block
                         options={segOptions(DONE_STATES, watched?.informed_consent as string)}
                         style={segStyle(DONE_STATES, watched?.informed_consent as string)}
@@ -2188,7 +2356,7 @@ function AdmitRecordInner({ an }: { an: string }) {
       )}
 
       {/* ── แถบบันทึกติดขอบล่าง กดได้จากทุกจุดโดยไม่ต้องเลื่อนลงสุด ── */}
-      {!loading && (
+      {!loading && !embedded && (
         <Affix offsetBottom={0}>
           <Card size="small" style={{ marginTop: 16, borderRadius: 0 }} styles={{ body: { padding: '10px 16px' } }}>
             <Flex align="center" justify="space-between" gap={12} wrap>
@@ -2233,7 +2401,7 @@ export default function AdmitRecord({ an }: { an: string }) {
     <div style={{ background: 'var(--app-bg)', minHeight: '100vh' }}>
       <Navbar />
       <div style={{ padding: 16, maxWidth: 1400, margin: '0 auto' }}>
-            <AdmitRecordInner an={an} />
+        <AdmitRecordForm an={an} />
       </div>
     </div>
   );

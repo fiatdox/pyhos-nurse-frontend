@@ -3,7 +3,7 @@ import {
     PiPillBold, PiPaperPlaneTiltBold, PiFirstAidKitBold, PiVirusBold, PiMoneyWavyBold,
     PiIdentificationBadgeBold, PiBuildingsBold, PiForkKnifeBold, PiTagBold, PiSlidersHorizontalBold,
     PiClockCounterClockwiseBold, PiChartBarBold, PiGearSixBold, PiHospitalBold, PiUsersThreeBold,
-    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold, PiFlaskBold, PiClipboardTextBold, PiBowlFoodBold, PiStethoscopeBold } from 'react-icons/pi';
+    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold, PiFlaskBold, PiClipboardTextBold, PiBowlFoodBold, PiStethoscopeBold, PiDropBold } from 'react-icons/pi';
 import { VscAccount, VscChecklist } from 'react-icons/vsc';
 import { GrUserAdd } from 'react-icons/gr';
 import { SiWikibooks } from 'react-icons/si';
@@ -129,10 +129,25 @@ export const MENU: MenuSection[] = [
         groups: ['nursing', 'nutrition', 'admin'],
         items: [
             { key: 'nutrition-care.naf', href: '/ipd/nutrition-assessment', label: 'ประเมินภาวะโภชนาการ (NAF-A)', icon: PiBowlFoodBold },
+            /* Dashboard ผลงาน/คุณภาพ (HA): ประเมิน NAF → B/C ต้องลงรหัส → มีรหัส E40–E46 ใน HIS ไหม → ตกหล่นกี่ % (อ่านอย่างเดียว) */
+            { key: 'nutrition-care.naf-icd', href: '/ipd/naf-icd', label: 'Dashboard ผลงานโภชนาการ (NAF · ICD-10)', icon: PiChartLineUpBold },
             /* รหัส E40–E46 จาก HIS + ผลคัดกรองแรกรับของพยาบาล */
             /* ให้คำปรึกษาโภชนาการผู้ป่วยนอก: เลือกวันที่ + HN → visit ใน HIS */
             { key: 'nutrition-care.opd', href: '/ipd/nutrition-opd', label: 'แบบบันทึก OPD โภชนาการ', icon: PiStethoscopeBold },
             { key: 'nutrition-care.malnutrition-report', href: '/ipd/malnutrition-report', label: 'รายงานการคัดกรองและประเมินโภชนาการ', icon: PiClipboardTextBold },
+        ],
+    },
+    {
+        /*
+          งานบริจาคโลหิต (กลุ่มงานเทคนิคการแพทย์): ลงจำนวนชุดของว่างผู้บริจาคที่ใช้แต่ละวัน
+          ยอดเข้าใบเบิกค่าอาหารตามสัญญาของงานโภชนาการ (จำนวนชุด × ราคาต่อชุด)
+        */
+        key: 'blood-bank',
+        heading: 'งานบริจาคโลหิต',
+        icon: PiDropBold,
+        groups: ['lab', 'admin'],
+        items: [
+            { key: 'blood-bank.snack', href: '/lab/blood-snack', label: 'เบิกค่าของว่างผู้บริจาคโลหิต', icon: PiDropBold },
         ],
     },
     {

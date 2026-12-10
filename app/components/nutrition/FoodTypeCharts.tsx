@@ -17,6 +17,7 @@ export const CLASS_COLOR: Record<string, string> = {
     'สามัญ': '#12b886',
     'พิเศษ': '#4c6ef5',
     'VIP': '#f59f00',
+    'สายยาง': '#7950f2',
     'งดอาหาร (NPO)': '#adb5bd',
     'ไม่ระบุประเภท': '#ced4da',
 };

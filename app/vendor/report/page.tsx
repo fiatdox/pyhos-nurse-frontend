@@ -2,18 +2,25 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
+import dynamic from 'next/dynamic';
 import dayjs from 'dayjs';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import {
-    Button, Card, DatePicker, Table, Tag, Typography, Alert, Empty, Segmented, Tooltip, Tabs,
+    Button, Card, DatePicker, Table, Tag, Typography, Alert, Empty, Segmented, Tabs,
 } from 'antd';
-import { tableLoading } from '@/app/components/Skeletons';
-import type { ColumnsType } from 'antd/es/table';
 import * as XLSX from 'xlsx';
-import { PiFileXlsBold, PiReceiptBold, PiClockCountdownBold, PiWarningBold } from 'react-icons/pi';
+import { PiFileXlsBold, PiPrinterBold, PiReceiptBold, PiClockCountdownBold, PiWarningBold } from 'react-icons/pi';
 import { formatMoney } from '../../lib/money';
 import { vendorHeaders, getVendorProfile, type VendorProfile } from '../../lib/vendorAuth';
+import {
+    ContractBillTable, DailyBillTable, MonthlyBillTable, WardMealsTable, BILLING_RULE, BILLING_EXAMPLE, TYPE_TAG,
+    contractSheetRows, dailySheetRows, monthlySheetRows, wardSheetRows,
+    SnackBillTable, snackSheetRows,
+    type BillContractRow, type DayBill, type MonthBill, type WardMealRow, type SnackBundle,
+} from '../../components/nutrition/FoodBillingTables';
+
+const WardPDFModal = dynamic(() => import('../../components/nutrition/WardPDFModal'), { ssr: false });
 
 dayjs.extend(buddhistEra);
 dayjs.locale('th');
@@ -21,26 +28,7 @@ dayjs.locale('th');
 const { Text } = Typography;
 const { RangePicker } = DatePicker;
 
-interface SummaryRow {
-    food_type_id: number;
-    food_type_name: string;
-    contract_note: string | null;
-    effective_from: string | null;
-    effective_to: string | null;
-    first_date: string;
-    last_date: string;
-    meals: number;
-    pending_meals: number;
-    price_per_day: number | null;
-    meals_per_day: number | null;
-    price_per_meal: number | null;
-    full_days: number;
-    remainder_meals: number;
-    day_amount: number | null;
-    remainder_amount: number | null;
-    amount: number | null;
-    has_price: boolean;
-}
+type SummaryRow = BillContractRow;
 
 interface DailyRow {
     order_date: string;
@@ -90,7 +78,15 @@ export default function VendorReportPage() {
     const [rows, setRows] = useState<SummaryRow[]>([]);
     const [daily, setDaily] = useState<DailyRow[]>([]);
     const [contracts, setContracts] = useState<Contract[]>([]);
-    const [totals, setTotals] = useState({ amount: 0, meals: 0, pending: 0, unpriced: 0 });
+    const [days, setDays] = useState<DayBill[]>([]);
+    const [months, setMonths] = useState<MonthBill[]>([]);
+    const [wards, setWards] = useState<WardMealRow[]>([]);
+    const [printingWard, setPrintingWard] = useState(false);
+    /** ค่าของว่างผู้บริจาคโลหิต (ถ้าบริษัทผูกประเภทนี้ไว้) */
+    const [snacks, setSnacks] = useState<SnackBundle | null>(null);
+    /** ช่วงสัญญารวมของบริษัท — เลือกวันที่ได้แค่ในช่วงนี้ (server ตัดวันนอกสัญญาทิ้งอยู่แล้ว) */
+    const [window_, setWindow] = useState<{ date_from: string; date_to: string | null } | null>(null);
+    const [totals, setTotals] = useState({ amount: 0, meals: 0, pending: 0, unpriced: 0, full_days: 0, remainder: 0 });
     const [loading, setLoading] = useState(false);
     const [searched, setSearched] = useState(false);
     const [view, setView] = useState('สรุป');
@@ -112,11 +108,18 @@ export default function VendorReportPage() {
             ]);
 
             setRows(sum.data?.data?.rows ?? []);
+            setDays(sum.data?.data?.days ?? []);
+            setMonths(sum.data?.data?.months ?? []);
+            setWards(sum.data?.data?.wards ?? []);
+            setSnacks(sum.data?.data?.snacks ?? null);
+            setWindow(sum.data?.data?.contract_window ?? null);
             setTotals({
                 amount: sum.data?.data?.total_amount ?? 0,
                 meals: sum.data?.data?.total_meals ?? 0,
                 pending: sum.data?.data?.pending_meals ?? 0,
                 unpriced: sum.data?.data?.unpriced_meals ?? 0,
+                full_days: sum.data?.data?.full_days ?? 0,
+                remainder: sum.data?.data?.remainder_meals ?? 0,
             });
             setDaily(day.data?.data?.rows ?? []);
             setContracts(ct.data?.data ?? []);
@@ -146,192 +149,108 @@ export default function VendorReportPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    /** วันที่ที่มีข้อมูล ใช้ทำคอลัมน์ของตารางรายวัน */
-    const dailyPivot = useMemo(() => {
-        const dates = [...new Set(daily.map(d => d.order_date))].sort();
-        const types = [...new Map(daily.map(d => [d.food_type_id, d.food_type_name])).entries()]
-            .sort((a, b) => a[0] - b[0]);
+    /** รายมื้อ: แถว = วัน × มื้อ (เช้า/กลางวัน/เย็น) · คอลัมน์ = ประเภทอาหาร */
+    const mealPivot = useMemo(() => {
+        const types = [...new Map(daily.map(d => [d.food_type_id, d.food_type_name])).entries()].sort((a, b) => a[0] - b[0]);
         const byKey = new Map<string, { meals: number; pending: number }>();
+        const rowsKey = new Map<string, { date: string; meal: number; meal_name: string }>();
         for (const d of daily) {
-            const k = `${d.order_date}|${d.food_type_id}`;
+            rowsKey.set(`${d.order_date}|${d.meal}`, { date: d.order_date, meal: d.meal, meal_name: d.meal_name });
+            const k = `${d.order_date}|${d.meal}|${d.food_type_id}`;
             const cur = byKey.get(k) ?? { meals: 0, pending: 0 };
             cur.meals += d.meals;
             cur.pending += d.pending_meals;
             byKey.set(k, cur);
         }
+        const list = [...rowsKey.values()].sort((a, b) => a.date.localeCompare(b.date) || a.meal - b.meal);
+        const firstOfDate = new Map<string, number>();
+        const countOfDate = new Map<string, number>();
+        list.forEach((r, i) => { if (!firstOfDate.has(r.date)) firstOfDate.set(r.date, i); countOfDate.set(r.date, (countOfDate.get(r.date) ?? 0) + 1); });
         return {
             types,
-            data: dates.map(date => {
-                const cells = types.map(([id]) => byKey.get(`${date}|${id}`) ?? { meals: 0, pending: 0 });
+            data: list.map((r, i) => {
+                const cells = types.map(([id]) => byKey.get(`${r.date}|${r.meal}|${id}`) ?? { meals: 0, pending: 0 });
                 return {
-                    key: date,
-                    date,
-                    cells,
-                    total: cells.reduce((s, c) => s + c.meals, 0),
-                    totalPending: cells.reduce((s, c) => s + c.pending, 0),
+                    ...r, key: `${r.date}|${r.meal}`,
+                    span: firstOfDate.get(r.date) === i ? countOfDate.get(r.date) ?? 1 : 0,
+                    cells, total: cells.reduce((s, c) => s + c.meals, 0), totalPending: cells.reduce((s, c) => s + c.pending, 0),
                 };
             }),
         };
     }, [daily]);
 
-    const summaryColumns: ColumnsType<SummaryRow> = [
-        {
-            title: 'ประเภทอาหาร', dataIndex: 'food_type_name', key: 'type', width: 170, fixed: 'left',
-            render: (v: string, r) => (
-                <div className="leading-tight">
-                    <span className="font-semibold">{v}</span>
-                    {r.contract_note && <div className="text-[11px] text-gray-400">{r.contract_note}</div>}
-                </div>
-            ),
-        },
-        {
-            title: 'ช่วงสัญญา', key: 'period', width: 190,
-            render: (_, r) => r.has_price
-                ? <span className="text-xs">{thDate(r.effective_from)} – {r.effective_to ? thDate(r.effective_to) : 'ไม่กำหนด'}</span>
-                : <Tag color="red">ยังไม่ตั้งราคา</Tag>,
-        },
-        {
-            title: 'มื้อที่รับแล้ว', dataIndex: 'meals', key: 'meals', width: 110, align: 'right',
-            render: (v: number, r) => (
-                <div className="leading-tight">
-                    <div className="font-semibold">{v.toLocaleString('th-TH')}</div>
-                    {r.pending_meals > 0 && (
-                        <Tooltip title="โรงพยาบาลยังไม่ได้กดรับ จึงยังไม่เข้ายอดเงิน">
-                            <div className="text-xs text-orange-500">รอรับ {r.pending_meals.toLocaleString('th-TH')}</div>
-                        </Tooltip>
-                    )}
-                </div>
-            ),
-        },
-        {
-            title: 'วันเต็ม × ราคา/วัน', key: 'full', width: 180, align: 'right',
-            render: (_, r) => !r.has_price ? <span className="text-gray-300">-</span> : (
-                <span className="text-xs">
-                    {r.full_days.toLocaleString('th-TH')} × {formatMoney(r.price_per_day)}
-                    {' = '}<span className="font-semibold text-sm">{formatMoney(r.day_amount)}</span>
-                </span>
-            ),
-        },
-        {
-            title: 'เศษมื้อ × ราคา/มื้อ', key: 'remainder', width: 180, align: 'right',
-            render: (_, r) => !r.has_price || r.remainder_meals === 0 ? <span className="text-gray-300">-</span> : (
-                <span className="text-xs">
-                    {r.remainder_meals} × {formatMoney(r.price_per_meal)}
-                    {' = '}<span className="font-semibold text-sm">{formatMoney(r.remainder_amount)}</span>
-                </span>
-            ),
-        },
-        {
-            title: 'รวมเป็นเงิน', dataIndex: 'amount', key: 'amount', width: 140, align: 'right',
-            render: (v: number | null) => v === null
-                ? <span className="text-gray-300">-</span>
-                : <span className="text-base font-bold text-[#006b5f] dark:text-teal-300">{formatMoney(v)}</span>,
-        },
-    ];
-
     const exportExcel = () => {
-        const head = ['ประเภทอาหาร', 'ช่วงสัญญา', 'อ้างอิงสัญญา', 'มื้อที่รับแล้ว', 'รอรับ',
-            'วันเต็ม', 'ราคา/วัน', 'เป็นเงิน (วันเต็ม)', 'เศษมื้อ', 'ราคา/มื้อ', 'เป็นเงิน (เศษมื้อ)', 'รวมเป็นเงิน'];
-        const pad = (n: number) => Array(head.length - n).fill('');
-
-        const sheet = [
-            [`ยอดค่าอาหาร — ${profile?.vendor_name ?? ''}`, ...pad(1)],
-            [`ช่วงวันที่ ${range[0].format('DD/MM/BBBB')} - ${range[1].format('DD/MM/BBBB')}`, ...pad(1)],
-            ['เกณฑ์: นับเฉพาะมื้อที่งานโภชนาการของโรงพยาบาลกดรับแล้ว · ครบ 3 มื้อ = 1 วันเต็ม · เศษมื้อคิดตามสัดส่วน', ...pad(1)],
-            [`ออกรายงานเมื่อ ${dayjs().format('DD/MM/BBBB HH:mm')} น.`, ...pad(1)],
+        const header = (title: string) => [
+            [`${title} — ${profile?.vendor_name ?? ''}`],
+            [`ช่วงวันที่ ${range[0].format('DD/MM/BBBB')} - ${range[1].format('DD/MM/BBBB')} (นับเฉพาะวันที่อยู่ในสัญญาของบริษัท)`],
+            [`เกณฑ์: นับเฉพาะมื้อที่งานโภชนาการของโรงพยาบาลกดรับแล้ว · ${BILLING_RULE}`],
+            [`ออกรายงานเมื่อ ${dayjs().format('DD/MM/BBBB HH:mm')} น.`],
             [],
-            head,
-            ...rows.map(r => [
-                r.food_type_name,
-                r.has_price ? `${thDate(r.effective_from)} - ${r.effective_to ? thDate(r.effective_to) : 'ไม่กำหนด'}` : 'ยังไม่ตั้งราคา',
-                r.contract_note ?? '',
-                r.meals, r.pending_meals, r.full_days,
-                r.price_per_day ?? '', r.day_amount ?? '',
-                r.remainder_meals, r.price_per_meal ?? '', r.remainder_amount ?? '',
-                r.amount ?? '',
-            ]),
-            [],
-            ['รวมทั้งสิ้น', '', '', totals.meals, totals.pending, '', '', '', '', '', '', totals.amount],
         ];
-
-        const ws = XLSX.utils.aoa_to_sheet(sheet);
-        ws['!cols'] = [{ wch: 18 }, { wch: 24 }, { wch: 20 }, { wch: 13 }, { wch: 9 }, { wch: 9 },
-            { wch: 11 }, { wch: 17 }, { wch: 9 }, { wch: 11 }, { wch: 17 }, { wch: 15 }];
-
+        const sheet = (aoa: (string | number)[][], widths: number[]) => {
+            const ws = XLSX.utils.aoa_to_sheet(aoa);
+            ws['!cols'] = widths.map(wch => ({ wch }));
+            return ws;
+        };
         const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, 'ยอดค่าอาหาร');
+        XLSX.utils.book_append_sheet(wb, sheet([
+            ...header('ยอดค่าอาหาร'), ...contractSheetRows(rows), [],
+            ['รวมทั้งสิ้น', '', '', totals.meals, totals.pending, totals.full_days, '', '', totals.remainder, '', '', totals.amount],
+        ], [18, 24, 20, 13, 9, 9, 11, 17, 9, 11, 17, 15]), 'ยอดค่าอาหาร');
+        XLSX.utils.book_append_sheet(wb, sheet([...header('สรุปรวมรายวัน'), ...dailySheetRows(days)], [14]), 'รายวัน');
+        XLSX.utils.book_append_sheet(wb, sheet([...header('สรุปรายเดือน'), ...monthlySheetRows(months)], [18]), 'รายเดือน');
+        XLSX.utils.book_append_sheet(wb, sheet([...header('สรุปตามตึก (จำนวนมื้อ)'), ...wardSheetRows(wards)], [26]), 'ตามตึก');
+        if ((snacks?.by_contract.length ?? 0) > 0) {
+            XLSX.utils.book_append_sheet(wb, sheet([...header('ค่าของว่างผู้บริจาคโลหิต (จำนวนชุด × ราคาต่อชุด)'), ...snackSheetRows(snacks)], [24, 24, 20, 12, 12, 14]), 'ของว่างบริจาคโลหิต');
+        }
+        XLSX.utils.book_append_sheet(wb, sheet([
+            ...header('จำนวนมื้อรายมื้อ'),
+            ['วันที่', 'มื้อ', ...mealPivot.types.map(([, n]) => n), 'รวม', 'รอรับ'],
+            ...mealPivot.data.map(r => [thDate(r.date), r.meal_name, ...r.cells.map(c => c.meals), r.total, r.totalPending]),
+        ], [14, 10]), 'รายมื้อ');
         XLSX.writeFile(wb, `ยอดค่าอาหาร_${range[0].format('YYYY-MM-DD')}_ถึง_${range[1].format('YYYY-MM-DD')}.xlsx`);
     };
 
     const summaryTable = (
-        <Table
-            rowKey={r => `${r.food_type_id}-${r.effective_from ?? 'none'}`}
-            columns={summaryColumns}
-            dataSource={rows}
-            {...tableLoading(loading, rows, (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description={searched ? 'ช่วงที่เลือกไม่มีรายการอาหาร' : 'เลือกช่วงวันที่แล้วกดดูรายงาน'} />
-            ))}
-            size="small"
-            bordered
-            pagination={false}
-            scroll={{ x: 'max-content' }}
-            summary={() => rows.length === 0 ? null : (
-                <Table.Summary fixed>
-                    <Table.Summary.Row className="bg-teal-50 dark:bg-[#113536]">
-                        <Table.Summary.Cell index={0} colSpan={2}>
-                            <span className="font-bold">รวมทั้งสิ้น</span>
-                        </Table.Summary.Cell>
-                        <Table.Summary.Cell index={2} align="right">
-                            <div className="leading-tight">
-                                <div className="font-bold">{totals.meals.toLocaleString('th-TH')}</div>
-                                {totals.pending > 0 && (
-                                    <div className="text-xs text-orange-500">รอรับ {totals.pending.toLocaleString('th-TH')}</div>
-                                )}
-                            </div>
-                        </Table.Summary.Cell>
-                        <Table.Summary.Cell index={3} colSpan={2} />
-                        <Table.Summary.Cell index={5} align="right">
-                            <span className="text-lg font-bold text-[#006b5f] dark:text-teal-300">{formatMoney(totals.amount)}</span>
-                        </Table.Summary.Cell>
-                    </Table.Summary.Row>
-                </Table.Summary>
-            )}
-        />
+        <ContractBillTable rows={rows} loading={loading} total={{ meals: totals.meals, pending_meals: totals.pending, amount: totals.amount }}
+            emptyText={searched ? 'ช่วงที่เลือกไม่มีรายการอาหารในช่วงสัญญา' : 'เลือกช่วงวันที่แล้วกดดูรายงาน'} />
     );
 
-    const dailyTable = (
+    const cellCls = 'border border-gray-200 dark:border-gray-700 px-3 py-1.5';
+    const mealTable = (
         <div>
             <div className="overflow-x-auto">
                 <table className="w-full text-sm border-collapse">
                     <thead>
                         <tr className="bg-slate-100 dark:bg-[#262626] text-xs">
-                            <th className="border border-gray-200 dark:border-gray-700 px-3 py-2 text-left">วันที่</th>
-                            {dailyPivot.types.map(([id, name]) => (
-                                <th key={id} className="border border-gray-200 dark:border-gray-700 px-3 py-2 text-right">{name}</th>
+                            <th className={`${cellCls} text-left`}>วันที่</th>
+                            <th className={`${cellCls} text-left`}>มื้อ</th>
+                            {mealPivot.types.map(([id, name]) => (
+                                <th key={id} className={`${cellCls} text-right`}><Tag color={TYPE_TAG[name] ?? 'default'} className="m-0!">{name}</Tag></th>
                             ))}
-                            <th className="border border-gray-200 dark:border-gray-700 px-3 py-2 text-right">รวม</th>
+                            <th className={`${cellCls} text-right`}>รวม</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {dailyPivot.data.map(row => (
+                        {mealPivot.data.map(row => (
                             <tr key={row.key}>
-                                <td className="border border-gray-200 dark:border-gray-700 px-3 py-1.5">{thDate(row.date)}</td>
+                                {row.span > 0 && <td rowSpan={row.span} className={`${cellCls} align-top whitespace-nowrap font-semibold`}>{thDate(row.date)}</td>}
+                                <td className={cellCls}>{row.meal_name}</td>
                                 {row.cells.map((c, i) => (
-                                    <td key={i} className="border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-right">
+                                    <td key={i} className={`${cellCls} text-right tabular-nums`}>
                                         {c.meals > 0 ? c.meals.toLocaleString('th-TH') : <span className="text-gray-300">0</span>}
                                         {c.pending > 0 && <span className="block text-[11px] text-orange-500">รอรับ {c.pending}</span>}
                                     </td>
                                 ))}
-                                <td className="border border-gray-200 dark:border-gray-700 px-3 py-1.5 text-right font-semibold">
+                                <td className={`${cellCls} text-right font-semibold tabular-nums`}>
                                     {row.total.toLocaleString('th-TH')}
                                     {row.totalPending > 0 && <span className="block text-[11px] font-normal text-orange-500">รอรับ {row.totalPending}</span>}
                                 </td>
                             </tr>
                         ))}
-                        {dailyPivot.data.length === 0 && (
+                        {mealPivot.data.length === 0 && (
                             <tr>
-                                <td colSpan={dailyPivot.types.length + 2} className="py-8">
+                                <td colSpan={mealPivot.types.length + 3} className="py-8">
                                     <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ไม่มีข้อมูลในช่วงที่เลือก" />
                                 </td>
                             </tr>
@@ -340,8 +259,7 @@ export default function VendorReportPage() {
                 </table>
             </div>
             <Text type="secondary" className="block mt-2 text-xs">
-                ตารางนี้เป็นจำนวนมื้อ ไม่มียอดเงินรายวัน เพราะเงินคิดแบบครบสามมื้อเป็นหนึ่งวันเต็ม
-                ถ้าคิดเงินแยกรายวันแล้วนำมาบวกกัน ผลรวมจะไม่ตรงกับยอดในหน้าสรุป
+                จำนวนมื้อแยกเช้า / กลางวัน / เย็น ของแต่ละวัน (มื้อที่รับแล้ว) — ยอดเงินของแต่ละวันดูที่แท็บ &quot;สรุปรวมรายวัน&quot;
             </Text>
         </div>
     );
@@ -390,11 +308,21 @@ export default function VendorReportPage() {
                         }}
                         format="DD/MM/BBBB"
                         allowClear={false}
+                        /* เลือกได้แค่ช่วงสัญญาของบริษัท — server ตัดวันนอกสัญญาทิ้งอีกชั้น */
+                        disabledDate={d => !!window_ && (d.isBefore(dayjs(window_.date_from), 'day') || (!!window_.date_to && d.isAfter(dayjs(window_.date_to), 'day')))}
                     />
                     <Button type="primary" onClick={() => fetchAll()} loading={loading}>ดูรายงาน</Button>
                     <Button icon={<PiFileXlsBold />} onClick={exportExcel} disabled={rows.length === 0}>
                         ส่งออก Excel
                     </Button>
+                    <Button icon={<PiPrinterBold />} onClick={() => setPrintingWard(true)} disabled={wards.length === 0}>
+                        พิมพ์รายงานตามตึก (PDF)
+                    </Button>
+                    <span className="text-xs text-gray-500">
+                        {window_
+                            ? <>ประมวลผลเฉพาะช่วงสัญญา {thDate(window_.date_from)} – {window_.date_to ? thDate(window_.date_to) : 'ไม่กำหนดวันสิ้นสุด'}</>
+                            : searched ? <span className="text-red-600">ยังไม่มีสัญญาของบริษัทในระบบ — ยังดูยอดเงินไม่ได้</span> : null}
+                    </span>
                 </div>
             </Card>
 
@@ -412,9 +340,14 @@ export default function VendorReportPage() {
                                 <span>ยอดที่คิดเงินได้ในรอบนี้</span>
                             </div>
                             <p className="m-0 mt-2 font-bold leading-none text-4xl">
-                                {formatMoney(totals.amount)}
+                                {formatMoney(Math.round((totals.amount + (snacks?.total.amount ?? 0)) * 100) / 100)}
                                 <span className="text-base font-normal ml-2">บาท</span>
                             </p>
+                            {(snacks?.total.amount ?? 0) > 0 && (
+                                <div className="text-white/80 text-xs mt-1">
+                                    ค่าอาหาร {formatMoney(totals.amount)} + ค่าของว่างผู้บริจาคโลหิต {formatMoney(snacks!.total.amount)} ({snacks!.total.quantity.toLocaleString('th-TH')} ชุด)
+                                </div>
+                            )}
                             <div className="text-white/70 text-xs mt-2 truncate">
                                 {profile?.vendor_name ?? ''} · {range[0].format('DD/MM/BBBB')} – {range[1].format('DD/MM/BBBB')}
                             </div>
@@ -442,9 +375,10 @@ export default function VendorReportPage() {
                     <div className="font-semibold text-sm mb-3">เกณฑ์การคิดเงิน</div>
                     <ol className="m-0 pl-4 text-xs text-gray-600 dark:text-gray-400 space-y-2 list-decimal">
                         <li>นับเฉพาะมื้อที่งานโภชนาการของโรงพยาบาล<span className="font-semibold">กดรับแล้ว</span></li>
-                        <li>ครบ <span className="font-semibold">3 มื้อ = 1 วันเต็ม</span> จ่ายเต็มราคาต่อวัน</li>
-                        <li>มื้อที่เหลือไม่ครบวัน คิดตามสัดส่วน (ราคาต่อวัน ÷ 3)</li>
-                        <li>ราคาใช้ตามสัญญาของบริษัท ช่วงที่คาบเกี่ยวสองสัญญาจะแยกบรรทัดคิดคนละราคา</li>
+                        <li>คิด<span className="font-semibold">รายวัน แยกประเภท</span> (รวมทุกหอ): มื้อที่รับแล้ว ÷ 3 = วันเต็ม จ่ายราคาต่อวันตามสัญญา</li>
+                        <li>เศษ 1–2 มื้อของวันนั้น คิดมื้อละ ราคาต่อวัน ÷ 3</li>
+                        <li>นับเฉพาะวันที่อยู่ในสัญญาของบริษัท · ยอดรายเดือน = ผลรวมยอดรายวัน</li>
+                        <li className="text-gray-500">{BILLING_EXAMPLE}</li>
                     </ol>
                 </div>
             </div>
@@ -485,7 +419,23 @@ export default function VendorReportPage() {
                             label: <span className="flex items-center gap-2">สรุปยอดเงิน{rows.length > 0 && <Tag className="m-0!">{rows.length}</Tag>}</span>,
                             children: summaryTable,
                         },
-                        { key: 'รายวัน', label: 'จำนวนมื้อรายวัน', children: dailyTable },
+                        { key: 'รายมื้อ', label: 'รายมื้อ', children: mealTable },
+                        { key: 'รายวัน', label: 'สรุปรวมรายวัน', children: <DailyBillTable days={days} loading={loading} /> },
+                        { key: 'รายเดือน', label: 'สรุปรายเดือน', children: <MonthlyBillTable months={months} loading={loading} /> },
+                        {
+                            key: 'ตามตึก', label: 'ตามตึก',
+                            children: <WardMealsTable rows={wards} loading={loading} note={(
+                                <Text type="secondary" className="block mt-2 text-xs">
+                                    จำนวนมื้อที่โรงพยาบาลรับแล้วของแต่ละตึก แยกประเภท (ตัวเลขสีส้ม = ยังรอรับ) เฉพาะวันที่อยู่ในสัญญา ·
+                                    ยอดเงินคิดรวมทุกตึกเป็นรายวัน จึงไม่แยกเงินรายตึก — ผลรวมมื้อทุกตึกเท่ากับยอดในแท็บสรุปยอดเงิน
+                                </Text>
+                            )} />,
+                        },
+                        ...((snacks?.by_contract.length ?? 0) > 0 ? [{
+                            key: 'ของว่าง',
+                            label: 'ค่าของว่างผู้บริจาคโลหิต',
+                            children: <SnackBillTable snacks={snacks} loading={loading} />,
+                        }] : []),
                         {
                             key: 'สัญญา',
                             label: <span className="flex items-center gap-2">สัญญาของบริษัท{contracts.length > 0 && <Tag className="m-0!">{contracts.length}</Tag>}</span>,
@@ -494,6 +444,9 @@ export default function VendorReportPage() {
                     ]}
                 />
             </Card>
+
+            <WardPDFModal open={printingWard} onClose={() => setPrintingWard(false)} rows={wards} range={range} contracts={rows} snacks={snacks?.by_contract ?? []}
+                issuer={profile?.vendor_name ?? ''} printedBy={profile?.display_name || '-'} />
         </>
     );
 }

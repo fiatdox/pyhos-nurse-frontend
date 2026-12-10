@@ -1,18 +1,17 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Table, Card, Select, Input, InputNumber, Button, Drawer, Tag, DatePicker, message, Form, Tabs, Dropdown, Tooltip, Segmented } from 'antd';
+import { Table, Card, Select, Input, Button, Drawer, Tag, DatePicker, message, Tabs, Dropdown, Tooltip } from 'antd';
 import { tableLoading } from '@/app/components/Skeletons';
 import axios from 'axios';
 import type { ColumnsType } from 'antd/es/table';
-import { VscSearch, VscRefresh, VscSave } from "react-icons/vsc";
+import { VscSearch, VscRefresh } from "react-icons/vsc";
 import {
   PiPrinterBold, PiHouseBold, PiFolderOpenBold, PiClipboardTextBold, PiHeartbeatBold,
   PiChartLineBold, PiNotePencilBold, PiListChecksBold, PiPillBold, PiStarBold, PiBookOpenBold, PiArrowsLeftRightBold,
   PiSignOutBold, PiPersonSimpleBold, PiShieldWarningBold, PiThermometerBold, PiScissorsBold, PiLinkBold, PiBrainBold,
   PiSmileyNervousBold, PiUsersThreeBold, PiUserPlusBold, PiBedBold, PiCalendarBlankBold, PiPencilSimpleBold,
   PiCaretDownBold, PiAmbulanceBold, PiClockBold, PiStethoscopeBold, PiCheckBold, PiVirusBold, PiCubeBold,
-  PiHospitalBold, PiScalesBold,
 } from 'react-icons/pi';
 import dayjs from 'dayjs';
 import SectionHead from '@/app/components/SectionHead';
@@ -22,7 +21,8 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { IoFastFoodOutline } from 'react-icons/io5';
 import { WARD_PRESETS } from './wardPresets';
-import { ChoiceButtons } from '../nursing-records/components/formKit';
+import AdmissionDrawer, { type AdmissionValues } from '../register/AdmissionDrawer';
+import AssessmentWorkspace from './AssessmentWorkspace';
 
 /* three.js หนัก ~600 KB และใช้ WebGL — โหลดเฉพาะตอนเปิดผัง 3D และฝั่งเบราว์เซอร์เท่านั้น */
 const WardMdr3D = dynamic(() => import('./WardMdr3D'), {
@@ -201,20 +201,7 @@ const DISCHARGE_TYPES = [
 const dischargeTypeIdMap: Record<string, number> = { discharge: 1, transfer: 2, refer: 3 };
 
 const SHIFT_NAME: Record<number, string> = { 1: 'ดึก', 2: 'เช้า', 3: 'บ่าย' };
-const SHIFT_COLOR: Record<number, string> = { 1: 'purple', 2: 'blue', 3: 'orange' };
 
-/** น้ำหนัก/ส่วนสูงของ AN (GET /patients/body-measure/:an?id=) — row = ค่าของแถวที่กำลังแก้ */
-interface BodyValue { weight_kg: number | null; height_cm: number | null; bmi: number | null }
-interface BodyMeasure {
-  register: (BodyValue & { source: string | null }) | null;
-  his: (BodyValue & { vstdate: string | null }) | null;
-  row?: (BodyValue & { source: string | null }) | null;
-}
-/** ที่มาของค่า ต้องตรงกับ BODY_SOURCES ฝั่ง backend */
-type BodySource = 'measured' | 'reported' | 'his' | 'carried';
-const BODY_SOURCE_SET: BodySource[] = ['measured', 'reported', 'his', 'carried'];
-const beYmd = (d: string | null | undefined) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${String(Number(d.slice(0, 4)) + 543).slice(-2)}` : '');
-const hasBody = (v: BodyValue | null | undefined) => !!v && (v.weight_kg !== null || v.height_cm !== null);
 const getShiftIdFromTime = (date: dayjs.Dayjs) => {
   const hour = date.hour();
   if (hour >= 8 && hour < 16) return 2; // เช้า
@@ -261,21 +248,15 @@ export default function PatientList() {
   const [dischargedDateRange, setDischargedDateRange] = useState<[dayjs.Dayjs, dayjs.Dayjs]>([dayjs().startOf('month'), dayjs()]);
 
   // ลิ้นชักแก้ไขผู้ป่วย
-  const [editForm] = Form.useForm();
+  /* ลิ้นชักแก้ไขการรับเข้า + แบบบันทึกการรับผู้ป่วยใหม่ — seq เปลี่ยนทุกครั้งที่เปิด ฟอร์มเริ่มใหม่หมด */
+  const [editDrawer, setEditDrawer] = useState<{ seq: number; patient: PatientRecord; initial: AdmissionValues } | null>(null);
   const [isEditDrawerOpen, setIsEditDrawerOpen] = useState(false);
-  const [editPatient, setEditPatient] = useState<PatientRecord | null>(null);
-  const [editSubmitting, setEditSubmitting] = useState(false);
+  /* Workspace แบบประเมิน (แยกจากแรกรับ) — seq เปลี่ยนทุกครั้งที่เปิด เริ่มที่แบบที่เลือกจากเมนู */
+  const [assess, setAssess] = useState<{ seq: number; patient: PatientRecord; key: string } | null>(null);
+  const [isAssessOpen, setIsAssessOpen] = useState(false);
   const [admissionTypes, setAdmissionTypes] = useState<AdmissionType[]>([]);
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
-  const editAdmissionTypeIdValue = Form.useWatch('admissionTypeId', editForm);
-  const editShiftId = Form.useWatch('shiftTypeId', editForm);
-  const editWardValue = Form.useWatch('wardId', editForm);
-  const editWeight = Form.useWatch('weight_kg', editForm) as number | null | undefined;
-  const editHeight = Form.useWatch('height_cm', editForm) as number | null | undefined;
-  const editBmi = editWeight && editHeight ? Math.round((editWeight / (editHeight / 100) ** 2) * 10) / 10 : null;
-  const [editBodySource, setEditBodySource] = useState<BodySource>('measured');
-  const [editBodyFound, setEditBodyFound] = useState<BodyMeasure | null>(null);
-  const [editBodyReady, setEditBodyReady] = useState(true);
+
 
   // ลิ้นชักจำหน่าย/ย้าย
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
@@ -429,102 +410,23 @@ export default function PatientList() {
 
   // --- ลิ้นชักแก้ไข ---
   const openEditDrawer = (record: PatientRecord) => {
-    setEditPatient(record);
-    editForm.resetFields();
     const admitDate = toCE(record.reg_datetime) ?? dayjs();
-    editForm.setFieldsValue({
-      wardId: record.ward || selectedWard,
-      admissionTypeId: record.admission_type_id ?? undefined,
-      referFromWardId: record.before_ward || undefined,
-      specialtyCode: record.spclty ?? undefined,
-      doctor_name: record.doctorName || record.incharge_doctor,
-      admitDate: admitDate,
-      shiftTypeId: record.admission_change_shift_type_id ?? getShiftIdFromTime(admitDate),
-      bed: bedOf(record),
-      birthDate: record.birth_date ? dayjs(record.birth_date) : undefined,
-    });
+    setEditDrawer(prev => ({
+      seq: (prev?.seq ?? 0) + 1,
+      patient: record,
+      initial: {
+        wardId: record.ward || selectedWard,
+        admissionTypeId: record.admission_type_id ?? undefined,
+        referFromWardId: record.before_ward || undefined,
+        specialtyCode: record.spclty != null ? String(record.spclty) : undefined,
+        doctor_name: record.doctorName || record.incharge_doctor,
+        admitDate,
+        shiftTypeId: record.admission_change_shift_type_id ?? getShiftIdFromTime(admitDate),
+        bed: bedOf(record),
+        birthDate: record.birth_date ? dayjs(record.birth_date) : undefined,
+      },
+    }));
     setIsEditDrawerOpen(true);
-    /*
-      น้ำหนัก/ส่วนสูง: ค่าที่ลงไว้ในแถวนี้ก่อน · ยังไม่มีก็เติมจากหอก่อนหน้า (รับย้าย) > ซักประวัติ HIS
-      ค่าที่เติมให้ยังไม่ถูกบันทึกจนกดบันทึก
-    */
-    setEditBodyFound(null);
-    setEditBodySource('measured');
-    setEditBodyReady(true);
-    const id = record.admission_list_id;
-    axios.get(`/api/v1/patients/body-measure/${encodeURIComponent(record.an)}`, { params: { id }, headers: authHeaders() })
-      .then(res => {
-        if (editForm.getFieldValue('__id') !== id) return;
-        const d: BodyMeasure | null = res.data?.data ?? null;
-        setEditBodyReady(res.data?.ready !== false);
-        setEditBodyFound(d);
-        if (editForm.getFieldValue('weight_kg') != null || editForm.getFieldValue('height_cm') != null) return;
-        const row = d?.row, reg = d?.register, his = d?.his;
-        const pick = hasBody(row) ? row : hasBody(reg) ? reg : hasBody(his) ? his : null;
-        if (!pick) return;
-        editForm.setFieldsValue({ weight_kg: pick.weight_kg, height_cm: pick.height_cm });
-        if (pick === row) {
-          const src = row?.source as BodySource;
-          setEditBodySource(BODY_SOURCE_SET.includes(src) ? src : 'measured');
-        } else setEditBodySource(pick === reg ? 'carried' : 'his');
-      })
-      .catch(() => setEditBodyFound(null));
-    editForm.setFieldsValue({ __id: id });
-  };
-
-  const closeEditDrawer = () => {
-    setIsEditDrawerOpen(false);
-    setEditPatient(null);
-  };
-
-  const handleAdmitDateChange = (date: dayjs.Dayjs | null) => {
-    if (date) editForm.setFieldsValue({ shiftTypeId: getShiftIdFromTime(date) });
-  };
-
-  const onEditFinish = async (values: {
-    admitDate?: dayjs.Dayjs; wardId: string; referFromWardId?: string; birthDate?: dayjs.Dayjs; specialtyCode?: string | number;
-    bed?: string; admissionTypeId?: number; shiftTypeId?: number; doctor_name?: string;
-    weight_kg?: number | null; height_cm?: number | null;
-  }) => {
-    if (!editPatient) return;
-
-    const regDatetime = values.admitDate
-      ? dayjs(values.admitDate).format('YYYY-MM-DD HH:mm:ss')
-      : dayjs().format('YYYY-MM-DD HH:mm:ss');
-
-    const payload = {
-      admission_list_id: editPatient.admission_list_id,
-      patient_name: nameOf(editPatient),
-      reg_datetime: regDatetime,
-      ward: String(values.wardId),
-      before_ward: values.referFromWardId != null ? String(values.referFromWardId) : null,
-      birth_date: values.birthDate ? dayjs(values.birthDate).format('YYYY-MM-DD') : null,
-      spclty: values.specialtyCode != null ? String(values.specialtyCode) : null,
-      bedno: values.bed != null ? String(values.bed) : null,
-      admission_type_id: values.admissionTypeId ?? null,
-      status: 1,
-      admission_change_shift_type_id: values.shiftTypeId ?? null,
-      incharge_doctor: values.doctor_name?.trim() || '',
-      /* ส่งเฉพาะเมื่อฐานข้อมูลพร้อม — ไม่พร้อม backend ก็ข้ามอยู่แล้ว แต่ไม่ส่งจะไม่ไปลบค่าเดิมโดยไม่ตั้งใจ */
-      ...(editBodyReady ? {
-        weight_kg: values.weight_kg ?? null,
-        height_cm: values.height_cm ?? null,
-        body_measure_source: values.weight_kg != null || values.height_cm != null ? editBodySource : null,
-      } : {}),
-    };
-
-    setEditSubmitting(true);
-    try {
-      await axios.put('/api/v1/patients/update-patient', payload, { headers: authHeaders() });
-      closeEditDrawer();
-      Swal.fire({ icon: 'success', title: 'สำเร็จ', text: 'แก้ไขข้อมูลสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
-      fetchPatients();
-    } catch (error: unknown) {
-      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
-      Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: 'เกิดข้อผิดพลาดในการบันทึกข้อมูล', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
-    } finally {
-      setEditSubmitting(false);
-    }
   };
 
   const handleCancelShift = () => {
@@ -653,7 +555,7 @@ export default function PatientList() {
           <Dropdown trigger={['click']} menu={{ items: RECORD_MENU, onClick: ({ key }) => openRecord(key, record.an), className: MENU_CLASS }}>
             <Button type="primary" icon={<PiClipboardTextBold />}>แบบบันทึก <PiCaretDownBold className="text-xs" /></Button>
           </Dropdown>
-          <Dropdown trigger={['click']} menu={{ items: ASSESS_MENU, onClick: ({ key }) => openRecord(key, record.an), className: MENU_CLASS }}>
+          <Dropdown trigger={['click']} menu={{ items: ASSESS_MENU, onClick: ({ key }) => { setAssess(prev => ({ seq: (prev?.seq ?? 0) + 1, patient: record, key })); setIsAssessOpen(true); }, className: MENU_CLASS }}>
             <Button className="border-orange-300! text-orange-700!" icon={<PiShieldWarningBold />}>แบบประเมิน <PiCaretDownBold className="text-xs" /></Button>
           </Dropdown>
           <Tooltip title="สรุปข้อมูลผู้ป่วย">
@@ -987,120 +889,45 @@ export default function PatientList() {
           )}
         </Drawer>
 
-        {/* ---------- ลิ้นชักแก้ไข ---------- */}
-        <Drawer
-          title={<span className="text-white font-bold text-lg">แก้ไขข้อมูลการรับเข้า</span>}
-          placement="right"
-          size="min(540px, 100vw)"
-          onClose={closeEditDrawer}
-          open={isEditDrawerOpen}
-          className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-close]:text-white"
-          footer={(
-            <div className="flex items-center justify-end gap-2">
-              <Button onClick={closeEditDrawer}>ยกเลิก</Button>
-              <Button type="primary" icon={<VscSave />} loading={editSubmitting} onClick={() => editForm.submit()} size="large">บันทึกข้อมูล</Button>
-            </div>
-          )}
-        >
-          {editPatient && <PatientBanner p={editPatient} wardName={currentWardName} />}
+        {/* ---------- Workspace แบบประเมิน ---------- */}
+        {assess && (
+          <AssessmentWorkspace
+            key={assess.seq}
+            open={isAssessOpen}
+            initialKey={assess.key}
+            patient={{
+              an: assess.patient.an,
+              hn: assess.patient.hn,
+              name: nameOf(assess.patient),
+              bed: bedOf(assess.patient),
+              wardName: currentWardName,
+              admit: admitOf(assess.patient),
+            }}
+            onClose={() => setIsAssessOpen(false)}
+          />
+        )}
 
-          <Form layout="vertical" form={editForm} onFinish={onEditFinish} className="[&_.ant-form-item]:mb-3!">
-            <Form.Item name="__id" hidden><Input /></Form.Item>
-            <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="การรับเข้า">
-              <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiHospitalBold />} title="การรับเข้า" />
-              <Form.Item label="ประเภทการรับเข้า" name="admissionTypeId" rules={[{ required: true, message: 'กรุณาเลือกประเภทการรับเข้า' }]}>
-                <ChoiceButtons<number> cols={2} onTone="border-teal-600 bg-teal-600 text-white"
-                  options={admissionTypes.map(t => ({
-                    value: t.admission_type_id, label: t.admission_type_name,
-                    badge: t.admission_type_id === 2 ? <PiArrowsLeftRightBold /> : <PiUserPlusBold />, badgeTone: 'bg-teal-100 text-teal-700',
-                  }))} />
-              </Form.Item>
-              <Form.Item label="รับเข้าตึก" name="wardId" rules={[{ required: true, message: 'กรุณาเลือกหอผู้ป่วย' }]}>
-                <Select placeholder="เลือกหอผู้ป่วย" showSearch optionFilterProp="children">
-                  {wards.map(w => <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>)}
-                </Select>
-              </Form.Item>
-              {editAdmissionTypeIdValue === 2 && (
-                <Form.Item label="รับย้ายจากหอผู้ป่วย" name="referFromWardId" rules={[{ required: true, message: 'กรุณาเลือกหอผู้ป่วยต้นทาง' }]}>
-                  <Select placeholder="เลือกหอผู้ป่วยต้นทาง" showSearch optionFilterProp="children">
-                    {wards.filter(w => w.his_code !== editWardValue).map(w => <Option key={w.his_code} value={w.his_code}>{w.ward_name}</Option>)}
-                  </Select>
-                </Form.Item>
-              )}
-            </section>
-
-            <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="วันเวลารับเข้า">
-              <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiClockBold />} title="วันเวลารับเข้า"
-                right={editShiftId ? <Tag color={SHIFT_COLOR[editShiftId]} className="m-0 font-bold">เวร{SHIFT_NAME[editShiftId]}</Tag> : undefined} />
-              <Form.Item name="admitDate" rules={[{ required: true, message: 'กรุณาระบุวันที่' }]} extra={<span className="text-xs">เวรตั้งให้ตามเวลาที่เลือก</span>}>
-                <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" placeholder="เลือกวันเวลา" onChange={handleAdmitDateChange} allowClear={false} aria-label="วันเวลารับเข้า" />
-              </Form.Item>
-              <Form.Item name="shiftTypeId" hidden rules={[{ required: true, message: 'กรุณาเลือกเวร' }]}><Input /></Form.Item>
-            </section>
-
-            <section className="rounded-xl border border-violet-200 bg-violet-50/50 p-3" aria-label="การรักษาและเตียง">
-              <SectionHead className="border-violet-200 bg-violet-100 text-violet-800" icon={<PiStethoscopeBold />} title="การรักษาและเตียง" />
-              <Form.Item label="แผนกการรักษา" name="specialtyCode" rules={[{ required: true, message: 'กรุณาเลือกแผนก' }]}>
-                <Select placeholder="เลือกแผนก" showSearch optionFilterProp="children">
-                  {specialties.map(s => <Option key={s.spclty} value={s.spclty}>{s.name}</Option>)}
-                </Select>
-              </Form.Item>
-              <Form.Item label="แพทย์เจ้าของไข้" name="doctor_name">
-                <Input placeholder="ระบุชื่อแพทย์" />
-              </Form.Item>
-              <div className="grid grid-cols-2 gap-3">
-                <Form.Item label="เตียง" name="bed" rules={[{ required: true, message: 'ระบุเตียง' }]} className="mb-0!">
-                  <Input placeholder="เลขเตียง" />
-                </Form.Item>
-                <Form.Item label="วันเกิด (จาก HIS)" name="birthDate" className="mb-0!">
-                  <DatePicker format="DD/MM/YYYY" className="w-full" placeholder="ไม่ระบุ" disabled />
-                </Form.Item>
-              </div>
-            </section>
-
-            {/* น้ำหนัก ส่วนสูง แรกรับ — งานโภชนาการใช้ต่อ (NAF, SPENT, BMI) */}
-            <section className="mt-3 rounded-xl border border-blue-200 bg-blue-50/50 p-3" aria-label="น้ำหนัก ส่วนสูง">
-              <SectionHead className="border-blue-200 bg-blue-100 text-blue-800" icon={<PiScalesBold />} title="น้ำหนัก ส่วนสูง"
-                right={<span className="text-xs font-normal text-blue-800">ใช้ต่อในงานโภชนาการ</span>} />
-              <div className="grid grid-cols-3 gap-3">
-                <Form.Item label="น้ำหนัก (กก.)" name="weight_kg" className="mb-0!">
-                  <InputNumber min={0.3} max={400} step={0.1} className="w-full!" placeholder="กก." disabled={!editBodyReady}
-                    onChange={() => setEditBodySource(s => (s === 'reported' ? s : 'measured'))} />
-                </Form.Item>
-                <Form.Item label="ส่วนสูง (ซม.)" name="height_cm" className="mb-0!">
-                  <InputNumber min={20} max={250} step={0.5} className="w-full!" placeholder="ซม." disabled={!editBodyReady}
-                    onChange={() => setEditBodySource(s => (s === 'reported' ? s : 'measured'))} />
-                </Form.Item>
-                <div>
-                  <div className="mb-2 text-sm">BMI</div>
-                  <div className="flex h-8 items-center rounded-md border border-gray-200 bg-white px-3 font-semibold tabular-nums">{editBmi ?? '–'}</div>
-                </div>
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                <span className="text-gray-600">ที่มา</span>
-                <Segmented<BodySource> size="small" value={editBodySource}
-                  onChange={setEditBodySource}
-                  options={[
-                    { value: 'measured', label: 'ชั่ง/วัดจริง' },
-                    { value: 'reported', label: 'ผู้ป่วย/ญาติบอก' },
-                    ...(editBodySource === 'his' ? [{ value: 'his' as const, label: 'จาก HIS' }] : []),
-                    ...(editBodySource === 'carried' ? [{ value: 'carried' as const, label: 'จากหอก่อนหน้า' }] : []),
-                  ]} aria-label="ที่มาของน้ำหนัก/ส่วนสูง" />
-              </div>
-              <div className="mt-1.5 text-[11px] text-gray-500">
-                {hasBody(editBodyFound?.row)
-                  ? <>บันทึกไว้แล้ว: {editBodyFound!.row!.weight_kg ?? '–'} กก. · {editBodyFound!.row!.height_cm ?? '–'} ซม. · </>
-                  : hasBody(editBodyFound?.register)
-                    ? <>รับเข้าหอก่อนหน้า: {editBodyFound!.register!.weight_kg ?? '–'} กก. · {editBodyFound!.register!.height_cm ?? '–'} ซม. · </>
-                    : null}
-                {hasBody(editBodyFound?.his)
-                  ? <>HIS (ซักประวัติ {beYmd(editBodyFound!.his!.vstdate)}): {editBodyFound!.his!.weight_kg ?? '–'} กก. · {editBodyFound!.his!.height_cm ?? '–'} ซม.</>
-                  : editBodyFound ? 'ไม่มีน้ำหนัก/ส่วนสูงใน HIS — ชั่ง/วัด แล้วกรอก' : 'กำลังดึงข้อมูล…'}
-                {!editBodyReady && <span className="ml-1 text-orange-600">· ฐานข้อมูลยังไม่พร้อมเก็บค่านี้</span>}
-              </div>
-            </section>
-          </Form>
-        </Drawer>
+        {/* ---------- ลิ้นชักแก้ไขการรับเข้า + แบบบันทึกการรับผู้ป่วยใหม่ ---------- */}
+        {editDrawer && (
+          <AdmissionDrawer
+            key={editDrawer.seq}
+            open={isEditDrawerOpen}
+            mode="edit"
+            patient={{
+              an: editDrawer.patient.an,
+              hn: editDrawer.patient.hn,
+              name: nameOf(editDrawer.patient),
+              sex: editDrawer.patient.gender ?? null,
+              admission_list_id: editDrawer.patient.admission_list_id,
+            }}
+            initial={editDrawer.initial}
+            wards={wards.map(w => ({ value: w.his_code, label: w.ward_name }))}
+            specialties={specialties.map(sp => ({ value: String(sp.spclty), label: sp.name }))}
+            admissionTypes={admissionTypes}
+            onClose={() => setIsEditDrawerOpen(false)}
+            onSaved={fetchPatients}
+          />
+        )}
       </div>
     </div>
   );
