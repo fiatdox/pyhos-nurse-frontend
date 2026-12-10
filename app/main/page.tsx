@@ -32,6 +32,8 @@ import { getUserProfile } from '../lib/auth';
 const SECTION_COLOR: Record<string, [light: string, dark: string]> = {
   base: ['#0891b2', '#22d3ee'],
   ipd: ['#006b5f', '#2dd4bf'],
+  /* งานเฉพาะกิจ — อำพัน แยกจากแดงของ IC และชมพูของงานบริจาคโลหิต */
+  special: ['#b45309', '#fbbf24'],
   pharmacy: ['#7c3aed', '#a78bfa'],
   ic: ['#dc2626', '#f87171'],
   /* เดิมส้ม #ea580c ใกล้แดงของ IC จนแยกหมวดไม่ออก — หมวดอาหารใช้เขียวมะนาว คัดกรอง/ประเมินใช้น้ำเงิน */

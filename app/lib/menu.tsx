@@ -3,7 +3,8 @@ import {
     PiPillBold, PiPaperPlaneTiltBold, PiFirstAidKitBold, PiVirusBold, PiMoneyWavyBold,
     PiIdentificationBadgeBold, PiBuildingsBold, PiForkKnifeBold, PiTagBold, PiSlidersHorizontalBold,
     PiClockCounterClockwiseBold, PiChartBarBold, PiGearSixBold, PiHospitalBold, PiUsersThreeBold,
-    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold, PiFlaskBold, PiClipboardTextBold, PiBowlFoodBold, PiStethoscopeBold, PiDropBold } from 'react-icons/pi';
+    PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold, PiFlaskBold, PiClipboardTextBold, PiBowlFoodBold, PiStethoscopeBold, PiDropBold,
+    PiHeartbeatBold, PiUserGearBold, PiLightningBold } from 'react-icons/pi';
 import { VscAccount, VscChecklist } from 'react-icons/vsc';
 import { GrUserAdd } from 'react-icons/gr';
 import { SiWikibooks } from 'react-icons/si';
@@ -41,6 +42,11 @@ export interface MenuItem {
     icon: IconType;
     /** กลุ่มที่เห็นโดยค่าเริ่มต้น ไม่ใส่ = ใช้ของหมวด */
     groups?: MenuGroup[];
+    /**
+      งานเฉพาะกิจที่ผู้ดูแลระบบมอบให้รายคน (เช่น 'nste_cm' = Case Manager NSTE-CARE)
+      คนที่ได้รับมอบเห็นเมนูนี้เสมอ แม้กลุ่มงานของตัวเองจะไม่อยู่ใน groups
+    */
+    tasks?: string[];
 }
 
 export interface MenuSection {
@@ -72,6 +78,20 @@ export const MENU: MenuSection[] = [
             { key: 'ipd.rx-order', href: '/ipd/rx-order', label: 'ส่งใบสั่งยาให้ห้องยา', icon: PiPaperPlaneTiltBold },
             { key: 'ipd.mar-dashboard', href: '/ipd/mar-dashboard', label: 'วิเคราะห์การให้ยา (MAR)', icon: PiChartBarBold },
             { key: 'ipd.records-dashboard', href: '/ipd/records-dashboard', label: 'วิเคราะห์บันทึกทางการพยาบาล', icon: PiChartLineUpBold },
+        ],
+    },
+    /*
+      งานเฉพาะกิจ — ระบบเฉพาะเรื่องที่ทำเป็นโครงการ (เริ่มจาก NSTE-CARE) ระบบใหม่ในลักษณะนี้เพิ่มในหมวดนี้
+      ผู้รับผิดชอบ (เช่น Case Manager) ตั้งรายคนที่หน้าตั้งค่าของแต่ละระบบ ไม่ผูกกับกลุ่มงาน
+    */
+    {
+        key: 'special',
+        heading: 'งานเฉพาะกิจ',
+        icon: PiLightningBold,
+        groups: ['nursing', 'admin'],
+        items: [
+            { key: 'special.nste', href: '/special/nste-care', label: 'NSTE-CARE ติดตามผู้ป่วยเจ็บหน้าอก', icon: PiHeartbeatBold, tasks: ['nste_cm'] },
+            { key: 'special.nste-cm', href: '/special/nste-care/case-managers', label: 'ตั้งค่า Case Manager (NSTE-CARE)', icon: PiUserGearBold, groups: ['admin'] },
         ],
     },
     {

@@ -33,6 +33,7 @@ interface AccessResponse {
     is_admin?: boolean;
     major_name?: string;
     overrides?: Record<string, boolean>;
+    tasks?: string[];
 }
 
 const authHeaders = (): Record<string, string> => {
@@ -62,6 +63,7 @@ export const useMenuAccess = (
     const [isAdmin, setIsAdmin] = useState(false);
     const [majorName, setMajorName] = useState('');
     const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+    const [tasks, setTasks] = useState<string[]>([]);
 
     useEffect(() => {
         let alive = true;
@@ -76,6 +78,7 @@ export const useMenuAccess = (
                 setIsAdmin(d.is_admin === true);
                 setMajorName(d.major_name ?? '');
                 setOverrides(d.overrides ?? {});
+                setTasks(d.tasks ?? []);
             } catch {
                 /* ถามไม่ได้ (เน็ตสะดุด เซิร์ฟเวอร์ restart) ใช้กลุ่มสำรองของหน้าจอนั้น ไม่เดาเอง */
                 if (alive) setGroups(fallbackGroups);
@@ -90,6 +93,11 @@ export const useMenuAccess = (
 
     const can = useCallback((key: string) => {
         if (key === MENU_ACCESS_ITEM.key) return isAdmin;
+        /* ผู้รับผิดชอบงานเฉพาะกิจเห็นเมนูของงานตัวเองเสมอ ข้อยกเว้นรายกลุ่มปิดไม่ได้ */
+        for (const section of MENU) {
+            const item = section.items.find(i => i.key === key);
+            if (item?.tasks?.some(t => tasks.includes(t))) return true;
+        }
         const override = overrides[key];
         if (override !== undefined) return override;
         for (const section of MENU) {
@@ -98,7 +106,7 @@ export const useMenuAccess = (
         }
         /* ไม่อยู่ในสารบัญ = เมนูพื้นฐาน ทุกคนเห็น */
         return true;
-    }, [overrides, groups, isAdmin]);
+    }, [overrides, groups, isAdmin, tasks]);
 
     const sections = useMemo(() => MENU
         .map(section => ({ section, items: section.items.filter(i => can(i.key)) }))
