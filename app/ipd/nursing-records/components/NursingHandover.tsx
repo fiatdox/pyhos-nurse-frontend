@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Card, Form, Input, Select, DatePicker, Button, Row, Col, Tag, Table, Popconfirm, Tabs } from 'antd';
+import { Alert, App, Card, Form, Input, DatePicker, Button, Row, Col, Tag, Table, Popconfirm, Segmented, Flex, Empty, Tooltip } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
 import type { ColumnsType } from 'antd/es/table';
 import axios from 'axios';
@@ -11,10 +11,86 @@ import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
 import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash, VscEdit } from 'react-icons/vsc';
-import { PiArrowsLeftRightBold, PiListBulletsBold, PiNotePencilBold } from 'react-icons/pi';
+import { PiArrowsLeftRightBold, PiListBulletsBold, PiCardsBold, PiClockCounterClockwiseBold, PiArrowRightBold, PiPlusBold, PiHeartbeatBold, PiCopyBold, PiUserBold } from 'react-icons/pi';
 
 const { TextArea } = Input;
-const { Option } = Select;
+
+const BRAND = '#006b5f';
+const SHIFTS = ['ดึก', 'เช้า', 'บ่าย'] as const;
+const SHIFT_HINT: Record<string, string> = { 'ดึก': '00–08', 'เช้า': '08–16', 'บ่าย': '16–24' };
+
+/** ส่งเวรมักทำช่วงท้ายเวร — เดาเวรส่ง/รับจากเวลา ผู้ใช้เปลี่ยนเองได้ */
+const shiftsAt = (d: dayjs.Dayjs) => {
+  const h = d.hour();
+  const from = h < 8 ? 'ดึก' : h < 16 ? 'เช้า' : 'บ่าย';
+  return { shift_from: from, shift_to: SHIFTS[(SHIFTS.indexOf(from) + 1) % 3] };
+};
+
+/* SBAR สี่ช่อง — สีเดียวกันทั้งฟอร์มและการ์ดประวัติ */
+const SBAR = [
+  { key: 'situation', letter: 'S', title: 'Situation', th: 'สถานการณ์ปัจจุบัน', color: '#dc2626', tag: 'red', required: true,
+    placeholder: 'ผู้ป่วยเป็นใคร วินิจฉัย สภาพปัจจุบัน V/S' },
+  { key: 'background', letter: 'B', title: 'Background', th: 'ประวัติ/ภูมิหลัง', color: '#ea580c', tag: 'orange', required: false,
+    placeholder: 'โรคประจำตัว แพ้ยา ยาที่ได้รับ ประวัติที่เกี่ยวข้อง' },
+  { key: 'assessment', letter: 'A', title: 'Assessment', th: 'การประเมิน', color: '#2563eb', tag: 'blue', required: false,
+    placeholder: 'ผลตรวจ แผล ปัญหาที่พบ การเปลี่ยนแปลง' },
+  { key: 'recommendation', letter: 'R', title: 'Recommendation', th: 'ข้อเสนอแนะ', color: '#16a34a', tag: 'green', required: false,
+    placeholder: '1. สิ่งที่ต้องทำต่อ\n2. สิ่งที่ต้องเฝ้าระวัง\n3. แผนการรักษา' },
+] as const;
+
+/*
+  ตัวช่วยป้อนข้อมูล — กดแล้วเติมลงช่อง (แบบเดียวกับบันทึกทางการพยาบาล)
+  … = ตำแหน่งที่ต้องกรอกตัวเลข/รายละเอียดเอง
+*/
+const PHRASES: Record<string, string[]> = {
+  situation: ['อาการคงที่', 'รู้สึกตัวดี ถามตอบรู้เรื่อง', 'มีไข้ T … °C', 'ปวดแผล pain score …/10', 'หายใจเหนื่อย on O2 …', 'ซึมลง'],
+  background: ['ไม่มีโรคประจำตัว', 'แพ้ยา …', 'ไม่มีประวัติแพ้ยา', 'Post-op day …', 'DM / HT'],
+  assessment: ['V/S อยู่ในเกณฑ์ปกติ', 'แผลแห้งดี ไม่มีซึม', 'I/O สมดุล', 'เสี่ยงพลัดตกหกล้ม', 'ยังมีไข้', 'อาการดีขึ้น'],
+  recommendation: ['ติดตาม V/S ทุก 4 ชม.', 'ประเมิน pain score ซ้ำ', 'ติดตามผล lab', 'ดูแลให้ได้รับยาตามแผนการรักษา', 'เฝ้าระวังพลัดตก', 'เตรียมจำหน่าย'],
+};
+const EXTRA_PHRASES: Record<string, string[]> = {
+  diet: ['NPO', 'อาหารธรรมดา', 'อาหารอ่อน', 'อาหารเหลว', 'อาหารทางสายยาง', 'อาหารเบาหวาน'],
+  activity: ['Bed rest', 'นั่งข้างเตียง', 'Ambulate', 'ช่วยพลิกตะแคงตัวทุก 2 ชม.'],
+  safety_concerns: ['เสี่ยงพลัดตก', 'ยกไม้กั้นเตียง', 'ผูกยึด', 'เสี่ยงแผลกดทับ'],
+};
+/** ส่งเวรรอบหน้ามักใช้ข้อมูลพื้นหลังเดิม — ช่องเหล่านี้คัดลอกจากเวรก่อนได้ (S/A/R เป็นของเวรนี้ ไม่คัดลอก) */
+const CARRY_FIELDS = ['background', 'iv_fluid_status', 'diet', 'activity', 'safety_concerns', 'pending_orders', 'family_issues'] as const;
+
+/** สัญญาณชีพล่าสุด (เฉพาะที่ใช้ในการส่งเวร) */
+interface LatestVital {
+  record_datetime: string;
+  vital_t?: string | number; vital_p?: number; vital_r?: number; vital_bp_s?: number; vital_bp_d?: number;
+  vital_o2sat?: number; pain_score?: number;
+}
+const vitalLine = (v: LatestVital) => {
+  const has = (x: unknown) => x !== undefined && x !== null && x !== '';
+  const parts = [
+    has(v.vital_t) && `T ${v.vital_t} °C`,
+    has(v.vital_p) && `P ${v.vital_p}/min`,
+    has(v.vital_r) && `R ${v.vital_r}/min`,
+    has(v.vital_bp_s) && `BP ${v.vital_bp_s}/${v.vital_bp_d ?? '-'} mmHg`,
+    has(v.vital_o2sat) && `SpO₂ ${v.vital_o2sat}%`,
+    has(v.pain_score) && `Pain ${v.pain_score}/10`,
+  ].filter(Boolean);
+  return `V/S ${dayjs(v.record_datetime).format('HH:mm')} น.: ${parts.join(', ')}`;
+};
+
+/** ชิปทางลัด — หน้าตาเดียวกับบันทึกทางการพยาบาล */
+const chip = (key: string, text: React.ReactNode, onClick: () => void, tone = 'border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50') => (
+  <button key={key} type="button" onClick={onClick}
+    className={`inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${tone}`}>
+    {text}
+  </button>
+);
+
+const EXTRA = [
+  { key: 'iv_fluid_status', label: 'IV Fluid', short: 'IV', placeholder: 'ชนิด rate เหลือ' },
+  { key: 'diet', label: 'อาหาร', short: 'อาหาร', placeholder: 'เช่น Soft diet' },
+  { key: 'activity', label: 'กิจกรรม', short: 'กิจกรรม', placeholder: 'เช่น Bed rest, Ambulate' },
+  { key: 'safety_concerns', label: 'ความปลอดภัย', short: 'ความปลอดภัย', placeholder: 'เช่น Fall Risk' },
+  { key: 'pending_orders', label: 'คำสั่งที่ค้างอยู่', short: 'คำสั่งค้าง', placeholder: 'เช่น lab ที่รอผล, order ใหม่' },
+  { key: 'family_issues', label: 'เรื่องญาติ/ครอบครัว', short: 'ญาติ', placeholder: 'เช่น ญาติจะมารับเวลา...' },
+] as const;
 
 interface PatientInfo {
   admission_list_id: number;
@@ -30,6 +106,10 @@ interface PatientInfo {
   regdate?: string;
   ward?: string;
   wardName?: string;
+  /** patient-by-an ส่งชื่อหอมาในชื่อนี้ */
+  ward_name?: string;
+  birthday?: string;
+  sex?: string;
 }
 
 interface HandoverRecord extends SignatureMeta {
@@ -53,6 +133,8 @@ interface HandoverRecord extends SignatureMeta {
   activity?: string;
   safety_concerns?: string;
   family_issues?: string;
+  ward_code?: string | null;
+  ward_name?: string | null;
 }
 
 
@@ -66,6 +148,8 @@ export default function NursingHandover({ an }: { an: string }) {
   const [records, setRecords] = useState<HandoverRecord[]>([]);
   const [editingRecord, setEditingRecord] = useState<HandoverRecord | null>(null);
   const [rightTab, setRightTab] = useState('cards');
+  const [latestVital, setLatestVital] = useState<LatestVital | null>(null);
+  const { message } = App.useApp();
 
   const getHeaders = useCallback(() => {
     const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
@@ -93,6 +177,14 @@ export default function NursingHandover({ an }: { an: string }) {
           const p = Array.isArray(patientRes.data.data) ? patientRes.data.data[0] : patientRes.data.data;
           setPatient(p);
         }
+        // สัญญาณชีพครั้งล่าสุด — กดเติมลงช่อง S ได้ ไม่ต้องพิมพ์ตัวเลขซ้ำ
+        try {
+          const vr = await axios.get(`/api/v1/nursing-records/vital/${an}`, { headers });
+          const rows: LatestVital[] = vr.data?.success ? (vr.data.data ?? []) : [];
+          setLatestVital([...rows].sort((a, b) => dayjs(b.record_datetime).valueOf() - dayjs(a.record_datetime).valueOf())[0] ?? null);
+        } catch {
+          setLatestVital(null);
+        }
         await fetchRecords();
       } catch (error) {
         console.error('Error fetching data:', error);
@@ -106,7 +198,7 @@ export default function NursingHandover({ an }: { an: string }) {
   const resetForm = () => {
     setEditingRecord(null);
     form.resetFields();
-    form.setFieldsValue({ handover_datetime: dayjs(), nurse_from: (getUserProfile()?.fullname || getUserProfile()?.name) || '' });
+    form.setFieldsValue({ handover_datetime: dayjs(), ...shiftsAt(dayjs()), nurse_from: (getUserProfile()?.fullname || getUserProfile()?.name) || '' });
   };
 
   const onFinish = async (values: any) => {
@@ -116,7 +208,8 @@ export default function NursingHandover({ an }: { an: string }) {
       const payload = {
         an, admission_list_id: patient?.admission_list_id,
         ward_code: patient?.ward || getUserProfile()?.ward_code || '',
-        ward_name: patient?.wardName || getUserProfile()?.ward_name || '',
+        /* ตึกที่ส่งเวร = ตึกที่ผู้ป่วยอยู่ ไม่ใช่ตึกในโปรไฟล์ผู้ใช้ (ผู้ใช้ข้ามไปช่วยตึกอื่นได้) */
+        ward_name: patient?.ward_name || patient?.wardName || getUserProfile()?.ward_name || '',
         staff_id: getUserProfile()?.staff_id || '',
         handover_datetime: values.handover_datetime ? dayjs(values.handover_datetime).format('YYYY-MM-DD HH:mm:ss') : dayjs().format('YYYY-MM-DD HH:mm:ss'),
         shift_from: values.shift_from, shift_to: values.shift_to,
@@ -148,7 +241,7 @@ export default function NursingHandover({ an }: { an: string }) {
   const handleEdit = (record: HandoverRecord) => {
     setEditingRecord(record);
     form.setFieldsValue({ ...record, handover_datetime: record.handover_datetime ? dayjs(record.handover_datetime) : dayjs() });
-    setRightTab('cards');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleDelete = async (id: number) => {
@@ -192,239 +285,269 @@ export default function NursingHandover({ an }: { an: string }) {
     },
   ];
 
+  /** เติมเป็นบรรทัดใหม่ท้ายช่อง (มีบรรทัดนี้แล้วไม่เติมซ้ำ) */
+  const appendLine = (field: string, text: string) => {
+    const cur = String(form.getFieldValue(field) ?? '');
+    if (cur.split('\n').some(l => l.trim() === text.trim())) return;
+    form.setFieldValue(field, cur.trim() ? `${cur.replace(/\s+$/, '')}\n${text}` : text);
+  };
+  /** ช่องบรรทัดเดียว — ต่อท้ายด้วยจุลภาค */
+  const appendInline = (field: string, text: string) => {
+    const cur = String(form.getFieldValue(field) ?? '').trim();
+    if (cur.split(',').some(x => x.trim() === text)) return;
+    form.setFieldValue(field, cur ? `${cur}, ${text}` : text);
+  };
+  const lastRecord = sortedRecords.find(r => r.id !== editingRecord?.id) ?? null;
+  const copyFromLast = () => {
+    if (!lastRecord) return;
+    const vals: Record<string, string> = {};
+    CARRY_FIELDS.forEach(k => { if (lastRecord[k]) vals[k] = String(lastRecord[k]); });
+    form.setFieldsValue(vals);
+    message.info(`ดึง B และข้อมูลเพิ่มเติมจากเวร${lastRecord.shift_from} ${dayjs(lastRecord.handover_datetime).format('DD/MM HH:mm')} แล้ว — ตรวจทานก่อนบันทึก`);
+  };
+  /** ข้อมูลผู้ป่วยขึ้นต้นช่อง S เช่น "ผู้ป่วยหญิง อายุ 66 ปี นอน รพ. วันที่ 3" */
+  const patientIntro = (() => {
+    const sex = patient?.sex === '1' ? 'ชาย' : patient?.sex === '2' ? 'หญิง' : '';
+    const age = patient?.birthday ? `อายุ ${dayjs().diff(dayjs(patient.birthday), 'year')} ปี` : '';
+    const reg = patient?.admitDateTimeIso || patient?.reg_datetime || patient?.regdate;
+    const day = reg ? `นอน รพ. วันที่ ${dayjs().startOf('day').diff(dayjs(reg).startOf('day'), 'day') + 1}` : '';
+    return [`ผู้ป่วย${sex}`, age, day].filter(Boolean).join(' ');
+  })();
+  /** ชื่อเพื่อนร่วมงานที่เคยส่ง/รับเวรกับผู้ป่วยรายนี้ — กดเลือกเป็นผู้รับได้ */
+  const me = (getUserProfile()?.fullname || getUserProfile()?.name) || '';
+  const colleagues = [...new Set(records.flatMap(r => [r.nurse_to, r.nurse_from]).filter((n): n is string => Boolean(n) && n !== me))].slice(0, 5);
+
   const patientName = patient?.ptname || patient?.name || patient?.patient_name || '-';
   const admitDate = patient?.admitDateTimeIso || patient?.reg_datetime || patient?.regdate;
-  const formattedAdmitDate = admitDate ? dayjs(admitDate).format('DD/MM/YYYY HH:mm') : '-';
+  const headerItems = [
+    { key: 'hn', label: 'HN', value: patient?.hn || '-' },
+    { key: 'an', label: 'AN', value: an },
+    { key: 'bed', label: 'เตียง', value: patient?.bed || patient?.bedno || '-' },
+    { key: 'ward', label: 'หอผู้ป่วย', value: patient?.wardName || (patient as { ward_name?: string } | null)?.ward_name || patient?.ward || '-' },
+    { key: 'doctor', label: 'แพทย์', value: (patient as { doctor_name?: string } | null)?.doctor_name || '-' },
+    { key: 'admit', label: 'วันที่รับไว้', value: admitDate ? dayjs(admitDate).format('DD/MM/YYYY HH:mm') : '-' },
+  ];
+
+  const shiftTags = (r: HandoverRecord) => (
+    <Flex align="center" gap={4}>
+      <Tag color={shiftColor[r.shift_from] || 'default'} style={{ margin: 0 }}>{r.shift_from}</Tag>
+      <PiArrowRightBold style={{ opacity: 0.45, fontSize: 11 }} />
+      <Tag color={shiftColor[r.shift_to] || 'default'} style={{ margin: 0 }}>{r.shift_to}</Tag>
+    </Flex>
+  );
 
   return (
-    <div className="bg-slate-50 min-h-screen font-sans">
+    <div style={{ background: 'var(--app-bg)', minHeight: '100vh' }}>
       <Navbar />
-      <div className="p-4 max-w-7xl mx-auto">
-        <div className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="w-10 h-10 shrink-0 bg-white/20 rounded-xl flex items-center justify-center">
-              <PiArrowsLeftRightBold className="text-white text-xl" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-bold text-white m-0 leading-snug">บันทึกการส่งเวร (Nursing Handover / SBAR)</h1>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-0.5">
-                <span className="text-white/90 text-sm font-semibold">{patientName}</span>
-                <Tag className="border-none bg-white/20 text-white m-0 text-xs">HN: {patient?.hn || '-'}</Tag>
-                <Tag className="border-none bg-white/20 text-white m-0 text-xs">AN: {an}</Tag>
-                <span className="text-white/70 text-xs">เตียง {patient?.bed || patient?.bedno || '-'}</span>
-                <span className="text-white/70 text-xs">Admit: {formattedAdmitDate}</span>
-              </div>
-            </div>
-          </div>
-        </div>
+      <div style={{ padding: 16, maxWidth: 1600, margin: '0 auto' }}>
+        {/* ── แถบผู้ป่วยบรรทัดเดียว (แบบเดียวกับบันทึกทางการพยาบาล) ── */}
+        <Flex align="center" gap={12} wrap className="rounded-xl text-white"
+          style={{ background: `linear-gradient(90deg, ${BRAND}, #00897b)`, padding: '10px 16px', marginBottom: 20 }}>
+          <Flex align="center" gap={8} className="shrink-0">
+            <PiArrowsLeftRightBold className="text-xl opacity-90" />
+            <span className="font-bold">บันทึกการส่งเวร (SBAR)</span>
+          </Flex>
+          <span className="h-5 w-px bg-white/30 max-sm:hidden" />
+          <span className="text-[15px] font-bold">{patientName}</span>
+          <Flex gap={14} wrap className="text-xs">
+            {headerItems.map(it => (
+              <span key={it.key}><span className="opacity-70">{it.label}</span> <b className="font-semibold tabular-nums">{it.value}</b></span>
+            ))}
+          </Flex>
+        </Flex>
 
         {loading ? (
           <FormSkeleton />
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
-            <Card size="small" className="shadow-sm rounded-xl border border-gray-100 lg:col-span-2"
-              title={
-                <div className="flex items-center justify-between">
-                  <span className="text-sky-600 font-bold text-sm">{editingRecord ? 'แก้ไขบันทึก' : 'บันทึกการส่งเวร (SBAR)'}</span>
-                  {editingRecord && <Button size="small" type="link" onClick={resetForm} className="text-xs p-0">ยกเลิกแก้ไข</Button>}
-                </div>
-              }>
-              <Form form={form} layout="vertical" onFinish={onFinish} size="small"
-                initialValues={{ handover_datetime: dayjs(), nurse_from: (getUserProfile()?.fullname || getUserProfile()?.name) || '' }}
-                className="[&_.ant-form-item]:mb-2 [&_.ant-form-item-label]:pb-0 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600"
-              >
-                <Form.Item label="วันที่/เวลา" name="handover_datetime" rules={[{ required: true, message: 'กรุณาระบุ' }]}>
-                  <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" />
-                </Form.Item>
+          <Row gutter={[16, 16]}>
+            {/* ── ฟอร์ม ── */}
+            <Col xs={24} xl={14}>
+              <Form form={form} layout="vertical" onFinish={onFinish} requiredMark={false} className="ho-form"
+                initialValues={{ handover_datetime: dayjs(), ...shiftsAt(dayjs()), nurse_from: (getUserProfile()?.fullname || getUserProfile()?.name) || '' }}
+                onValuesChange={changed => {
+                  /* เปลี่ยนเวลาแล้วเดาเวรใหม่ให้ — เฉพาะตอนเขียนใบใหม่ ไม่ทับค่าของใบที่กำลังแก้ */
+                  if (changed.handover_datetime && !editingRecord) form.setFieldsValue(shiftsAt(dayjs(changed.handover_datetime)));
+                }}
+                /* Ctrl+Enter (⌘+Enter) = บันทึก ไม่ต้องเลื่อนหาปุ่ม */
+                onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); form.submit(); } }}>
+                <style>{`
+                  .ho-form .ant-form-item-label > label { font-weight: 600; font-size: 13px; }
+                  .ho-form .ant-form-item { margin-bottom: 12px; }
+                `}</style>
+                <Flex vertical gap={16}>
+                  {editingRecord && (
+                    <Alert type="warning" showIcon
+                      title={`กำลังแก้ไขบันทึกส่งเวรวันที่ ${dayjs(editingRecord.handover_datetime).format('DD/MM/YYYY HH:mm')}`}
+                      description="ระบบจะเก็บฉบับก่อนแก้ไว้ในประวัติ และต้องระบุเหตุผลก่อนบันทึก"
+                      action={<Button size="small" onClick={resetForm}>ยกเลิกการแก้ไข</Button>} />
+                  )}
 
-                <Row gutter={8}>
-                  <Col span={12}>
-                    <Form.Item label="เวรที่ส่ง" name="shift_from" rules={[{ required: true, message: 'กรุณาเลือก' }]}>
-                      <Select placeholder="เลือก">
-                        <Option value="ดึก">ดึก (00-08)</Option>
-                        <Option value="เช้า">เช้า (08-16)</Option>
-                        <Option value="บ่าย">บ่าย (16-24)</Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item label="เวรที่รับ" name="shift_to" rules={[{ required: true, message: 'กรุณาเลือก' }]}>
-                      <Select placeholder="เลือก">
-                        <Option value="ดึก">ดึก (00-08)</Option>
-                        <Option value="เช้า">เช้า (08-16)</Option>
-                        <Option value="บ่าย">บ่าย (16-24)</Option>
-                      </Select>
-                    </Form.Item>
-                  </Col>
-                </Row>
-
-                <Row gutter={8}>
-                  <Col span={12}>
-                    <Form.Item label="พยาบาลผู้ส่ง" name="nurse_from" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
-                      <Input disabled />
-                    </Form.Item>
-                  </Col>
-                  <Col span={12}>
-                    <Form.Item label="พยาบาลผู้รับ" name="nurse_to">
-                      <Input placeholder="ชื่อผู้รับเวร" />
-                    </Form.Item>
-                  </Col>
-                </Row>
-
-                {/* SBAR */}
-                <div className="bg-sky-50 rounded-lg px-3 pt-2 pb-1 mb-2 border border-sky-100">
-                  <div className="text-xs text-sky-600 font-bold mb-1">SBAR Communication</div>
-                  <Form.Item label={<span><Tag color="red" className="m-0 mr-1 text-xs">S</Tag> Situation (สถานการณ์ปัจจุบัน)</span>}
-                    name="situation" rules={[{ required: true, message: 'กรุณาระบุ' }]} className="mb-1!">
-                    <TextArea rows={2} placeholder="ผู้ป่วยเป็นใคร อายุ วินิจฉัย สภาพปัจจุบัน V/S" />
-                  </Form.Item>
-                  <Form.Item label={<span><Tag color="orange" className="m-0 mr-1 text-xs">B</Tag> Background (ประวัติ/ภูมิหลัง)</span>}
-                    name="background" className="mb-1!">
-                    <TextArea rows={2} placeholder="โรคประจำตัว แพ้ยา ยาที่ได้รับ ประวัติที่เกี่ยวข้อง" />
-                  </Form.Item>
-                  <Form.Item label={<span><Tag color="blue" className="m-0 mr-1 text-xs">A</Tag> Assessment (การประเมิน)</span>}
-                    name="assessment" className="mb-1!">
-                    <TextArea rows={2} placeholder="ผลตรวจ แผล ปัญหาที่พบ การเปลี่ยนแปลง" />
-                  </Form.Item>
-                  <Form.Item label={<span><Tag color="green" className="m-0 mr-1 text-xs">R</Tag> Recommendation (ข้อเสนอแนะ)</span>}
-                    name="recommendation" className="mb-1!">
-                    <TextArea rows={3} placeholder="1. สิ่งที่ต้องทำต่อ\n2. สิ่งที่ต้องเฝ้าระวัง\n3. แผนการรักษา" />
-                  </Form.Item>
-                </div>
-
-                {/* Additional info */}
-                <div className="bg-gray-50 rounded-lg px-3 pt-2 pb-1 mb-2 border border-gray-200">
-                  <div className="text-xs text-gray-500 font-bold mb-1">ข้อมูลเพิ่มเติม</div>
-                  <Row gutter={8}>
-                    <Col span={12}>
-                      <Form.Item label="IV Fluid" name="iv_fluid_status" className="mb-1!">
-                        <Input placeholder="ชนิด rate เหลือ" />
+                  <Card size="small" title={editingRecord ? 'แก้ไขบันทึกส่งเวร' : 'ส่งเวรใหม่'}
+                    extra={!editingRecord && lastRecord && (
+                      <Tooltip title="คัดลอก Background และข้อมูลเพิ่มเติมจากใบล่าสุด (S, A, R เขียนใหม่ของเวรนี้)">
+                        <Button size="small" icon={<PiCopyBold />} onClick={copyFromLast}>
+                          ดึงจากเวรก่อน ({lastRecord.shift_from} {dayjs(lastRecord.handover_datetime).format('DD/MM HH:mm')})
+                        </Button>
+                      </Tooltip>
+                    )}>
+                    {/* เวลา + เวรส่ง → เวรรับ แถวเดียว */}
+                    <Flex gap={16} wrap align="flex-end">
+                      <Form.Item label="วันที่/เวลา" name="handover_datetime" rules={[{ required: true, message: 'กรุณาระบุ' }]}>
+                        <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: 175 }} allowClear={false} />
                       </Form.Item>
-                    </Col>
-                    <Col span={12}>
-                      <Form.Item label="อาหาร" name="diet" className="mb-1!">
-                        <Input placeholder="เช่น Soft diet" />
+                      <div style={{ marginBottom: 14 }}>
+                        {chip('now', 'ตอนนี้', () => { const d = dayjs(); form.setFieldsValue({ handover_datetime: d, ...(editingRecord ? {} : shiftsAt(d)) }); }, 'border-sky-200 bg-white text-sky-800 hover:bg-sky-50')}
+                      </div>
+                      <Form.Item label="เวรที่ส่ง" name="shift_from" rules={[{ required: true, message: 'กรุณาเลือก' }]}>
+                        <Segmented options={SHIFTS.map(v => ({ value: v, label: <Tooltip title={SHIFT_HINT[v]}><span>{v}</span></Tooltip> }))} />
                       </Form.Item>
-                    </Col>
-                  </Row>
-                  <Row gutter={8}>
-                    <Col span={12}>
-                      <Form.Item label="กิจกรรม" name="activity" className="mb-1!">
-                        <Input placeholder="เช่น Bed rest, Ambulate" />
+                      <PiArrowRightBold style={{ marginBottom: 20, opacity: 0.45 }} />
+                      <Form.Item label="เวรที่รับ" name="shift_to" rules={[{ required: true, message: 'กรุณาเลือก' }]}>
+                        <Segmented options={SHIFTS.map(v => ({ value: v, label: <Tooltip title={SHIFT_HINT[v]}><span>{v}</span></Tooltip> }))} />
                       </Form.Item>
-                    </Col>
-                    <Col span={12}>
-                      <Form.Item label="ความปลอดภัย" name="safety_concerns" className="mb-1!">
-                        <Input placeholder="เช่น Fall Risk" />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-                  <Form.Item label="คำสั่งที่ค้างอยู่" name="pending_orders" className="mb-1!">
-                    <Input placeholder="เช่น lab ที่รอผล, order ใหม่" />
-                  </Form.Item>
-                  <Form.Item label="เรื่องญาติ/ครอบครัว" name="family_issues" className="mb-1!">
-                    <Input placeholder="เช่น ญาติจะมารับเวลา..." />
-                  </Form.Item>
-                </div>
+                    </Flex>
+                    <Row gutter={16}>
+                      <Col xs={24} md={12}>
+                        <Form.Item label="พยาบาลผู้ส่ง" name="nurse_from" tooltip="ลงนามด้วยบัญชีที่เข้าสู่ระบบ" style={{ marginBottom: 0 }}>
+                          <Input disabled />
+                        </Form.Item>
+                      </Col>
+                      <Col xs={24} md={12}>
+                        <Form.Item label="พยาบาลผู้รับ" name="nurse_to" style={{ marginBottom: 0 }}
+                          extra={colleagues.length > 0 && (
+                            <Flex gap={4} wrap style={{ marginTop: 6 }}>
+                              {colleagues.map(n => chip(`n${n}`, <><PiUserBold style={{ opacity: 0.5 }} /> {n}</>, () => form.setFieldValue('nurse_to', n)))}
+                            </Flex>
+                          )}>
+                          <Input placeholder="ชื่อผู้รับเวร" allowClear />
+                        </Form.Item>
+                      </Col>
+                    </Row>
+                  </Card>
 
-                <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving}
-                  className="bg-sky-600 hover:bg-sky-700 w-full shadow-md" size="middle">
-                  {editingRecord ? 'อัพเดตบันทึก' : 'บันทึกการส่งเวร'}
-                </Button>
+                  {/* SBAR — 2×2 เมื่อจอกว้างพอ */}
+                  <Card size="small" title="SBAR">
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '4px 16px' }}>
+                      {SBAR.map(f => (
+                        <Form.Item key={f.key} name={f.key}
+                          label={<Flex align="center" gap={6}><Tag color={f.tag} style={{ margin: 0, fontWeight: 700 }}>{f.letter}</Tag>{f.title} <span style={{ fontWeight: 400, opacity: 0.65 }}>({f.th})</span>{f.required && <span style={{ color: '#dc2626' }}>*</span>}</Flex>}
+                          rules={f.required ? [{ required: true, message: 'กรุณาระบุ' }] : undefined}
+                          extra={
+                            <Flex gap={4} wrap style={{ marginTop: 6 }}>
+                              {f.key === 'situation' && patientIntro && chip('pt', <><PiUserBold /> {patientIntro}</>,
+                                () => appendLine('situation', patientIntro), 'border-teal-200 bg-teal-50 text-teal-800 hover:bg-teal-100 font-semibold')}
+                              {f.key === 'situation' && latestVital && chip('vs', <><PiHeartbeatBold /> ใส่ V/S ล่าสุด {dayjs(latestVital.record_datetime).format('DD/MM HH:mm')}</>,
+                                () => appendLine('situation', vitalLine(latestVital)), 'border-rose-200 bg-rose-50 text-rose-800 hover:bg-rose-100 font-semibold')}
+                              {(PHRASES[f.key] ?? []).map(t => chip(`${f.key}${t}`, <><PiPlusBold style={{ opacity: 0.5 }} /> {t}</>, () => appendLine(f.key, t)))}
+                            </Flex>
+                          }>
+                          <TextArea autoSize={{ minRows: 3, maxRows: 8 }} placeholder={f.placeholder} />
+                        </Form.Item>
+                      ))}
+                    </div>
+                  </Card>
+
+                  <Card size="small" title="ข้อมูลเพิ่มเติม">
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0 16px' }}>
+                      {EXTRA.map(f => (
+                        <Form.Item key={f.key} label={f.label} name={f.key}
+                          extra={EXTRA_PHRASES[f.key] && (
+                            <Flex gap={4} wrap style={{ marginTop: 6 }}>
+                              {EXTRA_PHRASES[f.key].map(t => chip(`${f.key}${t}`, t, () => appendInline(f.key, t)))}
+                            </Flex>
+                          )}>
+                          <Input placeholder={f.placeholder} allowClear />
+                        </Form.Item>
+                      ))}
+                    </div>
+                  </Card>
+
+                  {/* แถบบันทึกติดขอบล่าง — ไม่ต้องเลื่อนหาปุ่ม */}
+                  <Flex align="center" gap={8} style={{ position: 'sticky', bottom: 0, zIndex: 5, padding: '10px 0', background: 'var(--app-bg)' }}>
+                    <Button type="primary" size="large" htmlType="submit" icon={<VscSave />} loading={saving} style={{ flex: 1 }}>
+                      {editingRecord ? 'บันทึกการแก้ไข' : 'บันทึกการส่งเวร'}
+                      <span style={{ fontSize: 11, opacity: 0.75, marginLeft: 8 }}>Ctrl+Enter</span>
+                    </Button>
+                    {editingRecord && <Button size="large" onClick={resetForm}>ยกเลิก</Button>}
+                  </Flex>
+                </Flex>
               </Form>
-            </Card>
+            </Col>
 
-            <Card size="small" className="shadow-sm rounded-xl border border-gray-100 lg:col-span-3 [&_.ant-card-body]:p-0">
-              <Tabs activeKey={rightTab} onChange={setRightTab} type="card"
-                className="[&_.ant-tabs-nav]:mb-0 [&_.ant-tabs-nav]:px-3 [&_.ant-tabs-nav]:pt-2 [&_.ant-tabs-tab-active]:bg-sky-600! [&_.ant-tabs-tab-active_.ant-tabs-tab-btn]:text-white! [&_.ant-tabs-tab]:font-semibold [&_.ant-tabs-tab]:text-sm"
-                items={[
-                  {
-                    key: 'cards',
-                    label: <span className="flex items-center gap-1.5"><PiNotePencilBold /> บันทึก ({sortedRecords.length})</span>,
-                    children: (
-                      <div className="p-3 space-y-3 max-h-[calc(100vh-220px)] overflow-y-auto">
-                        {sortedRecords.length === 0 ? (
-                          <div className="text-center text-gray-400 py-16">ยังไม่มีบันทึกการส่งเวร</div>
-                        ) : sortedRecords.map(rec => (
-                          <div key={rec.id} className="bg-white border border-gray-100 rounded-xl p-4 hover:shadow-md transition-shadow group">
-                            {/* Header */}
-                            <div className="flex items-center justify-between mb-3">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-xs text-gray-400">{dayjs(rec.handover_datetime).format('DD/MM/YYYY HH:mm')}</span>
-                                <div className="flex items-center gap-1">
-                                  <Tag color={shiftColor[rec.shift_from] || 'default'} className="m-0 text-xs">{rec.shift_from}</Tag>
-                                  <span className="text-gray-400 text-xs">→</span>
-                                  <Tag color={shiftColor[rec.shift_to] || 'default'} className="m-0 text-xs">{rec.shift_to}</Tag>
-                                </div>
-                                <span className="text-xs text-gray-500">{rec.nurse_from} → {rec.nurse_to || '...'}</span>
-                              </div>
-                              <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                                <Button type="text" size="small" icon={<VscEdit />} onClick={() => handleEdit(rec)} className="text-blue-500" />
+            {/* ── ประวัติ — ค้างอยู่ในจอขณะเลื่อนฟอร์ม ── */}
+            <Col xs={24} xl={10}>
+              <div className="xl:sticky xl:top-20">
+                <Card size="small"
+                  title={<Flex align="center" gap={6}><PiClockCounterClockwiseBold style={{ color: '#6366f1' }} />ประวัติการส่งเวร ({sortedRecords.length})</Flex>}
+                  extra={
+                    <Segmented size="small" value={rightTab} onChange={v => setRightTab(String(v))}
+                      options={[
+                        { value: 'cards', label: <Flex align="center" gap={4}><PiCardsBold />การ์ด</Flex> },
+                        { value: 'table', label: <Flex align="center" gap={4}><PiListBulletsBold />ตาราง</Flex> },
+                      ]} />
+                  }
+                  styles={{ body: { padding: 12, maxHeight: 'calc(100vh - 170px)', overflowY: 'auto' } }}>
+                  {sortedRecords.length === 0 ? (
+                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ยังไม่มีบันทึกการส่งเวร" />
+                  ) : rightTab === 'table' ? (
+                    <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
+                      pagination={{ pageSize: 10, size: 'small' }} scroll={{ x: 700 }} />
+                  ) : (
+                    <Flex vertical gap={10}>
+                      {sortedRecords.map(rec => {
+                        const extras = EXTRA.filter(f => rec[f.key]);
+                        return (
+                          <div key={rec.id} style={{
+                            border: `1px solid ${editingRecord?.id === rec.id ? '#faad14' : 'var(--color-slate-200)'}`,
+                            borderRadius: 10, padding: '10px 12px',
+                            background: editingRecord?.id === rec.id ? 'rgba(250, 173, 20, 0.08)' : undefined,
+                          }}>
+                            {/* หัวการ์ด: เวลา เวร ผู้ส่ง→ผู้รับ และปุ่ม (เห็นตลอด ใช้บนแท็บเล็ตได้) */}
+                            <Flex align="center" gap={8} wrap>
+                              <b style={{ fontSize: 13 }} className="tabular-nums">{dayjs(rec.handover_datetime).format('DD/MM/YY HH:mm')}</b>
+                              {shiftTags(rec)}
+                              {(rec.ward_name || rec.ward_code) && <Tag style={{ margin: 0 }}>{rec.ward_name || `หอ ${rec.ward_code}`}</Tag>}
+                              <span style={{ fontSize: 12, opacity: 0.7 }}>{rec.nurse_from} → {rec.nurse_to || '…'}</span>
+                              <Flex gap={0} style={{ marginLeft: 'auto' }}>
+                                <Tooltip title="แก้ไข"><Button type="text" size="small" icon={<VscEdit />} onClick={() => handleEdit(rec)} /></Tooltip>
                                 <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(rec.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
-                                  <Button type="text" danger size="small" icon={<VscTrash />} />
+                                  <Tooltip title="ลบ"><Button type="text" danger size="small" icon={<VscTrash />} /></Tooltip>
                                 </Popconfirm>
-                              </div>
+                              </Flex>
+                            </Flex>
+
+                            {/* SBAR แถวละตัวอักษร — อ่านไล่ลงได้เร็ว ไม่กินที่เท่ากล่องสี */}
+                            <div style={{ display: 'grid', gridTemplateColumns: '22px 1fr', gap: '4px 8px', marginTop: 8, fontSize: 13 }}>
+                              {SBAR.filter(f => rec[f.key]).map(f => (
+                                <React.Fragment key={f.key}>
+                                  <Tooltip title={`${f.title} (${f.th})`}>
+                                    <span style={{ width: 22, height: 22, borderRadius: 6, background: f.color, color: '#fff', fontWeight: 700, fontSize: 12, display: 'grid', placeItems: 'center' }}>{f.letter}</span>
+                                  </Tooltip>
+                                  <span style={{ whiteSpace: 'pre-line', lineHeight: '22px' }}>{rec[f.key]}</span>
+                                </React.Fragment>
+                              ))}
                             </div>
 
-                            <div className="mb-2"><SignatureLine rec={rec} table="forms" id={rec.id} label="ผู้ส่งเวรลงนาม" /></div>
-
-                            {/* SBAR Content */}
-                            <div className="space-y-2 text-sm">
-                              <div className="bg-red-50 rounded-lg px-3 py-2 border-l-3 border-l-red-400">
-                                <span className="font-bold text-red-500 text-xs">S - Situation:</span>
-                                <div className="text-gray-700 text-xs mt-0.5">{rec.situation}</div>
-                              </div>
-                              {rec.background && (
-                                <div className="bg-orange-50 rounded-lg px-3 py-2 border-l-3 border-l-orange-400">
-                                  <span className="font-bold text-orange-500 text-xs">B - Background:</span>
-                                  <div className="text-gray-700 text-xs mt-0.5">{rec.background}</div>
-                                </div>
-                              )}
-                              {rec.assessment && (
-                                <div className="bg-blue-50 rounded-lg px-3 py-2 border-l-3 border-l-blue-400">
-                                  <span className="font-bold text-blue-500 text-xs">A - Assessment:</span>
-                                  <div className="text-gray-700 text-xs mt-0.5">{rec.assessment}</div>
-                                </div>
-                              )}
-                              {rec.recommendation && (
-                                <div className="bg-green-50 rounded-lg px-3 py-2 border-l-3 border-l-green-400">
-                                  <span className="font-bold text-green-600 text-xs">R - Recommendation:</span>
-                                  <div className="text-gray-700 text-xs mt-0.5 whitespace-pre-line">{rec.recommendation}</div>
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Additional info */}
-                            {(rec.iv_fluid_status || rec.diet || rec.activity || rec.safety_concerns || rec.pending_orders || rec.family_issues) && (
-                              <div className="mt-2 pt-2 border-t border-gray-100 grid grid-cols-2 gap-x-4 gap-y-1">
-                                {rec.iv_fluid_status && <div className="text-xs"><span className="text-gray-400 font-semibold">IV:</span> <span className="text-gray-600">{rec.iv_fluid_status}</span></div>}
-                                {rec.diet && <div className="text-xs"><span className="text-gray-400 font-semibold">อาหาร:</span> <span className="text-gray-600">{rec.diet}</span></div>}
-                                {rec.activity && <div className="text-xs"><span className="text-gray-400 font-semibold">กิจกรรม:</span> <span className="text-gray-600">{rec.activity}</span></div>}
-                                {rec.safety_concerns && <div className="text-xs"><span className="text-red-400 font-semibold">ความปลอดภัย:</span> <span className="text-gray-600">{rec.safety_concerns}</span></div>}
-                                {rec.pending_orders && <div className="text-xs col-span-2"><span className="text-purple-400 font-semibold">คำสั่งค้าง:</span> <span className="text-gray-600">{rec.pending_orders}</span></div>}
-                                {rec.family_issues && <div className="text-xs col-span-2"><span className="text-amber-500 font-semibold">ญาติ:</span> <span className="text-gray-600">{rec.family_issues}</span></div>}
-                              </div>
+                            {extras.length > 0 && (
+                              <Flex wrap gap="2px 14px" style={{ marginTop: 8, paddingTop: 6, borderTop: '1px dashed var(--color-slate-200)', fontSize: 12 }}>
+                                {extras.map(f => (
+                                  <span key={f.key}>
+                                    <span style={{ opacity: 0.6, color: f.key === 'safety_concerns' ? '#dc2626' : undefined }}>{f.short}:</span> {rec[f.key]}
+                                  </span>
+                                ))}
+                              </Flex>
                             )}
+
+                            <div style={{ marginTop: 6 }}><SignatureLine rec={rec} table="forms" id={rec.id} label="ผู้ส่งเวรลงนาม" /></div>
                           </div>
-                        ))}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: 'table',
-                    label: <span className="flex items-center gap-1.5"><PiListBulletsBold /> ตาราง</span>,
-                    children: (
-                      <div className="p-3">
-                        <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
-                          pagination={{ pageSize: 10, size: 'small' }} scroll={{ x: 800 }} locale={{ emptyText: 'ยังไม่มีบันทึก' }}
-                          className="[&_.ant-table-thead_.ant-table-cell]:bg-sky-50! [&_.ant-table-thead_.ant-table-cell]:text-sky-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
-                      </div>
-                    ),
-                  },
-                ]}
-              />
-            </Card>
-          </div>
+                        );
+                      })}
+                    </Flex>
+                  )}
+                </Card>
+              </div>
+            </Col>
+          </Row>
         )}
       </div>
     </div>

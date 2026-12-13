@@ -7,8 +7,9 @@ import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import dynamic from 'next/dynamic';
 import {
-    Button, Card, DatePicker, Modal, Segmented, Table, Typography, Alert, Empty,
+    Button, Card, DatePicker, Modal, Segmented, Table, Typography, Alert, Empty, Tag,
 } from 'antd';
+import { dietTotals } from '@/app/components/nutrition/dietTotals';
 import { BlockSkeleton, tableLoading } from '@/app/components/Skeletons';
 import type { ColumnsType } from 'antd/es/table';
 import * as XLSX from 'xlsx';
@@ -44,6 +45,8 @@ interface MenuRow {
     food_name: string;
     food_type_id: number;
     food_type_name: string;
+    /** หมวดอาหารเฉพาะโรค (ว่าง = ทั่วไป) */
+    categories?: string[];
     qty: number;
     received: number;
     with_addon: number;
@@ -61,6 +64,12 @@ interface AddonRow {
     addon: string;
 }
 
+/* ครบทุกเตียง ใช้พิมพ์ใบว่าเตียงไหนได้อาหารเฉพาะโรคอะไร */
+interface BedRow extends Omit<AddonRow, 'addon'> {
+    categories: string[];
+    addon: string | null;
+}
+
 export default function VendorKitchenPage() {
     const [mode, setMode] = useState<'รายวัน' | 'ช่วงวันที่'>('รายวัน');
     const [day, setDay] = useState<dayjs.Dayjs>(dayjs());
@@ -70,6 +79,7 @@ export default function VendorKitchenPage() {
     ]);
     const [menus, setMenus] = useState<MenuRow[]>([]);
     const [addons, setAddons] = useState<AddonRow[]>([]);
+    const [beds, setBeds] = useState<BedRow[] | null>(null);
     const [loading, setLoading] = useState(false);
     const [searched, setSearched] = useState(false);
 
@@ -87,10 +97,12 @@ export default function VendorKitchenPage() {
             const res = await axios.post('/api/v1/vendor/food-summary', period, { headers: vendorHeaders() });
             setMenus(res.data?.data?.menus ?? []);
             setAddons(res.data?.data?.addons ?? []);
+            setBeds(res.data?.data?.beds ?? null);
             setSearched(true);
         } catch {
             setMenus([]);
             setAddons([]);
+            setBeds(null);
             setSearched(true);
         } finally {
             setLoading(false);
@@ -139,7 +151,12 @@ export default function VendorKitchenPage() {
                 : `${range[0].format('DD/MM/BBBB')} - ${range[1].format('DD/MM/BBBB')}`,
             mealLabel: `มื้อ${mealName}`,
             printedAt: dayjs().format('DD/MM/BBBB HH:mm'),
-            menus: mine.map(m => ({ food_name: m.food_name, qty: m.qty })),
+            menus: mine.map(m => ({ food_name: m.food_name, qty: m.qty, food_type_id: m.food_type_id, categories: m.categories })),
+            /* รายเตียงพิมพ์เฉพาะใบรายวัน ช่วงหลายวันเตียงเดียวกันจะซ้ำหลายแถวจนอ่านไม่ได้ */
+            beds: mode === 'รายวัน' && beds
+                ? beds.filter(b => b.ward === printing.ward && b.meal === printing.meal)
+                    .map(b => ({ bedno: b.bedno, patient_name: b.patient_name, food_name: b.food_name, categories: b.categories, addon: b.addon }))
+                : undefined,
             addons: addons
                 .filter(a => a.ward === printing.ward && a.meal === printing.meal)
                 .map(a => ({
@@ -150,13 +167,21 @@ export default function VendorKitchenPage() {
                 })),
             status: { total, received, pending: total - received, reciever_name: null, received_at: null },
         };
-    }, [printing, menus, addons, mode, day, range]);
+    }, [printing, menus, addons, beds, mode, day, range]);
+
+    const diet = useMemo(() => dietTotals(menus), [menus]);
 
     const columns: ColumnsType<MenuRow> = [
         { title: 'หอผู้ป่วย', dataIndex: 'ward_name', key: 'w', width: 170 },
         { title: 'มื้อ', dataIndex: 'meal_name', key: 'm', width: 90 },
         { title: 'ประเภท', dataIndex: 'food_type_name', key: 't', width: 110 },
         { title: 'เมนู', dataIndex: 'food_name', key: 'f' },
+        {
+            title: 'อาหารเฉพาะโรค', dataIndex: 'categories', key: 'c', width: 150,
+            render: (c?: string[]) => c?.length
+                ? <div className="flex flex-wrap gap-1">{c.map(x => <Tag key={x} color="purple" className="m-0">{x}</Tag>)}</div>
+                : <span className="text-gray-300">-</span>,
+        },
         {
             title: 'จำนวน', dataIndex: 'qty', key: 'q', width: 90, align: 'right',
             render: (v: number) => <span className="font-semibold">{v.toLocaleString('th-TH')}</span>,
@@ -170,7 +195,7 @@ export default function VendorKitchenPage() {
     ];
 
     const exportExcel = () => {
-        const head = ['หอผู้ป่วย', 'มื้อ', 'ประเภท', 'เมนู', 'จำนวน', 'มีของเพิ่ม'];
+        const head = ['หอผู้ป่วย', 'มื้อ', 'ประเภท', 'เมนู', 'อาหารเฉพาะโรค', 'จำนวน', 'มีของเพิ่ม'];
         const pad = (t: string) => [t, ...Array(head.length - 1).fill('')];
         const profile = getVendorProfile();
 
@@ -183,20 +208,29 @@ export default function VendorKitchenPage() {
             pad(`ออกรายงานเมื่อ ${dayjs().format('DD/MM/BBBB HH:mm')} น.`),
             [],
             head,
-            ...menus.map(m => [m.ward_name, m.meal_name, m.food_type_name, m.food_name, m.qty, m.with_addon]),
+            ...menus.map(m => [m.ward_name, m.meal_name, m.food_type_name, m.food_name, (m.categories ?? []).join(', '), m.qty, m.with_addon]),
             [],
             [`รวม ${menus.reduce((s, m) => s + m.qty, 0)} ที่`, ...Array(head.length - 1).fill('')],
         ];
 
-        if (addons.length > 0) {
-            sheet.push([], pad('--- รายการของเพิ่ม ---'),
-                ['หอผู้ป่วย', 'มื้อ', 'วันที่', 'เตียง', 'ผู้ป่วย', 'เมนู', 'ของเพิ่ม'],
-                ...addons.map(a => [a.ward_name, a.meal_name, dayjs(a.order_date).format('DD/MM/BBBB'),
-                    a.bedno ?? '', a.patient_name, a.food_name, a.addon]));
+        if (diet.byCategory.length > 0 || diet.npo > 0) {
+            sheet.push([], pad('--- ยอดตามอาหารเฉพาะโรค ---'),
+                ...diet.byCategory.map(([n, q]) => [n, q]),
+                ['อาหารทั่วไป', diet.general],
+                ...(diet.npo ? [['NPO งดอาหาร', diet.npo]] : []));
+        }
+
+        /* รายเตียงครบทุกเตียง ถ้า API รุ่นเก่ายังไม่ส่ง beds ใช้รายการของเพิ่มแทน */
+        const bedList = beds ?? addons.map(a => ({ ...a, categories: [] as string[] }));
+        if (bedList.length > 0) {
+            sheet.push([], pad(beds ? '--- รายการรายเตียง ---' : '--- รายการของเพิ่ม ---'),
+                ['หอผู้ป่วย', 'มื้อ', 'วันที่', 'เตียง', 'ผู้ป่วย', 'เมนู', 'อาหารเฉพาะโรค', 'หมายเหตุ / ของเพิ่ม'],
+                ...bedList.map(a => [a.ward_name, a.meal_name, dayjs(a.order_date).format('DD/MM/BBBB'),
+                    a.bedno ?? '', a.patient_name, a.food_name, a.categories.join(', '), a.addon ?? '']));
         }
 
         const ws = XLSX.utils.aoa_to_sheet(sheet);
-        ws['!cols'] = [{ wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 32 }, { wch: 10 }, { wch: 12 }, { wch: 24 }];
+        ws['!cols'] = [{ wch: 20 }, { wch: 12 }, { wch: 12 }, { wch: 32 }, { wch: 18 }, { wch: 10 }, { wch: 18 }, { wch: 24 }];
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, 'สรุปยอดอาหาร');
         XLSX.writeFile(wb, `สรุปยอดอาหาร_${period.date1}_ถึง_${period.date2}.xlsx`);
@@ -244,6 +278,32 @@ export default function VendorKitchenPage() {
                     />
                 )}
 
+                {menus.length > 0 && (
+                    <div className="mb-4">
+                        <Text className="text-xs text-gray-500 block mb-2">
+                            ยอดตามอาหารเฉพาะโรค (ทุกหอ ทุกมื้อในช่วงที่เลือก){diet.multiCat ? ' · เมนูที่มีหลายหมวดนับในทุกหมวด' : ''}
+                        </Text>
+                        <div className="flex flex-wrap gap-1.5">
+                            {diet.byCategory.map(([name, qty]) => (
+                                <div key={name} className="rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-1 dark:bg-violet-950/40">
+                                    <div className="text-[11px] text-violet-700 dark:text-violet-300">{name}</div>
+                                    <div className="font-bold text-violet-800 dark:text-violet-200">{qty.toLocaleString('th-TH')} ที่</div>
+                                </div>
+                            ))}
+                            <div className="rounded-lg border border-gray-200 px-2.5 py-1">
+                                <div className="text-[11px] text-gray-500">อาหารทั่วไป</div>
+                                <div className="font-bold">{diet.general.toLocaleString('th-TH')} ที่</div>
+                            </div>
+                            {diet.npo > 0 && (
+                                <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 dark:bg-red-950/40">
+                                    <div className="text-[11px] text-red-700 dark:text-red-300">NPO งดอาหาร</div>
+                                    <div className="font-bold text-red-700 dark:text-red-300">{diet.npo.toLocaleString('th-TH')} ที่</div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                )}
+
                 {sheets.length > 0 && (
                     <div className="mb-4">
                         <Text className="text-xs text-gray-500 block mb-2">
@@ -280,13 +340,13 @@ export default function VendorKitchenPage() {
                     summary={() => menus.length === 0 ? null : (
                         <Table.Summary fixed>
                             <Table.Summary.Row className="bg-teal-50 dark:bg-[#113536]">
-                                <Table.Summary.Cell index={0} colSpan={4}>
+                                <Table.Summary.Cell index={0} colSpan={5}>
                                     <span className="font-bold">รวมทั้งสิ้น</span>
                                 </Table.Summary.Cell>
-                                <Table.Summary.Cell index={4} align="right">
+                                <Table.Summary.Cell index={5} align="right">
                                     <span className="font-bold">{menus.reduce((s, m) => s + m.qty, 0).toLocaleString('th-TH')}</span>
                                 </Table.Summary.Cell>
-                                <Table.Summary.Cell index={5} align="right">
+                                <Table.Summary.Cell index={6} align="right">
                                     <span className="font-bold text-orange-500">
                                         {menus.reduce((s, m) => s + m.with_addon, 0) || '-'}
                                     </span>

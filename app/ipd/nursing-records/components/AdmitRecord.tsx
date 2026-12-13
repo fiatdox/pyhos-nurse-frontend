@@ -29,7 +29,6 @@ import {
 import type { DescriptionsProps, FormInstance, SegmentedProps } from 'antd';
 import axios from 'axios';
 import dayjs from 'dayjs';
-import Navbar from '../../../components/Navbar';
 import { getUserProfile } from '../../../lib/auth';
 import { VscSave } from 'react-icons/vsc';
 import {
@@ -587,7 +586,7 @@ export const ADMIT_SECTIONS: { key: string; title: string; short: string; fields
   { key: 'physical', title: 'สภาพร่างกายแรกรับ', short: 'ร่างกาย', fields: ['general_appearance', 'mobility', 'breathing', 'circulation', 'edema', 'skin_condition'] },
   { key: 'communication', title: 'สื่อสาร / สภาพจิตใจ', short: 'สื่อสาร', fields: ['hearing', 'hearing_aid', 'vision', 'eyeglasses', 'speech', 'adl_level', 'emotional_state'] },
   { key: 'maternity', title: 'แรกรับผู้คลอด', short: 'ผู้คลอด', maternity: true, fields: ['gravida', 'parity', 'lmp', 'anc_place', 'fundal_height', 'fetal_presentation', 'uc_interval', 'cervical_dilation', 'membrane_status', 'fetal_heart_sound'] },
-  { key: 'risk', title: 'ความเสี่ยง / อุปกรณ์ติดตัว', short: 'ความเสี่ยง', fields: ['fall_risk_screen', 'pressure_sore_screen', 'devices', 'smoking', 'alcohol', 'orientation_given', 'valuables'] },
+  { key: 'risk', title: 'ความเสี่ยง / อุปกรณ์ติดตัว', short: 'ความเสี่ยง', fields: ['fall_risk_screen', 'pressure_sore_screen', 'devices', 'valuables', 'smoking', 'alcohol', 'orientation_given'] },
   { key: 'caregiver', title: 'ผู้ดูแล / ญาติ', short: 'ผู้ดูแล', fields: ['caregiver_name', 'caregiver_relation', 'caregiver_phone'] },
   { key: 'plan', title: 'วินิจฉัย / แผนการพยาบาล', short: 'แผน', fields: ['diagnosis_summary', 'treatment_summary', 'nursing_diagnosis', 'nursing_plan'] },
   { key: 'audit', title: 'มาตรฐานการบันทึก / แผนจำหน่าย', short: 'Audit', fields: ['patient_identified', 'informed_consent', 'isolation_precaution', 'discharge_plan_topics', 'expected_los'] },
@@ -711,6 +710,13 @@ export function AdmitRecordForm({
   const lockedBody = embedded && body != null;
   /* ในลิ้นชักเรียงหมวดเป็นคอลัมน์เดียว ให้ลำดับตรงกับเมนูหมวดด้านซ้าย */
   const halfCol = embedded ? { span: 24 } : { xs: 24, xl: 12 };
+  /*
+    ในลิ้นชักการ์ดแต่ละหมวดกว้างเต็มแถว (~900px ขึ้นไป) ช่องที่เคยเรียงทีละบรรทัดจึงจับคู่วางข้างกันได้
+    หน้าเต็ม (/nursing-records) การ์ดกว้างแค่ครึ่งจอ คงเรียงทีละบรรทัดเหมือนเดิม
+    pair = ครึ่งแถว · trio = หนึ่งในสาม
+  */
+  const pair = embedded ? { xs: 24, md: 12 } : { span: 24 };
+  const trio = embedded ? { xs: 24, md: 8 } : { span: 24 };
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
@@ -1031,6 +1037,9 @@ export function AdmitRecordForm({
       */}
       <style>{`
         .admit-form .ant-form-item-label > label { font-weight: 600; }
+        /* ระยะห่างค่าเริ่มต้นของ antd (24px ใต้ทุกช่อง) ทำให้แบบบันทึกยาวเกินจำเป็น */
+        .admit-form .ant-form-item { margin-bottom: 12px; }
+        .admit-form .ant-form-item-vertical .ant-form-item-label { padding-bottom: 4px; }
       `}</style>
 
       {/* ── หัวเรื่อง + ข้อมูลผู้ป่วย (ในลิ้นชักมีแถบผู้ป่วยอยู่แล้ว) ── */}
@@ -1072,13 +1081,13 @@ export function AdmitRecordForm({
           <Skeleton active paragraph={{ rows: 8 }} />
         </Card>
       ) : (
-        <Row gutter={[16, 16]}>
+        <Row gutter={[12, 12]}>
           {/* ── แถวบน: ข้อมูลการรับเข้า คู่กับสัญญาณชีพ ── */}
           <Col {...halfCol}>
-            <Flex vertical gap={16}>
+            <Flex vertical gap={12}>
               <SectionCard icon={<PiClipboardTextBold />} id={sectionDomId('admit')} title="ข้อมูลการรับเข้า" accentColor={BRAND}>
                 <Row gutter={12}>
-                  <Col xs={24} sm={8}>
+                  <Col {...(embedded ? { xs: 24, sm: 8, xl: 6 } : { xs: 24, sm: 8 })}>
                     <Form.Item label="รับจาก" name="admit_from">
                       <Select placeholder="เลือก" allowClear>
                         <Option value="ER">ER</Option>
@@ -1090,12 +1099,26 @@ export function AdmitRecordForm({
                       </Select>
                     </Form.Item>
                   </Col>
-                  <Col xs={24} sm={16}>
+                  <Col {...(embedded ? { xs: 24, sm: 16, xl: 12 } : { xs: 24, sm: 16 })}>
                     <Form.Item label="วิธีการมา" name="admit_method">
                       <Seg
                         block
                         options={segOptions(ADMIT_METHODS, watched?.admit_method as string)}
                         style={segStyle(ADMIT_METHODS, watched?.admit_method as string)}
+                      />
+                    </Form.Item>
+                  </Col>
+                  {/* ในลิ้นชักวางท้ายแถวเดียวกับวิธีการมา ชื่อช่องจึงต้องสั้น — ความหมายเต็มอยู่ใน tooltip */}
+                  <Col {...(embedded ? { xs: 24, xl: 6 } : { span: 24 })}>
+                    <Form.Item
+                      label="กลับมาภายใน 28 วัน (โรคเดิม)"
+                      name="readmit_28_days"
+                      tooltip="รับเข้าภายหลังจำหน่ายไม่เกิน 28 วันด้วยโรคเดิม — ใช้เฝ้าระวังการกลับมานอนซ้ำ"
+                    >
+                      <Seg
+                        block
+                        options={segOptions(YESNO_STATES, watched?.readmit_28_days as string)}
+                        style={segStyle(YESNO_STATES, watched?.readmit_28_days as string)}
                       />
                     </Form.Item>
                   </Col>
@@ -1106,38 +1129,39 @@ export function AdmitRecordForm({
                     <Input placeholder="ระบุชื่อโรงพยาบาล/สถานพยาบาล" />
                   </Form.Item>
                 )}
-                <Form.Item
-                  label="รับเข้าภายหลังจำหน่าย 28 วันด้วยโรคเดิม"
-                  name="readmit_28_days"
-                  tooltip="ใช้เฝ้าระวังการกลับมานอนซ้ำด้วยโรคเดิม"
-                >
-                  <Seg
-                    block
-                    options={segOptions(YESNO_STATES, watched?.readmit_28_days as string)}
-                    style={segStyle(YESNO_STATES, watched?.readmit_28_days as string)}
-                  />
-                </Form.Item>
-                <Form.Item label="สาเหตุการรับเข้า" name="admit_reason">
-                  <Input placeholder="ระบุสาเหตุ" />
-                </Form.Item>
-                <Form.Item label="Chief Complaint" name="chief_complaint">
-                  <TextArea rows={1} placeholder="อาการสำคัญ" autoSize={{ minRows: 1, maxRows: 4 }} />
-                </Form.Item>
-                <Form.Item label="Present Illness" name="present_illness">
-                  <TextArea rows={2} placeholder="ประวัติเจ็บป่วยปัจจุบัน" autoSize={{ minRows: 2, maxRows: 6 }} />
-                </Form.Item>
-                <Form.Item
-                  label="อาการแรกรับ"
-                  name="initial_symptoms"
-                  tooltip="อาการที่พบเมื่อผู้ป่วยมาถึงหอผู้ป่วย คนละช่องกับอาการสำคัญที่พามาโรงพยาบาล"
-                >
-                  <TextArea rows={2} placeholder="อาการที่ประเมินได้เมื่อแรกรับ" autoSize={{ minRows: 2, maxRows: 6 }} />
-                </Form.Item>
-                <Form.Item label="Past Illness" name="past_illness">
-                  <TextArea rows={1} placeholder="โรคประจำตัว / ประวัติผ่าตัด" autoSize={{ minRows: 1, maxRows: 4 }} />
-                </Form.Item>
                 <Row gutter={12}>
-                  <Col span={12}>
+                  <Col {...pair}>
+                    <Form.Item label="สาเหตุการรับเข้า" name="admit_reason">
+                      <Input placeholder="ระบุสาเหตุ" />
+                    </Form.Item>
+                  </Col>
+                  <Col {...pair}>
+                    <Form.Item label="Chief Complaint" name="chief_complaint">
+                      <TextArea rows={1} placeholder="อาการสำคัญ" autoSize={{ minRows: 1, maxRows: 4 }} />
+                    </Form.Item>
+                  </Col>
+                  <Col {...pair}>
+                    <Form.Item label="Present Illness" name="present_illness">
+                      <TextArea rows={2} placeholder="ประวัติเจ็บป่วยปัจจุบัน" autoSize={{ minRows: 2, maxRows: 6 }} />
+                    </Form.Item>
+                  </Col>
+                  <Col {...pair}>
+                    <Form.Item
+                      label="อาการแรกรับ"
+                      name="initial_symptoms"
+                      tooltip="อาการที่พบเมื่อผู้ป่วยมาถึงหอผู้ป่วย คนละช่องกับอาการสำคัญที่พามาโรงพยาบาล"
+                    >
+                      <TextArea rows={2} placeholder="อาการที่ประเมินได้เมื่อแรกรับ" autoSize={{ minRows: 2, maxRows: 6 }} />
+                    </Form.Item>
+                  </Col>
+                </Row>
+                <Row gutter={12}>
+                  <Col {...trio}>
+                    <Form.Item label="Past Illness" name="past_illness">
+                      <TextArea rows={1} placeholder="โรคประจำตัว / ประวัติผ่าตัด" autoSize={{ minRows: 1, maxRows: 4 }} />
+                    </Form.Item>
+                  </Col>
+                  <Col {...(embedded ? { xs: 24, md: 8 } : { span: 12 })}>
                     <Form.Item
                       label={
                         <Space size={6}>
@@ -1157,7 +1181,7 @@ export function AdmitRecordForm({
                       <Input placeholder="ระบุยา/อาหารที่แพ้" />
                     </Form.Item>
                   </Col>
-                  <Col span={12}>
+                  <Col {...(embedded ? { xs: 24, md: 8 } : { span: 12 })}>
                     <Form.Item
                       label={
                         <Space size={6}>
@@ -1182,7 +1206,7 @@ export function AdmitRecordForm({
             </Flex>
           </Col>
           <Col {...halfCol}>
-            <Flex vertical gap={16}>
+            <Flex vertical gap={12}>
               <SectionCard
                 icon={<PiHeartbeatBold />}
                 id={sectionDomId('initial')} title="การประเมินแรกรับ (Initial Assessment)"
@@ -1252,23 +1276,33 @@ export function AdmitRecordForm({
                   )}
                 </Card>
 
-                <Form.Item label="ความรู้สึกตัว" name="consciousness">
-                  <Seg
-                    block
-                    options={segOptions(CONSCIOUSNESS_LEVELS, watched?.consciousness as string)}
-                    style={segStyle(CONSCIOUSNESS_LEVELS, watched?.consciousness as string)}
-                  />
-                </Form.Item>
+                {/*
+                  หน้าเต็มวางทีละแถว เพราะการ์ดกว้างครึ่งจอ "ขาดสารอาหาร" จะตกหล่นถ้าอยู่ครึ่งแถว
+                  ในลิ้นชักการ์ดกว้างเต็มแถว ครึ่งแถวยังกว้างพอ จึงวางคู่กัน
+                */}
+                <Row gutter={12}>
+                  <Col {...pair}>
+                    <Form.Item label="ความรู้สึกตัว" name="consciousness">
+                      <Seg
+                        block
+                        options={segOptions(CONSCIOUSNESS_LEVELS, watched?.consciousness as string)}
+                        style={segStyle(CONSCIOUSNESS_LEVELS, watched?.consciousness as string)}
+                      />
+                    </Form.Item>
+                  </Col>
+                  <Col {...pair}>
+                    <Form.Item label="Nutrition" name="nutrition_screening">
+                      <Seg
+                        block
+                        options={segOptions(NUTRITION_LEVELS, watched?.nutrition_screening as string)}
+                        style={segStyle(NUTRITION_LEVELS, watched?.nutrition_screening as string)}
+                      />
+                    </Form.Item>
+                  </Col>
+                </Row>
 
-                {/* เต็มแถวเพราะ "ขาดสารอาหาร" มีข้อความยาว จะตกหล่นถ้าอยู่ครึ่งแถว */}
-                <Form.Item label="Nutrition" name="nutrition_screening">
-                  <Seg
-                    block
-                    options={segOptions(NUTRITION_LEVELS, watched?.nutrition_screening as string)}
-                    style={segStyle(NUTRITION_LEVELS, watched?.nutrition_screening as string)}
-                  />
-                </Form.Item>
-
+                <Row gutter={12} align="middle">
+                <Col {...pair}>
                 {/* Pain score ลากเลือกได้ต่อเนื่อง สีแถบไล่ตามระดับความปวด */}
                 <Form.Item
                   label={
@@ -1280,7 +1314,7 @@ export function AdmitRecordForm({
                     </Space>
                   }
                   name="pain_score"
-                  style={{ marginBottom: 20, paddingInline: 4 }}
+                  style={{ marginBottom: 16, paddingInline: 4 }}
                 >
                   <Slider
                     min={0}
@@ -1291,6 +1325,8 @@ export function AdmitRecordForm({
                     styles={{ track: { backgroundColor: painInfo.hex }, handle: { borderColor: painInfo.hex } }}
                   />
                 </Form.Item>
+                </Col>
+                <Col {...pair}>
 
                 <Card
                   size="small"
@@ -1362,6 +1398,8 @@ export function AdmitRecordForm({
                   </Row>
                   )}
                 </Card>
+                </Col>
+                </Row>
               </SectionCard>
             </Flex>
           </Col>
@@ -1371,7 +1409,7 @@ export function AdmitRecordForm({
           <Col span={24}>
             <SectionCard icon={<PiClipboardTextBold />} id={sectionDomId('history')} title="ประวัติการเจ็บป่วยในอดีต" accentColor="#b45309">
               <Row gutter={12}>
-                <Col xs={24} xl={8}>
+                <Col {...(embedded ? { xs: 24, md: 8 } : { xs: 24, xl: 8 })}>
                   <Form.Item label="ประวัติการแพ้ยา / อาหาร" name="allergy_status">
                     <Seg
                       block
@@ -1385,7 +1423,7 @@ export function AdmitRecordForm({
                     </p>
                   )}
                 </Col>
-                <Col xs={24} xl={8}>
+                <Col {...(embedded ? { xs: 24, md: 8 } : { xs: 24, xl: 8 })}>
                   <Form.Item label="ประวัติการผ่าตัด" name="surgery_status">
                     <Seg
                       block
@@ -1399,7 +1437,7 @@ export function AdmitRecordForm({
                     </Form.Item>
                   )}
                 </Col>
-                <Col xs={24} xl={8}>
+                <Col {...(embedded ? { xs: 24, md: 8 } : { xs: 24, xl: 8 })}>
                   <Form.Item label="ประวัติการติดยา / สารเสพติด" name="substance_status">
                     <Seg
                       block
@@ -1413,7 +1451,7 @@ export function AdmitRecordForm({
                     </Form.Item>
                   )}
                 </Col>
-                <Col xs={24} xl={12}>
+                <Col {...(embedded ? { xs: 24, md: 12 } : { xs: 24, xl: 12 })}>
                   <Form.Item label="โรคประจำตัว" name="chronic_status">
                     <Seg
                       block
@@ -1447,7 +1485,7 @@ export function AdmitRecordForm({
                     </Row>
                   )}
                 </Col>
-                <Col xs={24} xl={12}>
+                <Col {...(embedded ? { xs: 24, md: 12 } : { xs: 24, xl: 12 })}>
                   <Form.Item label="ประวัติการรักษา" name="treatment_status">
                     <Seg
                       block
@@ -2139,7 +2177,7 @@ export function AdmitRecordForm({
 
           {/* ── แถวล่าง ── */}
           <Col {...halfCol}>
-            <Flex vertical gap={16}>
+            <Flex vertical gap={12}>
               <SectionCard icon={<PiShieldWarningBold />} id={sectionDomId('risk')} title="ประเมินความเสี่ยง / อุปกรณ์ติดตัว" accentColor="#0891b2">
                 <Row gutter={12}>
                   <Col xs={24} sm={12}>
@@ -2161,6 +2199,8 @@ export function AdmitRecordForm({
                     </Form.Item>
                   </Col>
                 </Row>
+                <Row gutter={12}>
+                <Col {...pair}>
                 <Form.Item label="อุปกรณ์ที่ติดตัวมา" name="devices">
                   <Select mode="tags" placeholder="เลือกหรือพิมพ์เพิ่ม" allowClear>
                     <Option value="IV line">IV line</Option>
@@ -2172,7 +2212,14 @@ export function AdmitRecordForm({
                     <Option value="Wound dressing">Wound dressing</Option>
                   </Select>
                 </Form.Item>
-                {/* แยกคนละบรรทัด เพราะ 4 ตัวเลือกของ "ดื่มสุรา" มีข้อความยาวจนตกหล่นเมื่ออยู่ครึ่งแถว */}
+                </Col>
+                <Col {...pair}>
+                <Form.Item label="ของมีค่าที่นำมา / ฝากไว้" name="valuables">
+                  <Input placeholder="ระบุ หรือ 'ไม่มี'" />
+                </Form.Item>
+                </Col>
+                {/* หน้าเต็มแยกคนละบรรทัด เพราะ 4 ตัวเลือกของ "ดื่มสุรา" ยาวจนตกหล่นในการ์ดครึ่งจอ · ในลิ้นชักกว้างพอวางคู่ */}
+                <Col {...pair}>
                 <Form.Item label="สูบบุหรี่" name="smoking">
                   <Seg
                     block
@@ -2180,6 +2227,8 @@ export function AdmitRecordForm({
                     style={segStyle(SMOKING_LEVELS, watched?.smoking as string)}
                   />
                 </Form.Item>
+                </Col>
+                <Col {...pair}>
                 <Form.Item label="ดื่มสุรา" name="alcohol">
                   <Seg
                     block
@@ -2187,6 +2236,8 @@ export function AdmitRecordForm({
                     style={segStyle(ALCOHOL_LEVELS, watched?.alcohol as string)}
                   />
                 </Form.Item>
+                </Col>
+                </Row>
                 <Form.Item label="การปฐมนิเทศแรกรับ" name="orientation_given">
                   <Select mode="tags" placeholder="เลือกหัวข้อที่แนะนำแล้ว" allowClear>
                     <Option value="แนะนำหอผู้ป่วย">แนะนำหอผู้ป่วย</Option>
@@ -2196,9 +2247,6 @@ export function AdmitRecordForm({
                     <Option value="ระเบียบการเยี่ยม">ระเบียบการเยี่ยม</Option>
                     <Option value="การป้องกันพลัดตกหกล้ม">การป้องกันพลัดตกหกล้ม</Option>
                   </Select>
-                </Form.Item>
-                <Form.Item label="ของมีค่าที่นำมา / ฝากไว้" name="valuables">
-                  <Input placeholder="ระบุ หรือ 'ไม่มี'" />
                 </Form.Item>
               </SectionCard>
 
@@ -2231,7 +2279,7 @@ export function AdmitRecordForm({
             </Flex>
           </Col>
           <Col {...halfCol}>
-            <Flex vertical gap={16}>
+            <Flex vertical gap={12}>
               <SectionCard
                 icon={<PiNotePencilBold />}
                 id={sectionDomId('plan')} title="การวินิจฉัยและแผนการรักษา/พยาบาล"
@@ -2394,15 +2442,4 @@ export function AdmitRecordForm({
   );
 }
 
-export default function AdmitRecord({ an }: { an: string }) {
-  return (
-    // ธีมและ <App> มาจาก ThemeProvider ที่ layout ระดับราก
-    // ถ้าประกาศ ConfigProvider ซ้ำตรงนี้ หน้าจะถูกล็อกไว้ที่โหมดสว่างเสมอ
-    <div style={{ background: 'var(--app-bg)', minHeight: '100vh' }}>
-      <Navbar />
-      <div style={{ padding: 16, maxWidth: 1400, margin: '0 auto' }}>
-        <AdmitRecordForm an={an} />
-      </div>
-    </div>
-  );
-}
+/* หน้าเต็มหน้า (default export) ยุบแล้ว — ฟอร์มนี้ใช้ในลิ้นชักรับ/แก้ไขผู้ป่วย (AdmissionDrawer) เท่านั้น */

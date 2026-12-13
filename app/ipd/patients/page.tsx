@@ -7,7 +7,7 @@ import axios from 'axios';
 import type { ColumnsType } from 'antd/es/table';
 import { VscSearch, VscRefresh } from "react-icons/vsc";
 import {
-  PiPrinterBold, PiHouseBold, PiFolderOpenBold, PiClipboardTextBold, PiHeartbeatBold,
+  PiPrinterBold, PiHouseBold, PiFolderOpenBold, PiClipboardTextBold,
   PiChartLineBold, PiNotePencilBold, PiListChecksBold, PiPillBold, PiStarBold, PiBookOpenBold, PiArrowsLeftRightBold,
   PiSignOutBold, PiPersonSimpleBold, PiShieldWarningBold, PiThermometerBold, PiScissorsBold, PiLinkBold, PiBrainBold,
   PiSmileyNervousBold, PiUsersThreeBold, PiUserPlusBold, PiBedBold, PiCalendarBlankBold, PiPencilSimpleBold,
@@ -167,8 +167,8 @@ const MdrBadge = ({ hits }: { hits: MdrHit[] }) => {
 };
 
 const RECORD_MENU = [
-  { key: 'admit', icon: <PiClipboardTextBold className="text-teal-700 text-base" />, label: 'การบันทึกการรับผู้ป่วย' },
-  { key: 'vital', icon: <PiHeartbeatBold className="text-red-500 text-base" />, label: 'สัญญาณชีพ (Vital Signs)' },
+  /* "การบันทึกการรับผู้ป่วย" ยุบแล้ว — กรอกตอนรับผู้ป่วย (ข้อ 2 ในลิ้นชักลงทะเบียน) แก้ภายหลังด้วยปุ่มดินสอ */
+  /* "สัญญาณชีพ" ยุบรวมเข้าฟอร์มปรอทแล้ว — บันทึก แก้ และลบย้อนหลังได้จากปุ่ม "สัญญาณชีพ" ในฟอร์มปรอท */
   { key: 'graphic', icon: <PiChartLineBold className="text-blue-600 text-base" />, label: 'ฟอร์มปรอท / I/O (Graphic sheet)' },
   { key: 'nursing', icon: <PiNotePencilBold className="text-blue-600 text-base" />, label: 'บันทึกทางการพยาบาล (Progress Notes)' },
   { key: 'careplan', icon: <PiListChecksBold className="text-green-600 text-base" />, label: 'แผนการพยาบาล (Care Plan)' },
@@ -207,6 +207,22 @@ const getShiftIdFromTime = (date: dayjs.Dayjs) => {
   if (hour >= 8 && hour < 16) return 2; // เช้า
   if (hour >= 16) return 3; // บ่าย
   return 1; // ดึก
+};
+
+/** ค่าเริ่มต้นของลิ้นชักแก้ไขการรับเข้า จากแถวผู้ป่วย */
+const editInitialOf = (record: PatientRecord, selectedWard: string | undefined): AdmissionValues => {
+  const admitDate = toCE(record.reg_datetime) ?? dayjs();
+  return {
+    wardId: record.ward || selectedWard,
+    admissionTypeId: record.admission_type_id ?? undefined,
+    referFromWardId: record.before_ward || undefined,
+    specialtyCode: record.spclty != null ? String(record.spclty) : undefined,
+    doctor_name: record.doctorName || record.incharge_doctor,
+    admitDate,
+    shiftTypeId: record.admission_change_shift_type_id ?? getShiftIdFromTime(admitDate),
+    bed: bedOf(record),
+    birthDate: record.birth_date ? dayjs(record.birth_date) : undefined,
+  };
 };
 
 /** หัวลิ้นชัก: ชื่อผู้ป่วย + HN/AN/เตียง (ใช้ทั้งจำหน่ายและแก้ไข) */
@@ -317,6 +333,15 @@ export default function PatientList() {
   const curKey = `${selectedWard}|${tick}`;
   const loading = !!selectedWard && loadedKey !== curKey;
   const fetchPatients = useCallback(() => setTick(t => t + 1), []);
+  /* ลิงก์เดิมของหน้าแบบบันทึกรับผู้ป่วย (/ipd/nursing-records/admit/<AN>) พามาที่ ?edit=<AN>
+     — เปิดลิ้นชักแก้ไขของคนนั้นเมื่อรายชื่อหอโหลดเสร็จ (ครั้งเดียว) */
+  const pendingEditRef = React.useRef<string | null>(null);
+  useEffect(() => {
+    const an = new URLSearchParams(window.location.search).get('edit');
+    if (!an) return;
+    pendingEditRef.current = an;
+    window.history.replaceState(null, '', window.location.pathname);
+  }, []);
   useEffect(() => {
     if (!selectedWard) return;
     let alive = true;
@@ -326,7 +351,20 @@ export default function PatientList() {
         ? { rows: (res.data.data || []) as PatientRecord[], checked: res.data.mdr_checked !== false }
         : { rows: [] as PatientRecord[], checked: true })
       .catch(error => { console.error('Error fetching patients:', error); return { rows: [] as PatientRecord[], checked: true }; })
-      .then(({ rows, checked }) => { if (alive) { setPatients(rows); setMdrChecked(checked); setLoadedKey(key); } });
+      .then(({ rows, checked }) => {
+        if (!alive) return;
+        setPatients(rows); setMdrChecked(checked); setLoadedKey(key);
+        const want = pendingEditRef.current;
+        if (want) {
+          pendingEditRef.current = null;
+          const hit = rows.find(r => r.an === want);
+          if (hit) {
+            setEditDrawer(prev => ({ seq: (prev?.seq ?? 0) + 1, patient: hit, initial: editInitialOf(hit, selectedWard) }));
+            setIsEditDrawerOpen(true);
+          }
+          else message.info(`ไม่พบ AN ${want} ในหอที่เลือก — เลือกหอของผู้ป่วยแล้วกดปุ่มดินสอ`);
+        }
+      });
     return () => { alive = false; };
   }, [selectedWard, tick]);
 
@@ -410,22 +448,7 @@ export default function PatientList() {
 
   // --- ลิ้นชักแก้ไข ---
   const openEditDrawer = (record: PatientRecord) => {
-    const admitDate = toCE(record.reg_datetime) ?? dayjs();
-    setEditDrawer(prev => ({
-      seq: (prev?.seq ?? 0) + 1,
-      patient: record,
-      initial: {
-        wardId: record.ward || selectedWard,
-        admissionTypeId: record.admission_type_id ?? undefined,
-        referFromWardId: record.before_ward || undefined,
-        specialtyCode: record.spclty != null ? String(record.spclty) : undefined,
-        doctor_name: record.doctorName || record.incharge_doctor,
-        admitDate,
-        shiftTypeId: record.admission_change_shift_type_id ?? getShiftIdFromTime(admitDate),
-        bed: bedOf(record),
-        birthDate: record.birth_date ? dayjs(record.birth_date) : undefined,
-      },
-    }));
+    setEditDrawer(prev => ({ seq: (prev?.seq ?? 0) + 1, patient: record, initial: editInitialOf(record, selectedWard) }));
     setIsEditDrawerOpen(true);
   };
 

@@ -2,9 +2,8 @@
 
 import React, { use } from 'react';
 import dynamic from 'next/dynamic';
+import { redirect } from 'next/navigation';
 
-const AdmitRecord = dynamic(() => import('../../components/AdmitRecord'), { ssr: false });
-const VitalSignsRecord = dynamic(() => import('../../components/VitalSignsRecord'), { ssr: false });
 const NursingProgressNotes = dynamic(() => import('../../components/NursingProgressNotes'), { ssr: false });
 const NursingCarePlan = dynamic(() => import('../../components/NursingCarePlan'), { ssr: false });
 const MedicationRecord = dynamic(() => import('../../components/MedicationRecord'), { ssr: false });
@@ -23,8 +22,6 @@ const GraphicSheet = dynamic(() => import('../../components/GraphicSheet'), { ss
 const ChartExport = dynamic(() => import('../../components/ChartExport'), { ssr: false });
 
 const moduleComponents: Record<string, React.ComponentType<{ an: string }>> = {
-  admit: AdmitRecord,
-  vital: VitalSignsRecord,
   nursing: NursingProgressNotes,
   careplan: NursingCarePlan,
   // หน้า I/O เดิมรวมเข้าฟอร์มปรอทแล้ว — ลิงก์เก่า /io/<an> ไปที่ฟอร์มปรอทแทน
@@ -70,6 +67,10 @@ const moduleNames: Record<string, string> = {
 
 export default function NursingRecordPage({ params }: { params: Promise<{ module: string; an: string }> }) {
   const { module, an } = use(params);
+  /* หน้าสัญญาณชีพยุบรวมเข้าฟอร์มปรอทแล้ว ลิงก์/บุ๊กมาร์กเดิมพาไปฟอร์มปรอทแทน */
+  if (module === 'vital') redirect(`/ipd/nursing-records/graphic/${encodeURIComponent(an)}`);
+  /* หน้าแบบบันทึกรับผู้ป่วยแบบเต็มหน้ายุบแล้ว — ไปหน้าทะเบียนผู้ป่วยแล้วเปิดลิ้นชักแก้ไขของคนนั้น */
+  if (module === 'admit') redirect(`/ipd/patients?edit=${encodeURIComponent(an)}`);
   const Component = moduleComponents[module];
 
   if (!Component) {

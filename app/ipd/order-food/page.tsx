@@ -1,7 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Card,
   Table,
@@ -16,20 +15,37 @@ import {
   Modal,
   Input,
   Tooltip,
+  Checkbox,
 } from 'antd';
 import { FormSkeleton, tableLoading } from '@/app/components/Skeletons';
 import Swal from 'sweetalert2';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
+import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import axios from 'axios';
 import Navbar from '../../components/Navbar';
 import { MdOutlineFastfood } from 'react-icons/md';
-import { PiFloppyDiskBold, PiCopyBold, PiUserBold, PiClockBold, PiNotePencilBold, PiPrinterBold, PiTrashBold, PiLockSimpleBold } from 'react-icons/pi';
+import { PiFloppyDiskBold, PiCopyBold, PiUserBold, PiClockBold, PiNotePencilBold, PiPrinterBold, PiTrashBold, PiLockSimpleBold, PiWarningBold } from 'react-icons/pi';
+import DietComposer, { type Resolved } from './DietComposer';
+import dynamic from 'next/dynamic';
+import type { BedOrderRow } from './BedOrderPDF';
+import { getUserProfile } from '../../lib/auth';
 
+/*
+  ปุ่มพิมพ์ (ถัดจากเลือกมื้อ) = ใบรายการอาหารรายเตียง (เตียง · ชื่อ · มื้อ · อาหาร · หมายเหตุ)
+  หัวกระดาษและตารางแบบเดียวกับรายงานยอดอาหารตามตึกของบริษัท
+*/
+const BedOrderPDFModal = dynamic(() => import('./BedOrderPDFModal'), { ssr: false });
+import {
+  type NutritionMenu, type DietCategory, type DietHint, type MenuInfo,
+  buildMenuIndex, menuKey, missingHints,
+} from './dietMenu';
+
+// รายงานยอดอาหารตามตึกแสดงปี พ.ศ. ด้วยรูปแบบ BBBB ต้องเปิดปลั๊กอินนี้ก่อน
+dayjs.extend(buddhistEra);
 dayjs.locale('th');
 
-const { Option } = Select;
 
 // --- Interfaces ---
 interface PatientFood {
@@ -46,6 +62,13 @@ interface PatientFood {
   foodMealTime?: string; // มื้อที่สั่งอาหาร (breakfast/lunch/dinner)
   lastMeal: string | null;
   lastMealAddon?: string | null;
+  lastMealItemId?: number | null;
+  /** ประเภทห้องจากเตียงใน HIS (สามัญ / พิเศษ / VIP) null = ไม่ทราบ ให้พยาบาลเลือก */
+  /** รหัสโรคที่เกี่ยวกับอาหาร ใช้แนะนำหมวดเท่านั้น */
+  dxHints: DietHint[];
+  breakfastItemId?: number | null;
+  lunchItemId?: number | null;
+  dinnerItemId?: number | null;
   // รหัสรายการของแต่ละมื้อ ใช้สั่งยกเลิก null = ยังไม่ได้สั่งมื้อนั้น
   breakfastOrderId?: number | null;
   lunchOrderId?: number | null;
@@ -70,11 +93,6 @@ interface Ward {
   his_code: string;
 }
 
-interface NutritionMenu {
-  food_item_id: number;
-  food_name: string;
-  food_type_id: number | null;
-}
 
 interface FoodOrderAddon {
   food_order_id: number;
@@ -135,6 +153,12 @@ const PREV_MEAL: Record<MealKey, { source: MealKey; prevDay: boolean }> = {
 
 const MEAL_NUMBER: Record<MealKey, number> = { breakfast: 1, lunch: 2, dinner: 3 };
 
+// รหัสเมนูของแต่ละมื้อ ใช้คัดลอกด้วยรหัสแทนการเทียบชื่อ (ชื่อซ้ำ/สะกดต่างได้ รหัสไม่)
+const MEAL_ITEM_FIELD: Record<MealKey, 'breakfastItemId' | 'lunchItemId' | 'dinnerItemId'> = {
+  breakfast: 'breakfastItemId', lunch: 'lunchItemId', dinner: 'dinnerItemId',
+};
+const SOURCE_ITEM_FIELD: Record<MealSource, keyof PatientFood> = { ...MEAL_ITEM_FIELD, lastMeal: 'lastMealItemId' };
+
 // ฟิลด์ addon ที่คู่กับคอลัมน์ต้นทางแต่ละอัน
 const SOURCE_ADDON_FIELD: Record<MealSource, keyof PatientFood> = {
   breakfast: 'breakfastAddon',
@@ -150,6 +174,8 @@ interface CopyRow {
   menuName: string;
   addon: string | null;
   foodItemId: number;
+  /** พยาบาลติ๊กออกในหน้าต่างยืนยัน ไม่คัดลอกให้รายนี้ */
+  excluded?: boolean;
 }
 
 /*
@@ -168,8 +194,9 @@ const renderMealCell = (
   return (
     <div className="flex flex-col items-stretch gap-0.5">
       <div className="flex items-center gap-1">
-        <Tag color={color} className="flex-1 truncate m-0" title={menu}>
-          {menu.split(' ')[0]}
+        {/* แสดงชื่อเต็ม เพราะหมวดเฉพาะโรคอยู่ในชื่อ (เดิมตัดเหลือคำแรก "อาหารอ่อน เบาหวาน" จึงเหลือแค่ "อาหารอ่อน") */}
+        <Tag color={color} className="flex-1 m-0 whitespace-normal! h-auto! leading-snug py-0.5 text-left" title={menu}>
+          {menu.replace(/\s*\((สามัญ|พิเศษ|VIP)\)\s*$/, '')}
         </Tag>
         {/*
           รับแล้วจะไม่มีปุ่มลบให้กด แทนที่ด้วยกุญแจพร้อมบอกว่าใครรับไป
@@ -213,6 +240,10 @@ interface FoodOrderRecord {
   lunch_received: boolean | null;
   dinner_received: boolean | null;
   reciever_name: string | null;
+  breakfast_item_id?: number | null;
+  lunch_item_id?: number | null;
+  dinner_item_id?: number | null;
+  dx_hints?: DietHint[];
 }
 
 export default function OrderFoodPage() {
@@ -221,12 +252,22 @@ export default function OrderFoodPage() {
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [wards, setWards] = useState<Ward[]>([]);
   const [foodMenus, setFoodMenus] = useState<NutritionMenu[]>([]);
+  const [dietCategories, setDietCategories] = useState<DietCategory[]>([]);
+  /* แผงกำหนดอาหาร: ลักษณะอาหาร + หมวดเฉพาะโรค + ห้องสำรองสำหรับเตียงที่ HIS ไม่บอก + หมายเหตุ */
+  const [compBase, setCompBase] = useState<string | null>(null);
+  const [compCats, setCompCats] = useState<number[]>([]);
+  const [compClass, setCompClass] = useState<string | null>(null);
+  const [compNote, setCompNote] = useState('');
+  /* กรองรายชื่อ: ทั้งหมด / ยังไม่สั่งมื้อนี้ / มีรหัสโรคของหมวดนั้น / NPO */
+  const [listFilter, setListFilter] = useState<string>('all');
+  /* จอแคบ (ต่ำกว่า 2xl) แผงกำหนดอาหารเปิดเป็นลิ้นชัก ไม่ต้องเลื่อนลงไปท้ายตาราง */
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
   
   // Filters
   const [selectedWard, setSelectedWard] = useState<string | undefined>();
   const [orderDate, setOrderDate] = useState<dayjs.Dayjs>(dayjs());
   const [mealTime, setMealTime] = useState<string>('breakfast');
-  const [globalFoodType, setGlobalFoodType] = useState<string | null>(null);
 
   // View Mode
   const [isAddonMode, setIsAddonMode] = useState(false);
@@ -306,6 +347,7 @@ export default function OrderFoodPage() {
 
         const menuList = Array.isArray(menuRes.data) ? menuRes.data : menuRes.data.data || [];
         setFoodMenus(menuList);
+        setDietCategories(Array.isArray(menuRes.data) ? [] : menuRes.data.categories || []);
       } catch (error) {
         console.error("Error fetching data:", error);
       }
@@ -341,6 +383,11 @@ export default function OrderFoodPage() {
           lastMeal: p.dinner ?? p.lunch ?? p.breakfast ?? null,
           // addon ต้องมาจากมื้อเดียวกับที่เลือกเป็น "มื้อล่าสุด" ไม่งั้นจะได้หมายเหตุข้ามมื้อ
           lastMealAddon: p.dinner ? p.dinner_addon : p.lunch ? p.lunch_addon : p.breakfast ? p.breakfast_addon : null,
+          lastMealItemId: p.dinner ? p.dinner_item_id : p.lunch ? p.lunch_item_id : p.breakfast ? p.breakfast_item_id : null,
+          dxHints: p.dx_hints ?? [],
+          breakfastItemId: p.breakfast_item_id ?? null,
+          lunchItemId: p.lunch_item_id ?? null,
+          dinnerItemId: p.dinner_item_id ?? null,
           breakfast: p.breakfast,
           lunch: p.lunch,
           dinner: p.dinner,
@@ -366,7 +413,7 @@ export default function OrderFoodPage() {
       setLoadingFoodOrders(false);
     }
     setSelectedRowKeys([]);
-    setGlobalFoodType(null);
+    setListFilter('all');
     setIsAddonMode(false);
   }, [selectedWard, orderDate, wards]);
 
@@ -378,49 +425,83 @@ export default function OrderFoodPage() {
     if (isAddonMode) fetchAddonData();
   }, [isAddonMode, selectedWard, orderDate, mealTime]);
 
+  /* ทะเบียนเมนูแยกเป็น ลักษณะอาหาร × หมวดโรค × ห้อง ให้แผงกำหนดอาหารหาเมนูของแต่ละเตียงเอง */
+  const menuIdx = useMemo(() => buildMenuIndex(foodMenus, dietCategories), [foodMenus, dietCategories]);
+  const catIdByName = useMemo(() => new Map(dietCategories.map(c => [c.name, c.diet_category_id])), [dietCategories]);
+  const currentMeal = mealTime as MealKey;
+  const isNpoItem = useCallback(
+    (id: number | null | undefined) => !!id && menuIdx.byId.get(id)?.isNpo === true, [menuIdx]);
+
   // --- Handlers ---
-  const handleGlobalFoodTypeChange = (value: string) => {
-    setGlobalFoodType(value);
-    // เมื่อเลือกประเภทอาหารด้านบน ให้เปลี่ยนค่าในแถวที่ติ๊กเลือกไว้ทั้งหมด
-    if (selectedRowKeys.length > 0 && value) {
-      // หา foodItemId จาก foodMenus
-      const selectedMenu = foodMenus.find(m => m.food_name === value);
-      const foodItemId = selectedMenu?.food_item_id || 0;
-
-      setPatients(prev =>
-        prev.map(p => selectedRowKeys.includes(p.key) ? {
-          ...p,
-          foodType: value,
-          foodItemId,
-          foodOrderDate: orderDate.format('YYYY-MM-DD'),
-          foodMealTime: mealTime
-        } : p)
-      );
-    }
-  };
-
   const onSelectChange = (newSelectedRowKeys: React.Key[]) => {
     setSelectedRowKeys(newSelectedRowKeys);
-    // ถ้าเลือกคนเพิ่ม และมีการเลือกประเภทอาหารด้านบนไว้แล้ว ให้ใส่ค่าประเภทอาหารอัตโนมัติ
-    if (globalFoodType) {
-      const newlySelected = newSelectedRowKeys.filter(k => !selectedRowKeys.includes(k));
-      if (newlySelected.length > 0) {
-        // หา foodItemId จาก foodMenus
-        const selectedMenu = foodMenus.find(m => m.food_name === globalFoodType);
-        const foodItemId = selectedMenu?.food_item_id || 0;
+  };
 
-        setPatients(prev =>
-          prev.map(p => newlySelected.includes(p.key) && !p.foodType ? {
-            ...p,
-            foodType: globalFoodType,
-            foodItemId,
-            foodOrderDate: orderDate.format('YYYY-MM-DD'),
-            foodMealTime: mealTime
-          } : p)
-        );
-      }
+  /* ใส่ผลจากแผงกำหนดอาหารเป็นร่างให้เตียงที่หาเมนูเจอ เตียงที่หาไม่เจอคงค่าเดิมไว้ */
+  const applyDraft = (rows: Resolved<PatientFood>[]) => {
+    const byKey = new Map(rows.filter(r => r.info).map(r => [r.patient.key, r.info!]));
+    setPatients(prev => prev.map(p => {
+      const info = byKey.get(p.key);
+      return info ? {
+        ...p,
+        foodType: info.item.food_name,
+        foodItemId: info.item.food_item_id,
+        addonText: compNote.trim() || undefined,
+        foodOrderDate: orderDate.format('YYYY-MM-DD'),
+        foodMealTime: mealTime,
+      } : p;
+    }));
+    const skipped = rows.filter(r => !r.info);
+    if (skipped.length) {
+      Swal.fire({
+        icon: 'warning',
+        title: `ใส่ร่างแล้ว ${byKey.size} ราย`,
+        text: `เตียง ${skipped.map(r => r.patient.bed).join(', ')} ยังไม่มีเมนูที่ตรงห้อง ต้องเลือกให้ใหม่`,
+      });
     }
   };
+
+  /*
+    หน้าต่างคัดลอกมื้อ: ถ้าผู้ป่วยมีรหัสโรคแต่เมนูที่คัดลอกมาไม่มีหมวดนั้น
+    หาเมนูลักษณะเดียวกัน ห้องเดียวกัน ที่เพิ่มหมวดที่ขาด ให้กดเปลี่ยนได้ทีเดียว
+  */
+  const copyAlternative = (r: CopyRow): { lack: DietHint[]; alt: MenuInfo | null } => {
+    const info = menuIdx.byId.get(r.foodItemId);
+    const lack = missingHints(info, r.patient.dxHints, catIdByName);
+    if (!info || lack.length === 0) return { lack, alt: null };
+    const cats = [...new Set([...info.cats, ...lack.map(h => catIdByName.get(h.category)!)])];
+    return { lack, alt: menuIdx.byKey.get(menuKey(info.base, cats, info.cls)) ?? null };
+  };
+
+  const updateCopyRow = (key: React.Key, patch: Partial<CopyRow>) =>
+    setConfirmData(prev => prev && { ...prev, rows: prev.rows.map(x => (x.patient.key === key ? { ...x, ...patch } : x)) });
+
+  /* ร่างของมื้อที่กำลังสั่ง (เลือกไว้และยังไม่บันทึก) */
+  const draftRows = patients.filter(p =>
+    selectedRowKeys.includes(p.key) && p.foodType &&
+    p.foodOrderDate === orderDate.format('YYYY-MM-DD') && p.foodMealTime === mealTime);
+
+  /* ตัวเลขสรุปของมื้อที่เลือก */
+  const mealStats = useMemo(() => {
+    const field = MEAL_ITEM_FIELD[currentMeal];
+    const ordered = patients.filter(p => p[currentMeal]).length;
+    const npo = patients.filter(p => isNpoItem(p[field])).length;
+    return { ordered, pending: patients.length - ordered, npo };
+  }, [patients, currentMeal, isNpoItem]);
+
+  /* ตัวกรองรายชื่อ นับเฉพาะหมวดที่มีผู้ป่วยในหอตอนนี้ */
+  const hintCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const p of patients) for (const h of p.dxHints) m.set(h.category, (m.get(h.category) ?? 0) + 1);
+    return [...m.entries()].sort((a, b) => (catIdByName.get(a[0]) ?? 99) - (catIdByName.get(b[0]) ?? 99));
+  }, [patients, catIdByName]);
+
+  const visiblePatients = useMemo(() => patients.filter(p => {
+    if (listFilter === 'all') return true;
+    if (listFilter === 'pending') return !p[currentMeal];
+    if (listFilter === 'npo') return isNpoItem(p[MEAL_ITEM_FIELD[currentMeal]]);
+    return p.dxHints.some(h => h.category === listFilter);
+  }), [patients, listFilter, currentMeal, isNpoItem]);
 
   /**
    * แปลงผู้ป่วยเป็นแถวที่จะสั่ง โดยอ่านเมนูจากคอลัมน์ต้นทางที่เลือก
@@ -439,7 +520,12 @@ export default function OrderFoodPage() {
           // ยกหมายเหตุของมื้อต้นทางมาด้วย เพราะ upsert ฝั่งเซิร์ฟเวอร์เขียนทับ addon เสมอ
           // ถ้าส่งค่าว่างไป หมายเหตุที่พยาบาลเคยบันทึกไว้ของมื้อปลายทางจะหายทั้งหอ
           addon: (p[SOURCE_ADDON_FIELD[source]] as string | null | undefined) ?? null,
-          foodItemId: foodMenus.find(m => m.food_name === menuName)?.food_item_id ?? 0,
+          // รหัสเดิมต้องยังเปิดอยู่ ถ้าเมนูถูกปิดไปแล้วได้ 0 แล้วหน้าต่างยืนยันจะบอกว่าข้าม
+          foodItemId: (() => {
+            const id = Number(p[SOURCE_ITEM_FIELD[source]] ?? 0);
+            if (id && menuIdx.byId.has(id)) return id;
+            return foodMenus.find(m => m.food_name === menuName)?.food_item_id ?? 0;
+          })(),
         };
       });
 
@@ -546,7 +632,7 @@ export default function OrderFoodPage() {
 
     // เมนูที่เทียบรหัสในระบบไม่เจอต้องไม่ถูกส่งไป ไม่งั้นจะบันทึก food_item_id = 0
     // ซึ่งเป็นรายการอาหารที่ไม่มีอยู่จริง แล้วครัวจะไม่รู้ว่าต้องทำอะไรให้
-    const orderable = confirmData.rows.filter(r => r.foodItemId > 0);
+    const orderable = confirmData.rows.filter(r => r.foodItemId > 0 && !r.excluded);
     if (orderable.length === 0) return;
 
     setConfirming(true);
@@ -617,7 +703,7 @@ export default function OrderFoodPage() {
       const invalidPatients = selectedPatients.filter(p => !p.foodType);
 
       if (invalidPatients.length > 0) {
-        Swal.fire({ icon: 'error', title: 'ผิดพลาด', text: 'กรุณาระบุ "ประเภทอาหาร" ด้านบนก่อน หรือใช้ปุ่มสั่งเหมือนมื้อล่าสุด', timer: 2500, showConfirmButton: false });
+        Swal.fire({ icon: 'error', title: 'ผิดพลาด', text: 'ผู้ป่วยที่ติ๊กไว้บางรายยังไม่มีร่างอาหาร ใช้แผง "กำหนดอาหาร" ใส่เป็นร่างก่อน หรือใช้ปุ่มสั่งเหมือนมื้อล่าสุด', timer: 2500, showConfirmButton: false });
         return;
       }
     }
@@ -818,28 +904,23 @@ export default function OrderFoodPage() {
       align: 'center',
       render: (text) => <span className="font-bold text-gray-700">{text}</span>
     },
-    { 
-      title: 'HN / AN', 
-      key: 'hn_an', 
-      width: 140,
+    {
+      title: 'ผู้ป่วย · ข้อมูลประกอบการเลือก',
+      key: 'patient',
+      width: 300,
       render: (_, record) => (
-        <div className="flex flex-col text-xs">
-          <span className="text-blue-600 font-semibold">{record.hn}</span>
-          <span className="text-gray-500">{record.an}</span>
-        </div>
-      )
-    },
-    { 
-      title: 'ชื่อ-สกุล', 
-      dataIndex: 'name', 
-      key: 'name',
-      width: 200,
-      render: (text) => (
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded-full bg-teal-100 text-teal-700 flex items-center justify-center shrink-0">
-            <PiUserBold />
+        <div className="flex flex-col gap-1">
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="font-semibold text-[var(--brand-text)]">{record.name}</span>
+            <span className="text-xs text-gray-400">HN {record.hn} · AN {record.an}</span>
           </div>
-          <span className="font-semibold text-[var(--brand-text)]">{text}</span>
+          <div className="flex flex-wrap gap-1">
+            {record.dxHints.map(h => (
+              <Tooltip key={h.category} title={`${h.icd} จาก${h.source === 'ipd' ? 'การนอนครั้งนี้' : 'ประวัติ OPD 2 ปี'} · แนะนำอาหาร${h.category}`}>
+                <Tag color="purple" className="m-0! rounded-full!">{h.label} ({h.icd}) → {h.category}</Tag>
+              </Tooltip>
+            ))}
+          </div>
         </div>
       )
     },
@@ -847,7 +928,7 @@ export default function OrderFoodPage() {
       title: mealColumnTitle('มื้อเช้า', 'breakfast'),
       dataIndex: 'breakfast',
       key: 'breakfast',
-      width: 150,
+      width: 170,
       align: 'center',
       render: (text, record) => renderMealCell(text, record.breakfastAddon, 'blue',
         record.breakfastOrderId ? () => openCancelModal(record, 'breakfast') : undefined,
@@ -857,7 +938,7 @@ export default function OrderFoodPage() {
       title: mealColumnTitle('มื้อกลางวัน', 'lunch'),
       dataIndex: 'lunch',
       key: 'lunch',
-      width: 160,
+      width: 170,
       align: 'center',
       render: (text, record) => renderMealCell(text, record.lunchAddon, 'orange',
         record.lunchOrderId ? () => openCancelModal(record, 'lunch') : undefined,
@@ -867,7 +948,7 @@ export default function OrderFoodPage() {
       title: mealColumnTitle('มื้อเย็น', 'dinner'),
       dataIndex: 'dinner',
       key: 'dinner',
-      width: 150,
+      width: 170,
       align: 'center',
       render: (text, record) => renderMealCell(text, record.dinnerAddon, 'purple',
         record.dinnerOrderId ? () => openCancelModal(record, 'dinner') : undefined,
@@ -879,25 +960,28 @@ export default function OrderFoodPage() {
       key: 'lastMeal',
       width: 130,
       align: 'center',
-      render: (text) => text ? <Tag color="default" className="w-full truncate border-gray-300">{text.split(' ')[0]}</Tag> : <span className="text-gray-300">-</span>
+      render: (text) => text ? <Tag color="default" className="w-full whitespace-normal! h-auto! leading-snug border-gray-300">{text.replace(/\s*\((สามัญ|พิเศษ|VIP)\)\s*$/, '')}</Tag> : <span className="text-gray-300">-</span>
     },
     {
-      title: 'อาหารที่สั่ง',
+      title: `ร่าง${SOURCE_LABEL[currentMeal]}`,
       key: 'foodOrdered',
-      width: 180,
+      width: 210,
       render: (_, record) => {
         if (!record.foodType) {
-          return <span className="text-gray-300 text-xs">ยังไม่ได้สั่ง</span>;
+          return <span className="text-gray-300 text-xs">-</span>;
         }
+        const lack = missingHints(menuIdx.byId.get(record.foodItemId ?? 0), record.dxHints, catIdByName);
         return (
-          <div className="space-y-1">
-            <Tag color="green" className="whitespace-normal h-auto py-0.5">
-              {record.foodType}
-            </Tag>
-            {record.addonText && (
-              <div className="text-xs text-gray-500 italic break-words">
-                {record.addonText}
+          <div className="rounded-md border-[1.5px] border-dashed border-emerald-500 bg-emerald-50 px-2 py-1 text-xs">
+            <div className="font-medium text-emerald-900">{record.foodType}</div>
+            {record.addonText && <div className="text-gray-500 italic break-words">{record.addonText}</div>}
+            {lack.length > 0 ? (
+              <div className="text-amber-700 flex gap-1 mt-0.5">
+                <PiWarningBold className="shrink-0 mt-0.5" aria-hidden />
+                มี {lack.map(h => h.label).join(', ')} แต่ไม่ได้เลือก{lack.map(h => h.category).join(', ')}
               </div>
+            ) : (
+              <div className="text-gray-500">ยังไม่บันทึก</div>
             )}
           </div>
         );
@@ -1051,21 +1135,29 @@ export default function OrderFoodPage() {
     }
   };
 
-  const router = useRouter();
 
   const rowSelection = {
     selectedRowKeys,
     onChange: onSelectChange,
   };
 
-  const handlePrint = () => {
-    const params = new URLSearchParams({
-      ward: selectedWard || '',
-      date: orderDate.format('YYYY-MM-DD'),
-      meal: mealTime,
-    });
-    router.push(`/ipd/order-food/summary-orders?${params.toString()}`);
-  };
+  /*
+    ใบรายการรายเตียงใช้รายการที่โหลดไว้แล้วในหน้านี้ (ตึก + วันที่ + มื้อที่เลือก)
+    ไม่รวมร่างที่ยังไม่บันทึก เพราะใบนี้ต้องตรงกับที่ครัวเห็น
+  */
+  const bedOrderRows: BedOrderRow[] = useMemo(() => patients
+    .filter(p => p[currentMeal])
+    .map(p => ({
+      bed: p.bed,
+      name: p.name,
+      meal: SOURCE_LABEL[currentMeal],
+      mealNo: MEAL_NUMBER[currentMeal],
+      food: p[currentMeal] as string,
+      addon: (p[SOURCE_ADDON_FIELD[currentMeal]] as string | null | undefined) ?? null,
+      received: !!p[`${currentMeal}Received` as 'breakfastReceived'],
+    })), [patients, currentMeal]);
+
+  const handlePrint = () => setPrintOpen(true);
 
   return (
     <div className="bg-slate-50 min-h-screen font-sans pb-10">
@@ -1120,7 +1212,11 @@ export default function OrderFoodPage() {
               <label className="block text-xs font-semibold text-gray-500 mb-1">มื้ออาหาร</label>
               <Radio.Group 
                 value={mealTime} 
-                onChange={e => setMealTime(e.target.value)}
+                onChange={e => {
+                  // ร่างผูกกับมื้อ เปลี่ยนมื้อแล้วล้างร่างทิ้ง กันร่างมื้อเช้าถูกบันทึกเป็นมื้อกลางวัน
+                  setMealTime(e.target.value);
+                  setPatients(prev => prev.map(p => p.foodType ? { ...p, foodType: null, foodItemId: undefined, addonText: undefined } : p));
+                }}
                 optionType="button" 
                 buttonStyle="solid"
                 className="flex"
@@ -1131,21 +1227,30 @@ export default function OrderFoodPage() {
               </Radio.Group>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-gray-500 mb-1">ประเภทอาหาร</label>
-              <Select
-                className="w-64"
-                size="middle"
-                placeholder="กำหนดประเภทอาหาร (ทุกคนที่เลือก)"
-                value={globalFoodType}
-                onChange={handleGlobalFoodTypeChange}
-                showSearch
-                optionFilterProp="children"
-                allowClear
-              >
-                {foodMenus.map(opt => <Option key={opt.food_item_id} value={opt.food_name}>{opt.food_name}</Option>)}
-              </Select>
-            </div>
+            {/* พิมพ์ตาม ตึก · วันที่ · มื้อ ที่เลือกข้างหน้า */}
+            <Button
+              icon={<PiPrinterBold className="text-lg" />}
+              onClick={handlePrint}
+              disabled={!selectedWard}
+              className="bg-rose-600! border-rose-600! text-white! hover:bg-rose-500! hover:border-rose-500! font-semibold"
+            >
+              พิมพ์ใบรายการอาหาร{SOURCE_LABEL[currentMeal]}
+            </Button>
+
+            {!isAddonMode && patients.length > 0 && (
+              <div className="flex gap-2 ml-auto" aria-label={`สรุป${SOURCE_LABEL[currentMeal]}`}>
+                {[
+                  { label: `สั่ง${SOURCE_LABEL[currentMeal]}แล้ว`, value: `${mealStats.ordered} / ${patients.length}`, tone: '#10b981' },
+                  { label: 'ยังไม่สั่ง', value: mealStats.pending, tone: '#f59e0b' },
+                  { label: 'NPO', value: mealStats.npo, tone: '#ef4444' },
+                ].map(k => (
+                  <div key={k.label} className="rounded-lg px-3 py-1 border-l-4 min-w-24" style={{ borderLeftColor: k.tone, backgroundColor: k.tone + '14' }}>
+                    <div className="text-[11px] text-gray-500 leading-tight">{k.label}</div>
+                    <div className="text-lg font-bold leading-tight text-gray-800">{k.value}</div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Action Buttons Top */}
@@ -1175,7 +1280,9 @@ export default function OrderFoodPage() {
                   if (next) fetchAddonData();
                   else fetchFoodOrders();
                 }}
-                className={isAddonMode ? "bg-amber-500 hover:bg-amber-400 border-none shadow-md shadow-amber-500/30" : "text-amber-600 border-amber-500 hover:bg-amber-50"}
+                className={isAddonMode ? "bg-amber-500 hover:bg-amber-400 border-none shadow-md shadow-amber-500/30" : "font-semibold hover:brightness-105"}
+                // สีเหลืองล็อกไว้ทั้งสองธีม: ธีมมืดหรี่สีพื้นลง ตัวหนังสือสีเข้มจะจมหายถ้าปล่อยให้เปลี่ยนตาม
+                style={isAddonMode ? undefined : { backgroundColor: '#fbbf24', borderColor: '#fbbf24', color: '#422006' }}
               >
                 {isAddonMode ? "กลับไปหน้าสั่งอาหารปกติ" : "ระบุ Addon เพิ่มเติม"}
               </Button>
@@ -1184,18 +1291,11 @@ export default function OrderFoodPage() {
                 <Button 
                   icon={<PiCopyBold className="text-lg" />} 
                   onClick={handleCopyLastMeal}
-                  className="text-[var(--brand-text)] border-[#006b5f] hover:bg-teal-50"
+                  className="bg-sky-600! border-sky-600! text-white! hover:bg-sky-500! hover:border-sky-500! font-semibold"
                 >
                   สั่งเหมือนมื้อล่าสุด
                 </Button>
               )}
-              <Button
-                icon={<PiPrinterBold className="text-lg" />}
-                onClick={handlePrint}
-                className="text-blue-600 border-blue-500 hover:bg-blue-50"
-              >
-                พิมพ์ใบสรุปรายการอาหาร
-              </Button>
               <Button
                 type="primary"
                 icon={<PiFloppyDiskBold className="text-lg" />}
@@ -1220,20 +1320,102 @@ export default function OrderFoodPage() {
               className="[&_.ant-table-thead_.ant-table-cell]:bg-[#006b5f]! [&_.ant-table-thead_.ant-table-cell]:text-white! [&_.ant-table-thead_.ant-table-cell]:font-semibold!"
             />
           ) : (
-            <Table<PatientFood>
-              rowSelection={rowSelection}
-              columns={columns}
-              dataSource={patients}
-              rowKey="key"
-              {...tableLoading(loadingFoodOrders, patients)}
-              pagination={false}
-              size="middle"
-              bordered
-              className="[&_.ant-table-thead_.ant-table-cell]:bg-[#006b5f]! [&_.ant-table-thead_.ant-table-cell]:text-white! [&_.ant-table-thead_.ant-table-cell]:font-semibold!"
-            />
+            <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_360px] gap-4 items-start">
+              <div className="min-w-0">
+                {/* กรองรายชื่อ: ช่วยไม่ให้ตกหล่น และหยิบกลุ่มโรคเดียวกันมาสั่งพร้อมกัน */}
+                <div className="flex flex-wrap items-center gap-1.5 mb-2" role="group" aria-label="กรองรายชื่อผู้ป่วย">
+                  {[
+                    { v: 'all', label: `ทั้งหมด ${patients.length}` },
+                    { v: 'pending', label: `ยังไม่สั่ง${SOURCE_LABEL[currentMeal]} ${mealStats.pending}` },
+                    ...hintCounts.map(([c, n]) => ({ v: c, label: `${c} ${n}` })),
+                    ...(mealStats.npo ? [{ v: 'npo', label: `NPO ${mealStats.npo}` }] : []),
+                  ].map(f => (
+                    <Tag.CheckableTag key={f.v} checked={listFilter === f.v} onChange={() => setListFilter(f.v)}
+                      className="border! border-gray-300! rounded-full! px-3! py-0.5! text-sm! m-0!">
+                      {f.label}
+                    </Tag.CheckableTag>
+                  ))}
+                  {listFilter !== 'all' && visiblePatients.length > 0 && (
+                    <Button size="small" type="link" onClick={() => setSelectedRowKeys(visiblePatients.map(p => p.key))}>
+                      เลือกทั้ง {visiblePatients.length} รายที่แสดง
+                    </Button>
+                  )}
+                </div>
+                <Table<PatientFood>
+                  rowSelection={rowSelection}
+                  columns={columns}
+                  dataSource={visiblePatients}
+                  rowKey="key"
+                  {...tableLoading(loadingFoodOrders, visiblePatients)}
+                  pagination={false}
+                  size="middle"
+                  bordered
+                  scroll={{ x: 1100 }}
+                  className="[&_.ant-table-thead_.ant-table-cell]:bg-[#006b5f]! [&_.ant-table-thead_.ant-table-cell]:text-white! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-row-selected>td]:bg-emerald-50! [&_.ant-table-row-selected:hover>td]:bg-emerald-100!"
+                />
+              </div>
+              <div className="hidden 2xl:block 2xl:sticky 2xl:top-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+                <DietComposer<PatientFood>
+                  selected={patients.filter(p => selectedRowKeys.includes(p.key))}
+                  idx={menuIdx}
+                  categories={dietCategories}
+                  base={compBase}
+                  onBase={setCompBase}
+                  cats={compCats}
+                  onCats={setCompCats}
+                  roomClass={compClass}
+                  onRoomClass={setCompClass}
+                  note={compNote}
+                  onNote={setCompNote}
+                  mealLabel={`${SOURCE_LABEL[currentMeal]} ${orderDate.format('DD/MM/YYYY')}`}
+                  onApply={applyDraft}
+                  onSave={handleSave}
+                  draftCount={draftRows.length}
+                />
+              </div>
+              <div className="2xl:hidden">
+                {selectedRowKeys.length > 0 && !composerOpen && (
+                  <Button type="primary" size="large" shape="round" icon={<PiNotePencilBold />}
+                    onClick={() => setComposerOpen(true)}
+                    className="fixed! bottom-6 right-6 z-40 shadow-xl bg-[#006b5f]! h-12! px-6! font-bold">
+                    กำหนดอาหาร {selectedRowKeys.length} ราย{draftRows.length ? ` · ร่าง ${draftRows.length}` : ''}
+                  </Button>
+                )}
+                <Drawer open={composerOpen} onClose={() => setComposerOpen(false)} placement="right"
+                  styles={{ wrapper: { width: 400 }, body: { padding: 16 } }} title="กำหนดอาหาร">
+                  <DietComposer<PatientFood>
+                  selected={patients.filter(p => selectedRowKeys.includes(p.key))}
+                  idx={menuIdx}
+                  categories={dietCategories}
+                  base={compBase}
+                  onBase={setCompBase}
+                  cats={compCats}
+                  onCats={setCompCats}
+                  roomClass={compClass}
+                  onRoomClass={setCompClass}
+                  note={compNote}
+                  onNote={setCompNote}
+                  mealLabel={`${SOURCE_LABEL[currentMeal]} ${orderDate.format('DD/MM/YYYY')}`}
+                  onApply={rows => { applyDraft(rows); setComposerOpen(false); }}
+                  onSave={() => { setComposerOpen(false); handleSave(); }}
+                  draftCount={draftRows.length}
+                  />
+                </Drawer>
+              </div>
+            </div>
           )}
 
         </Card>
+
+        {printOpen && <BedOrderPDFModal
+          open
+          onClose={() => setPrintOpen(false)}
+          wardName={wards.find(w => w.his_code === selectedWard)?.ward_name ?? ''}
+          date={orderDate}
+          mealName={SOURCE_LABEL[currentMeal]}
+          rows={bedOrderRows}
+          printedBy={getUserProfile()?.fullname || getUserProfile()?.name || '-'}
+        />}
 
         {/* History Drawer */}
         <Drawer
@@ -1393,7 +1575,7 @@ export default function OrderFoodPage() {
               key="confirm"
               type="primary"
               loading={confirming}
-              disabled={loadingTarget !== null || !confirmData || confirmData.rows.every(r => r.foodItemId === 0)}
+              disabled={loadingTarget !== null || !confirmData || confirmData.rows.every(r => r.foodItemId === 0 || r.excluded)}
               className="bg-[#006b5f] hover:bg-[#005a50]"
               onClick={handleConfirmCopyLastMeal}
             >
@@ -1406,8 +1588,9 @@ export default function OrderFoodPage() {
           )}
 
           {confirmData && (() => {
-            const orderable = confirmData.rows.filter(r => r.foodItemId > 0);
+            const orderable = confirmData.rows.filter(r => r.foodItemId > 0 && !r.excluded);
             const unknown = confirmData.rows.filter(r => r.foodItemId === 0);
+            const excludedCount = confirmData.rows.filter(r => r.foodItemId > 0 && r.excluded).length;
             return (
               <div className="space-y-4">
                 {/* ประโยคเดียวจบว่าเอาอะไรไปใส่ที่ไหน แบบเดียวกับหน้าประเมินระดับการดูแลรายเวร */}
@@ -1431,26 +1614,50 @@ export default function OrderFoodPage() {
                     <table className="w-full text-sm">
                       <thead className="bg-gray-100 sticky top-0">
                         <tr>
+                          <th className="px-2 py-2 w-8" aria-label="คัดลอก"></th>
                           <th className="px-3 py-2 text-left font-semibold">เตียง</th>
                           <th className="px-3 py-2 text-left font-semibold">ชื่อผู้ป่วย</th>
                           <th className="px-3 py-2 text-left font-semibold">อาหารที่จะสั่ง</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {confirmData.rows.map(r => (
-                          <tr key={r.patient.key} className="border-t border-gray-200 hover:bg-gray-50">
-                            <td className="px-3 py-2 font-semibold text-gray-700">{r.patient.bed}</td>
-                            <td className="px-3 py-2 text-gray-700">{r.patient.name}</td>
+                        {confirmData.rows.map(r => {
+                          const { lack, alt } = copyAlternative(r);
+                          return (
+                          <tr key={r.patient.key} className={`border-t border-gray-200 ${r.excluded ? 'opacity-50' : 'hover:bg-gray-50'}`}>
+                            <td className="px-2 py-2 align-top">
+                              <Checkbox
+                                checked={r.foodItemId > 0 && !r.excluded}
+                                disabled={r.foodItemId === 0}
+                                onChange={e => updateCopyRow(r.patient.key, { excluded: !e.target.checked })}
+                                aria-label={`คัดลอกให้เตียง ${r.patient.bed}`}
+                              />
+                            </td>
+                            <td className="px-3 py-2 font-semibold text-gray-700 align-top">{r.patient.bed}</td>
+                            <td className="px-3 py-2 text-gray-700 align-top">{r.patient.name}</td>
                             <td className="px-3 py-2">
                               {r.foodItemId > 0
                                 ? <Tag color="green" className="whitespace-normal h-auto py-0.5">{r.menuName}</Tag>
-                                : <Tag color="red" className="whitespace-normal h-auto py-0.5">{r.menuName} — ไม่พบเมนูนี้ในระบบ</Tag>}
+                                : <Tag color="orange" className="whitespace-normal h-auto py-0.5">{r.menuName} — เมนูนี้ถูกปิดแล้วหรือไม่พบ</Tag>}
                               {r.addon && (
                                 <div className="text-xs text-gray-500 italic break-words">{r.addon}</div>
                               )}
+                              {r.foodItemId === 0 && <div className="text-xs text-violet-700">ข้ามไว้ก่อน · สั่งเองทีละราย</div>}
+                              {lack.length > 0 && !r.excluded && (
+                                <div className="text-xs text-amber-700 mt-0.5">
+                                  ⚠ มี {lack.map(h => `${h.label} (${h.icd})`).join(', ')} แต่เมนูไม่ใช่อาหาร{lack.map(h => h.category).join(', ')}
+                                  {alt && (
+                                    <Button type="link" size="small" className="p-0! h-auto! ml-1 text-xs!"
+                                      onClick={() => updateCopyRow(r.patient.key, { foodItemId: alt.item.food_item_id, menuName: alt.item.food_name })}>
+                                      เปลี่ยนเป็น &quot;{alt.item.food_name}&quot;
+                                    </Button>
+                                  )}
+                                </div>
+                              )}
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1477,8 +1684,11 @@ export default function OrderFoodPage() {
                   */}
                   {unknown.length > 0 && (
                     <p className="text-xs text-red-600 mt-1 mb-0">
-                      ⚠ ข้าม {unknown.length} รายการที่เทียบเมนูในระบบไม่ได้ ต้องเลือกประเภทอาหารให้ใหม่เอง
+                      ⚠ ข้าม {unknown.length} รายการที่เมนูเดิมถูกปิดแล้วหรือไม่พบ ต้องเลือกอาหารให้ใหม่เอง
                     </p>
+                  )}
+                  {excludedCount > 0 && (
+                    <p className="text-xs text-gray-600 mt-1 mb-0">✓ ติ๊กออก {excludedCount} ราย ไม่คัดลอกให้</p>
                   )}
                 </div>
               </div>

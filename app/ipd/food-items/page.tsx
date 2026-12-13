@@ -28,6 +28,13 @@ const { Title, Text } = Typography;
 const FOOD_CLASSES = ['สามัญ', 'พิเศษ', 'VIP', 'สายยาง'] as const;
 type FoodClass = typeof FOOD_CLASSES[number];
 const isFoodClass = (v: string | null): v is FoodClass => FOOD_CLASSES.includes(v as FoodClass);
+/*
+  อาหารหนึ่งชื่อเป็นได้กลุ่มเดียว: อาหารทางสายยาง หรืออาหารห้อง (สามัญ / พิเศษ / VIP)
+  เพราะสายยางคิดราคาคนละแบบกับอาหารห้อง ถ้าปนกันพยาบาลเลือกผิดประเภทแล้วเงินผิด
+*/
+const TUBE: FoodClass = 'สายยาง';
+const isTube = (c: string | null | undefined) => c === TUBE;
+const ROOM_ONLY = FOOD_CLASSES.filter(c => !isTube(c));
 
 /* จุดสีประจำประเภท ใช้คู่กับชื่อประเภทเสมอ ไม่ใช้สีอย่างเดียว */
 const CLASS_DOT: Record<string, string> = {
@@ -40,6 +47,12 @@ const CLASS_DOT: Record<string, string> = {
 /** ตัดวงเล็บประเภทที่ผู้ใช้พิมพ์ติดมาท้ายชื่อ ให้ตัวอย่างบนหน้าจอตรงกับที่เซิร์ฟเวอร์จะบันทึกจริง */
 const stripClassSuffix = (name: string) =>
     name.replace(/\s*\(\s*(สามัญ|พิเศษ|VIP|สายยาง)\s*\)\s*$/i, '').trim();
+
+/** หมวดอาหารเฉพาะโรค จากตาราง diet_categories (เบาหวาน / จืด / เก๊าต์ / Low fat ...) */
+interface DietCategory {
+    diet_category_id: number;
+    name: string;
+}
 
 /** เทียบชื่อซ้ำแบบตัดช่องว่างและไม่สนตัวพิมพ์ ให้ตรงกับกติกาของเซิร์ฟเวอร์ */
 const normalizeName = (name: string) => name.replace(/\s+/g, '').toLowerCase();
@@ -54,6 +67,7 @@ interface FoodItem {
     created_by_name: string | null;
     updated_at: string | null;
     updated_by_name: string | null;
+    diet_category_ids: number[];
 }
 
 /** อาหารหนึ่งอย่าง รวมทุกประเภทห้องของมัน */
@@ -61,6 +75,8 @@ interface FoodGroup {
     key: string;
     name: string;
     variants: FoodItem[];
+    /** หมวดอาหารเฉพาะโรคของอาหารนี้ (ว่าง = อาหารทั่วไป) */
+    catIds: number[];
     /** ประเภทห้องที่ยังไม่มี (เฉพาะอาหารที่แยกประเภทห้อง ไม่รวมรายการพิเศษอย่างงดอาหาร) */
     missing: FoodClass[];
     activeCount: number;
@@ -80,6 +96,10 @@ export default function FoodItemsPage() {
 
     const [foodName, setFoodName] = useState('');
     const [classes, setClasses] = useState<FoodClass[]>([]);
+    const [categories, setCategories] = useState<DietCategory[]>([]);
+    const [dietIds, setDietIds] = useState<number[]>([]);
+    /* กรองตารางตามหมวด: 'all' | 0 (อาหารทั่วไป) | diet_category_id */
+    const [catFilter, setCatFilter] = useState<'all' | number>('all');
 
     const [keyword, setKeyword] = useState('');
     const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'off'>('all');
@@ -99,7 +119,10 @@ export default function FoodItemsPage() {
         setLoading(true);
         try {
             const res = await axios.get('/api/v1/nutrition/food-items', { headers: authHeaders() });
-            if (res.data?.success) setItems(res.data.data ?? []);
+            if (res.data?.success) {
+                setItems((res.data.data ?? []).map((i: FoodItem) => ({ ...i, diet_category_ids: i.diet_category_ids ?? [] })));
+                setCategories(res.data.categories ?? []);
+            }
         } catch (error) {
             Swal.fire({ icon: 'error', title: 'ดึงรายการเมนูไม่สำเร็จ', text: errorText(error), timer: 3000, showConfirmButton: false });
         } finally {
@@ -118,7 +141,7 @@ export default function FoodItemsPage() {
             const key = normalizeName(name);
             let g = map.get(key);
             if (!g) {
-                g = { key, name, variants: [], missing: [], activeCount: 0, lastAdded: null };
+                g = { key, name, variants: [], catIds: it.diet_category_ids, missing: [], activeCount: 0, lastAdded: null };
                 map.set(key, g);
             }
             g.variants.push(it);
@@ -126,8 +149,10 @@ export default function FoodItemsPage() {
         for (const g of map.values()) {
             g.variants.sort((a, b) => classRank(a.food_type_name) - classRank(b.food_type_name));
             const has = new Set(g.variants.map(v => v.food_type_name));
+            /* ปุ่ม "+ เพิ่มประเภท" ให้เฉพาะกลุ่มเดียวกัน: อาหารห้องไม่เสนอสายยาง สายยางไม่เสนอห้อง */
+            const tube = g.variants.some(v => isTube(v.food_type_name));
             g.missing = g.variants.some(v => isFoodClass(v.food_type_name))
-                ? FOOD_CLASSES.filter(c => !has.has(c))
+                ? FOOD_CLASSES.filter(c => !has.has(c) && isTube(c) === tube)
                 : [];
             g.activeCount = g.variants.filter(v => v.is_active).length;
             g.lastAdded = g.variants
@@ -138,12 +163,26 @@ export default function FoodItemsPage() {
     }, [items]);
 
     /* ── ฟอร์มเพิ่มเมนู ── */
-    const baseName = stripClassSuffix(foodName);
+    const catName = useMemo(() => new Map(categories.map(c => [c.diet_category_id, c.name])), [categories]);
+    /* หมวดที่ติ๊ก เรียงตามลำดับทะเบียน ให้ชื่อออกมาเหมือนที่เซิร์ฟเวอร์ประกอบ */
+    const pickedCats = categories.filter(c => dietIds.includes(c.diet_category_id));
+    const typedName = stripClassSuffix(foodName);
+    /* ตัดชื่อหมวดที่พิมพ์ติดท้ายมาเอง จะได้ไม่เป็น "ข้าวต้ม เบาหวาน เบาหวาน" (กติกาเดียวกับเซิร์ฟเวอร์) */
+    const plainName = [...pickedCats].reverse().reduce((n, c) => {
+        const tail = ` ${c.name}`;
+        return n.toLowerCase().endsWith(tail.toLowerCase()) ? n.slice(0, -tail.length).trim() : n;
+    }, typedName);
+    const baseName = plainName ? [plainName, ...pickedCats.map(c => c.name)].join(' ') : '';
     /* ชื่อที่กรอกตรงกับอาหารที่มีอยู่ → ประเภทที่มีแล้วติ๊กไม่ได้ ไม่ต้องรอให้เซิร์ฟเวอร์บอกว่าข้าม */
     const existing = baseName ? groups.find(g => g.key === normalizeName(baseName)) : undefined;
     const existingClasses = new Set(existing?.variants.map(v => v.food_type_name) ?? []);
-    const pickable = FOOD_CLASSES.filter(c => classes.includes(c) && !existingClasses.has(c));
-    const allTaken = !!existing && FOOD_CLASSES.every(c => existingClasses.has(c));
+    /* กลุ่มที่ล็อกไว้: จากที่ติ๊กอยู่ หรือจากเมนูชื่อนี้ที่มีอยู่แล้ว (null = ยังไม่ล็อก) */
+    const lockTube: boolean | null = existing?.variants.some(v => isTube(v.food_type_name)) ? true
+        : existing?.variants.some(v => isFoodClass(v.food_type_name)) ? false
+        : classes.length ? classes.some(isTube) : null;
+    const blocked = (c: FoodClass) => lockTube !== null && isTube(c) !== lockTube;
+    const pickable = FOOD_CLASSES.filter(c => classes.includes(c) && !existingClasses.has(c) && !blocked(c));
+    const allTaken = !!existing && FOOD_CLASSES.filter(c => !blocked(c)).every(c => existingClasses.has(c));
     const canSave = !!baseName && pickable.length > 0;
     const whyDisabled = !baseName
         ? 'กรอกชื่ออาหารก่อน'
@@ -156,7 +195,7 @@ export default function FoodItemsPage() {
         setSaving(true);
         try {
             const res = await axios.post('/api/v1/nutrition/food-items',
-                { food_name: baseName, classes: pickable },
+                { food_name: plainName, classes: pickable, diet_category_ids: pickedCats.map(c => c.diet_category_id) },
                 { headers: authHeaders() });
             if (res.data?.success) {
                 Swal.fire({ icon: 'success', title: res.data.message, timer: 2000, showConfirmButton: false });
@@ -166,6 +205,8 @@ export default function FoodItemsPage() {
                 setStatusFilter('all');
                 setFoodName('');
                 setClasses([]);
+                setDietIds([]);
+                setCatFilter('all');
                 await fetchItems();
             }
         } catch (error) {
@@ -222,7 +263,7 @@ export default function FoodItemsPage() {
         setBusyKey(`add:${g.key}:${cls}`);
         try {
             const res = await axios.post('/api/v1/nutrition/food-items',
-                { food_name: g.name, classes: [cls] },
+                { food_name: g.name, classes: [cls], diet_category_ids: g.catIds },
                 { headers: authHeaders() });
             if (res.data?.success) {
                 Swal.fire({ icon: 'success', title: res.data.message, timer: 1500, showConfirmButton: false });
@@ -248,9 +289,15 @@ export default function FoodItemsPage() {
         return groups.filter(g => {
             if (statusFilter === 'active' && g.activeCount === 0) return false;
             if (statusFilter === 'off' && g.activeCount === g.variants.length) return false;
+            if (catFilter === 0 && g.catIds.length > 0) return false;
+            if (typeof catFilter === 'number' && catFilter > 0 && !g.catIds.includes(catFilter)) return false;
             return !kw || g.key.includes(kw);
         });
-    }, [groups, keyword, statusFilter]);
+    }, [groups, keyword, statusFilter, catFilter]);
+
+    const catCount = (id: number) => id === 0
+        ? groups.filter(g => g.catIds.length === 0).length
+        : groups.filter(g => g.catIds.includes(id)).length;
 
     /* ป้ายประเภทห้อง + สวิตช์ ใช้ทั้งคอลัมน์ของจอกว้าง และใต้ชื่ออาหารบนมือถือ */
     const renderVariants = (g: FoodGroup) => (
@@ -300,6 +347,13 @@ export default function FoodItemsPage() {
                 <div className="md:min-w-48">
                     <span className={`font-semibold ${g.activeCount === 0 ? 'text-gray-400' : ''}`}>{g.name}</span>
                     {justAdded === g.key && <Tag color="green" className="ml-2!">เพิ่งเพิ่ม</Tag>}
+                    {g.catIds.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                            {g.catIds.map(id => (
+                                <Tag key={id} color="purple" className="m-0! text-xs">{catName.get(id) ?? `หมวด ${id}`}</Tag>
+                            ))}
+                        </div>
+                    )}
                     <div className="text-xs text-gray-500 mt-0.5">
                         {g.activeCount === 0
                             ? 'ปิดทุกประเภท · ไม่ขึ้นในหน้าสั่งอาหาร'
@@ -370,28 +424,64 @@ export default function FoodItemsPage() {
                                 <span className="grid place-items-center h-5 w-5 rounded-full bg-[#006b5f] text-white text-xs">2</span>
                                 ประเภทห้องที่สั่งได้
                                 <Button type="link" size="small" className="p-0! h-auto!"
-                                    onClick={() => setClasses(FOOD_CLASSES.filter(c => !existingClasses.has(c)))}>
-                                    เลือกทั้งหมด
+                                    onClick={() => setClasses((lockTube ? [TUBE] : ROOM_ONLY).filter(c => !existingClasses.has(c)))}>
+                                    {lockTube ? 'เลือกสายยาง' : 'เลือกสามัญ / พิเศษ / VIP'}
                                 </Button>
                             </div>
                             <Checkbox.Group value={classes} onChange={v => setClasses(v as FoodClass[])} className="flex! flex-wrap gap-2">
                                 {FOOD_CLASSES.map(c => {
                                     const taken = existingClasses.has(c);
-                                    const on = classes.includes(c) && !taken;
-                                    return (
-                                        <label key={c} className={`flex items-center gap-2 rounded-lg border px-3 h-10 ${taken
+                                    const off = taken || blocked(c);
+                                    const on = classes.includes(c) && !off;
+                                    const label = (
+                                        <label key={c} className={`flex items-center gap-2 rounded-lg border px-3 h-10 ${isTube(c) ? 'ml-2' : ''} ${off
                                             ? 'border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed'
                                             : on ? 'border-emerald-500 bg-emerald-50 cursor-pointer' : 'border-gray-300 cursor-pointer'}`}>
-                                            <Checkbox value={c} disabled={taken} />
-                                            <span className={`h-2 w-2 rounded-full ${CLASS_DOT[c]}`} aria-hidden />
-                                            <span className="text-sm font-medium">{c}</span>
+                                            <Checkbox value={c} disabled={off} />
+                                            <span className={`h-2 w-2 rounded-full ${off ? 'bg-gray-300' : CLASS_DOT[c]}`} aria-hidden />
+                                            <span className={`text-sm font-medium ${blocked(c) && !taken ? 'line-through' : ''}`}>{c}</span>
                                             {taken && <span className="text-xs">(มีแล้ว)</span>}
+                                        </label>
+                                    );
+                                    return blocked(c) && !taken
+                                        ? <Tooltip key={c} title={isTube(c) ? 'อาหารห้อง (สามัญ / พิเศษ / VIP) เลือกสายยางร่วมไม่ได้' : 'อาหารสายยาง เลือกสามัญ / พิเศษ / VIP ร่วมไม่ได้'}>{label}</Tooltip>
+                                        : label;
+                                })}
+                            </Checkbox.Group>
+                            <div className="text-xs text-gray-500 mt-1">
+                                {lockTube === null
+                                    ? 'อาหารห้อง (สามัญ / พิเศษ / VIP) กับอาหารสายยาง เลือกร่วมกันไม่ได้ เพราะคิดราคาคนละแบบ'
+                                    : lockTube
+                                        ? `อาหารสายยาง${existing ? ' (ชื่อนี้มีเป็นสายยางอยู่แล้ว)' : ''} · ติ๊กสายยางออกก่อนถ้าจะเลือกห้อง`
+                                        : `อาหารห้อง${existing ? ' (ชื่อนี้มีเป็นอาหารห้องอยู่แล้ว)' : ''} · สายยางใช้ชื่อแยก เช่น BD 1:1 250 ml`}
+                            </div>
+                        </div>
+                    </div>
+
+                    {categories.length > 0 && (
+                        <div className="mt-4">
+                            <div className="flex items-center gap-2 text-sm font-semibold mb-1.5">
+                                <span className="grid place-items-center h-5 w-5 rounded-full bg-[#006b5f] text-white text-xs">3</span>
+                                อาหารเฉพาะโรค
+                                <span className="font-normal text-gray-500">(ไม่บังคับ · เลือกได้หลายหมวด · ไม่เลือก = อาหารทั่วไป)</span>
+                            </div>
+                            <Checkbox.Group value={dietIds} onChange={v => setDietIds(v as number[])} className="flex! flex-wrap gap-2">
+                                {categories.map(c => {
+                                    const on = dietIds.includes(c.diet_category_id);
+                                    return (
+                                        <label key={c.diet_category_id} className={`flex items-center gap-2 rounded-lg border px-3 h-10 cursor-pointer ${on
+                                            ? 'border-purple-500 bg-purple-50' : 'border-gray-300'}`}>
+                                            <Checkbox value={c.diet_category_id} />
+                                            <span className="text-sm font-medium">{c.name}</span>
                                         </label>
                                     );
                                 })}
                             </Checkbox.Group>
+                            <div className="text-xs text-gray-500 mt-1">
+                                ชื่อหมวดจะต่อท้ายชื่ออาหารให้เอง และใช้แยกยอดในแดชบอร์ด
+                            </div>
                         </div>
-                    </div>
+                    )}
 
                     {existing && (
                         <div className="mt-3 flex items-start gap-2 rounded-lg bg-blue-50 border border-blue-200 px-3 py-2 text-sm">
@@ -453,6 +543,21 @@ export default function FoodItemsPage() {
                             ]}
                         />
                     </div>
+
+                    {categories.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-2 mb-3">
+                            <span className="text-sm text-gray-500">อาหารเฉพาะโรค:</span>
+                            {([['all', 'ทั้งหมด', counts.all], [0, 'อาหารทั่วไป', catCount(0)],
+                                ...categories.map(c => [c.diet_category_id, c.name, catCount(c.diet_category_id)] as const)] as const)
+                                .map(([v, label, n]) => (
+                                    <Tag.CheckableTag key={String(v)} checked={catFilter === v}
+                                        onChange={() => setCatFilter(v as 'all' | number)}
+                                        className="border! border-gray-300! px-3! py-0.5! rounded-full! text-sm!">
+                                        {label} {n}
+                                    </Tag.CheckableTag>
+                                ))}
+                        </div>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 text-xs text-gray-500">
                         <span className="flex items-center gap-1"><PiCheckBold className="text-emerald-600" aria-hidden /> สวิตช์เปิด = หอผู้ป่วยเลือกเมนูนี้ได้</span>

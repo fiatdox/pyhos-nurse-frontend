@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-    Card, Button, Typography, Table, Tag, Alert, DatePicker, Radio, Empty, Tooltip, Modal, Select, App,
+    Card, Button, Typography, Table, Tag, Alert, DatePicker, Radio, Empty, Tooltip, Modal, Select, App, Segmented,
 } from 'antd';
 import { BlockSkeleton, TableSkeleton } from '@/app/components/Skeletons';
 import type { TableColumnsType } from 'antd';
@@ -13,6 +13,7 @@ import 'dayjs/locale/th';
 import dynamic from 'next/dynamic';
 import Navbar from '../../components/Navbar';
 import type { WardOrderPDFProps } from './WardOrderPDF';
+import { dietTotals, isNpoFood } from '../../components/nutrition/dietTotals';
 import { MdOutlineFastfood } from 'react-icons/md';
 import { PiCheckCircleBold, PiArrowUUpLeftBold, PiNoteBold, PiPrinterBold, PiPaperPlaneTiltBold } from 'react-icons/pi';
 import Swal from 'sweetalert2';
@@ -48,9 +49,25 @@ interface SummaryRow {
     ward_name: string;
     food_item_id: number;
     food_name: string;
+    /** 1 สามัญ 2 พิเศษ 3 VIP 4 สายยาง 9 NPO — ใบรายการแยกคอลัมน์จำนวนตามนี้ */
+    food_type_id?: number | null;
+    /** หมวดอาหารเฉพาะโรคของเมนู (ว่าง = ทั่วไป) */
+    categories?: string[];
     qty: number;
     received: number;
     with_addon: number;
+}
+
+/* รายการรายเตียงครบทุกเตียง ใช้พิมพ์ใบของครัวว่าเตียงไหนได้อาหารเฉพาะโรคอะไร */
+interface BedRow {
+    food_order_id?: number;
+    meal: number;
+    ward: string;
+    bedno: string | null;
+    patient_name: string | null;
+    food_name: string;
+    categories: string[];
+    addon: string | null;
 }
 
 interface AddonRow {
@@ -84,12 +101,16 @@ interface SummaryData {
     date: string;
     rows: SummaryRow[];
     addons: AddonRow[];
+    beds?: BedRow[];
     wards: WardStatus[];
 }
 
+/* ยอดรวมต่อเมนูของมื้อที่เลือก */
+interface MenuTotal { food_name: string; categories?: string[]; qty: number; with_addon: number }
+
 /* แถวของตาราง "แยกตามหอผู้ป่วย" — รวมเมนูของหอนั้นไว้ในแถวเดียว */
 interface WardCardRow extends WardStatus {
-    menus: { food_name: string; qty: number }[];
+    menus: { food_name: string; qty: number; food_type_id?: number | null; categories?: string[] }[];
 }
 
 function NutritionSummaryContent() {
@@ -99,6 +120,8 @@ function NutritionSummaryContent() {
 
     const [date, setDate] = useState<dayjs.Dayjs>(dayjs());
     const [meal, setMeal] = useState<number>(2);
+    /* ตารางรายเตียง: ค่าเริ่มต้นแสดงเฉพาะเตียงที่ต้องจัดต่างจากปกติ */
+    const [bedView, setBedView] = useState<'special' | 'all'>('special');
     const [data, setData] = useState<SummaryData | null>(null);
     const [loading, setLoading] = useState(false);
     const [canReceive, setCanReceive] = useState<boolean | null>(null);
@@ -164,6 +187,11 @@ function NutritionSummaryContent() {
     const inWard = <T extends { ward: string }>(r: T) => !selectedWard || r.ward === selectedWard;
     const mealRows = (data?.rows ?? []).filter(r => r.meal === meal && inWard(r));
     const mealAddons = (data?.addons ?? []).filter(a => a.meal === meal && inWard(a));
+    /* API รุ่นเก่ายังไม่ส่ง beds ใช้รายการหมายเหตุแทน */
+    const mealBeds: BedRow[] = data?.beds
+        ? data.beds.filter(b => b.meal === meal && inWard(b))
+        : mealAddons.map(a => ({ ...a, categories: [] }));
+    const specialBeds = mealBeds.filter(b => b.categories.length > 0 || b.addon || isNpoFood(b.food_name));
     const mealWards = (data?.wards ?? []).filter(w => w.meal === meal && inWard(w));
     const selectedWardName = wardOptions.find(w => w.value === selectedWard)?.label ?? '';
 
@@ -173,20 +201,22 @@ function NutritionSummaryContent() {
     */
     const totalByMenu = Object.values(
         mealRows.reduce((acc, r) => {
-            acc[r.food_name] = acc[r.food_name] ?? { food_name: r.food_name, qty: 0, with_addon: 0 };
+            acc[r.food_name] = acc[r.food_name] ?? { food_name: r.food_name, categories: r.categories, qty: 0, with_addon: 0 };
             acc[r.food_name].qty += r.qty;
             acc[r.food_name].with_addon += r.with_addon;
             return acc;
-        }, {} as Record<string, { food_name: string; qty: number; with_addon: number }>)
+        }, {} as Record<string, MenuTotal>)
     ).sort((a, b) => b.qty - a.qty || a.food_name.localeCompare(b.food_name, 'th'));
 
     const grandTotal = totalByMenu.reduce((s, r) => s + r.qty, 0);
+    /* ครัวต้องรู้ว่าต้องทำอาหารจืด เก๊าต์ เบาหวาน ... อย่างละกี่ที่ ก่อนแยกใส่รถเข็นรายหอ */
+    const diet = dietTotals(totalByMenu);
 
     const wardCards: WardCardRow[] = mealWards.map(w => ({
         ...w,
         menus: mealRows
             .filter(r => r.ward === w.ward)
-            .map(r => ({ food_name: r.food_name, qty: r.qty }))
+            .map(r => ({ food_name: r.food_name, qty: r.qty, food_type_id: r.food_type_id, categories: r.categories }))
             .sort((a, b) => b.qty - a.qty),
     }));
 
@@ -312,6 +342,9 @@ function NutritionSummaryContent() {
         addons: mealAddons
             .filter(a => a.ward === row.ward)
             .map(a => ({ bedno: a.bedno, patient_name: a.patient_name, food_name: a.food_name, addon: a.addon })),
+        beds: data?.beds
+            ?.filter(b => b.meal === row.meal && b.ward === row.ward)
+            .map(b => ({ bedno: b.bedno, patient_name: b.patient_name, food_name: b.food_name, categories: b.categories, addon: b.addon })),
         status: {
             total: row.total,
             received: row.received,
@@ -321,10 +354,15 @@ function NutritionSummaryContent() {
         },
     });
 
-    const totalColumns: TableColumnsType<{ food_name: string; qty: number; with_addon: number }> = [
+    const totalColumns: TableColumnsType<MenuTotal> = [
         {
             title: 'รายการอาหาร', dataIndex: 'food_name', key: 'food_name',
-            render: (t: string) => <span className="font-medium">{t}</span>,
+            render: (t: string, r) => (
+                <div className="flex flex-wrap items-center gap-1">
+                    <span className="font-medium">{t}</span>
+                    {r.categories?.map(c => <Tag key={c} color="purple" className="m-0">{c}</Tag>)}
+                </div>
+            ),
         },
         {
             title: 'มีหมายเหตุ', dataIndex: 'with_addon', key: 'with_addon', width: 110, align: 'center',
@@ -453,7 +491,33 @@ function NutritionSummaryContent() {
         },
     ];
 
+    /* ลำดับแถว ใช้อ้างถึงกันตอนคุยกับครัว/หอผู้ป่วย ("หมายเหตุข้อ 3") ตารางไม่แบ่งหน้า เลขจึงต่อเนื่องทั้งตาราง */
+    const seqColumn = {
+        title: 'ลำดับ', key: 'seq', width: 60, align: 'center' as const,
+        render: (_: unknown, __: unknown, i: number) => <span className="text-gray-500">{i + 1}</span>,
+    };
+
+    const bedColumns: TableColumnsType<BedRow> = [
+        { title: 'เตียง', dataIndex: 'bedno', key: 'bedno', width: 70, align: 'center' },
+        { title: 'ชื่อ-สกุล', dataIndex: 'patient_name', key: 'patient_name', width: 180 },
+        {
+            title: 'อาหาร', dataIndex: 'food_name', key: 'food_name', width: 220,
+            render: (t: string) => <Tag color={isNpoFood(t) ? 'red' : 'green'} className="whitespace-normal h-auto py-0.5">{t}</Tag>,
+        },
+        {
+            title: 'อาหารเฉพาะโรค', dataIndex: 'categories', key: 'categories', width: 160,
+            render: (c: string[]) => c.length
+                ? <div className="flex flex-wrap gap-1">{c.map(x => <Tag key={x} color="purple" className="m-0 font-semibold">{x}</Tag>)}</div>
+                : <span className="text-gray-300">-</span>,
+        },
+        {
+            title: 'หมายเหตุ', dataIndex: 'addon', key: 'addon',
+            render: (t: string | null) => t ? <span className="text-amber-700 font-medium">{t}</span> : <span className="text-gray-300">-</span>,
+        },
+    ];
+
     const addonColumns: TableColumnsType<AddonRow> = [
+        seqColumn,
         { title: 'เตียง', dataIndex: 'bedno', key: 'bedno', width: 70, align: 'center' },
         { title: 'ชื่อ-สกุล', dataIndex: 'patient_name', key: 'patient_name', width: 180 },
         {
@@ -548,6 +612,27 @@ function NutritionSummaryContent() {
                                     </span>
                                     <Tag color={mealMeta.color} className="m-0">มื้อ{mealMeta.label}</Tag>
                                 </div>
+                                <div className="flex flex-wrap gap-1.5 mb-2" aria-label="ยอดตามอาหารเฉพาะโรค">
+                                    {diet.byCategory.map(([name, qty]) => (
+                                        <div key={name} className="rounded-lg border border-violet-300 bg-violet-50 px-2.5 py-1 dark:bg-violet-950/40">
+                                            <div className="text-[11px] text-violet-700 dark:text-violet-300">{name}</div>
+                                            <div className="font-bold text-violet-800 dark:text-violet-200">{qty} ที่</div>
+                                        </div>
+                                    ))}
+                                    <div className="rounded-lg border border-gray-200 px-2.5 py-1">
+                                        <div className="text-[11px] text-gray-500">อาหารทั่วไป</div>
+                                        <div className="font-bold">{diet.general} ที่</div>
+                                    </div>
+                                    {diet.npo > 0 && (
+                                        <div className="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 dark:bg-red-950/40">
+                                            <div className="text-[11px] text-red-700 dark:text-red-300">NPO งดอาหาร</div>
+                                            <div className="font-bold text-red-700 dark:text-red-300">{diet.npo} ที่</div>
+                                        </div>
+                                    )}
+                                </div>
+                                {diet.multiCat && (
+                                    <div className="text-[11px] text-gray-500 -mt-1 mb-2">เมนูที่มีหลายหมวด (เช่น เบาหวาน + จืด) นับในทุกหมวดที่มี</div>
+                                )}
                                 <Table
                                     columns={totalColumns}
                                     dataSource={totalByMenu}
@@ -590,23 +675,30 @@ function NutritionSummaryContent() {
                     )}
                 </Card>
 
-                {/* หมายเหตุพิเศษของทั้งมื้อ ครัวต้องอ่านทีละบรรทัด รวมยอดแทนกันไม่ได้ */}
-                {!loading && mealAddons.length > 0 && (
+                {/*
+                  รายการรายเตียงของทั้งมื้อ ครัวต้องรู้ว่าเตียงไหนได้อาหารจืด เก๊าต์ เบาหวาน ... และหมายเหตุรายคน
+                  ค่าเริ่มต้นแสดงเฉพาะเตียงที่ต้องจัดต่างจากปกติ (อาหารเฉพาะโรค / NPO / มีหมายเหตุ) ทุกเตียงกดดูได้
+                */}
+                {!loading && mealBeds.length > 0 && (
                     <Card className="shadow-xl rounded-2xl border-none">
-                        <div className="flex items-baseline gap-2 mb-2">
-                            <span className="font-semibold text-gray-700">หมายเหตุพิเศษรายผู้ป่วย</span>
-                            <Tag color="gold" className="m-0">{mealAddons.length} ราย</Tag>
+                        <div className="flex flex-wrap items-center gap-2 mb-2">
+                            <span className="font-semibold text-gray-700">รายการรายเตียง</span>
+                            <Tag color="purple" className="m-0">ต้องจัดพิเศษ {specialBeds.length} ที่</Tag>
+                            <Tag className="m-0">ทั้งหมด {mealBeds.length} ที่</Tag>
+                            <Segmented size="small" className="ml-auto" value={bedView} onChange={v => setBedView(v as typeof bedView)}
+                                options={[{ label: 'เฉพาะที่ต้องจัดพิเศษ', value: 'special' }, { label: 'ทุกเตียง', value: 'all' }]} />
                         </div>
                         <Table
                             columns={[
+                                seqColumn,
                                 {
                                     title: 'หอผู้ป่วย', dataIndex: 'ward', key: 'ward', width: 150,
                                     render: (w: string) => data?.wards.find(x => x.ward === w)?.ward_name ?? w,
                                 },
-                                ...addonColumns,
+                                ...bedColumns,
                             ]}
-                            dataSource={mealAddons}
-                            rowKey={r => `${r.an}-${r.meal}`}
+                            dataSource={bedView === 'all' ? mealBeds : specialBeds}
+                            rowKey={r => r.food_order_id ?? `${r.ward}-${r.bedno}-${r.food_name}`}
                             size="small"
                             pagination={false}
                             bordered

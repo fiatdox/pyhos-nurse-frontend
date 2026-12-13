@@ -756,7 +756,8 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
   const [meta, setMeta] = useState<PatientVitalMeta>({
     age_years: null, age_group: null, age_known: true, news2_applicable: true,
   });
-  const [rightTab, setRightTab] = useState('chart');
+  /* ในฟอร์มปรอท (embedded) เปิดที่ตารางรายการก่อน — กราฟฟอร์มปรอทมีอยู่แล้ว สิ่งที่ขาดคือที่แก้/ลบรายการย้อนหลัง */
+  const [rightTab, setRightTab] = useState(embedded ? 'table' : 'chart');
   // Scale 2 ใช้กับผู้ป่วยที่มีเป้าหมาย SpO₂ 88–92% เป็นการตัดสินใจทางคลินิกต่อผู้ป่วย
   // ไม่ใช่ค่าที่วัด จึงแยกจากฟอร์มแต่ส่งไปกับ payload
   const [news2Scale, setNews2Scale] = useState<1 | 2>(1);
@@ -1837,7 +1838,10 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                   )}
                 </Card>
               )}
-              {!embedded && (
+              {/*
+                แท็บรายการ (แก้/ลบย้อนหลัง) และแนวโน้ม NEWS2 แสดงทั้งหน้าเดี่ยวและในลิ้นชักของฟอร์มปรอท
+                เมนู "สัญญาณชีพ" ถูกยุบรวมเข้าฟอร์มปรอทแล้ว ลิ้นชักนี้จึงต้องทำได้ครบเท่าหน้าเดิม
+              */}
               <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
                 styles={{ body: { padding: 0 } }}>
                 <Tabs
@@ -1886,7 +1890,6 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
                   ]}
                 />
               </Card>
-              )}
             </Col>
           </Row>
         )}

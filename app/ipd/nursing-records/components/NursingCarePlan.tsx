@@ -4,14 +4,12 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Alert,
   App,
-  Avatar,
   Button,
   Card,
   Checkbox,
   Col,
   DatePicker,
-  Descriptions,
-  Divider,
+  Drawer,
   Empty,
   Flex,
   Input,
@@ -22,7 +20,6 @@ import {
   Radio,
   Row,
   Segmented,
-  Select,
   Skeleton,
   Space,
   Table,
@@ -32,12 +29,12 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import type { DescriptionsProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
 import Navbar from '../../../components/Navbar';
 import { getUserProfile } from '../../../lib/auth';
+import DrawingPad, { isDrawingAnswer, type DrawingAnswer } from '../../../components/DrawingPad';
 import {
   PiListChecksBold,
   PiArrowLeftBold,
@@ -54,7 +51,7 @@ import {
 } from 'react-icons/pi';
 import { VscSave } from 'react-icons/vsc';
 
-const { Text, Title, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 
 const BRAND = '#006b5f';
 
@@ -80,7 +77,7 @@ interface PatientInfo {
   ward_name?: string;
 }
 
-type EvalKind = 'check' | 'choice' | 'number' | 'text' | 'time';
+type EvalKind = 'check' | 'choice' | 'number' | 'text' | 'time' | 'drawing';
 
 interface EvalItem {
   id: string;
@@ -91,6 +88,8 @@ interface EvalItem {
   max?: number | null;
   options?: string[];
   allow_other?: boolean;
+  /** drawing — รูปพื้นหลังที่ให้วาดทับ */
+  image_id?: number;
 }
 
 interface Section {
@@ -110,9 +109,12 @@ interface TemplateSummary {
   version: number;
   status: string;
   section_count?: number;
+  /** none = ไม่จำกัด · one_open = ทีละใบ · one_per_admit = ใบเดียวต่อการนอน รพ. */
+  open_limit?: 'none' | 'one_open' | 'one_per_admit';
 }
 
-type AnswerValue = boolean | number | string;
+/** drawing เก็บเป็นเส้นที่วาด { strokes } ไม่ใช่ภาพ */
+type AnswerValue = boolean | number | string | DrawingAnswer;
 
 interface FocusRecord {
   id: number;
@@ -295,11 +297,29 @@ function EvalControl({
           <TimePicker
             size="small"
             format="HH:mm"
+            placeholder="เลือกเวลา"
             value={asText ? dayjs(asText, 'HH:mm') : null}
             disabled={disabled}
             onChange={d => onChange(d ? d.format('HH:mm') : null)}
             style={{ width: 120 }}
           />
+        </Flex>
+      );
+
+    case 'drawing':
+      return (
+        <Flex vertical gap={4}>
+          <Text style={{ fontSize: 13 }}>{item.label}</Text>
+          {item.image_id ? (
+            <DrawingPad
+              imageId={item.image_id}
+              value={isDrawingAnswer(value) ? value : null}
+              disabled={disabled}
+              onChange={onChange}
+            />
+          ) : (
+            <Text type="secondary" style={{ fontSize: 12 }}>แม่แบบยังไม่ได้แนบรูป</Text>
+          )}
         </Flex>
       );
 
@@ -349,7 +369,7 @@ function SectionBlock({
     >
       <Row gutter={[16, 16]}>
         {/* ซ้าย — กิจกรรมการพยาบาลจากแม่แบบ อ่านอย่างเดียว */}
-        <Col xs={24} lg={14}>
+        <Col xs={24} lg={9}>
           <Text type="secondary" style={{ fontSize: 12 }}>กิจกรรมการพยาบาล</Text>
           {section.activities.length === 0 ? (
             <Paragraph type="secondary" style={{ fontSize: 13, marginTop: 6 }}>—</Paragraph>
@@ -361,22 +381,25 @@ function SectionBlock({
         </Col>
 
         {/* ขวา — ผลประเมินที่พยาบาลติ๊กและเติมค่า */}
-        <Col xs={24} lg={10} style={{ borderLeft: '1px solid #f0f0f0' }}>
+        <Col xs={24} lg={15} style={{ borderLeft: '1px solid #f0f0f0' }}>
           <Text type="secondary" style={{ fontSize: 12 }}>ประเมินผล</Text>
           {section.evaluations.length === 0 ? (
             <Paragraph type="secondary" style={{ fontSize: 13, marginTop: 6 }}>—</Paragraph>
           ) : (
-            <Flex vertical gap={10} style={{ marginTop: 8 }}>
+            /* ช่องประเมินผลเรียงเป็นตาราง 2 คอลัมน์เมื่อกว้างพอ ใบยาวจะสั้นลงครึ่งหนึ่ง */
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '10px 20px', marginTop: 8 }}>
               {section.evaluations.map(item => (
-                <EvalControl
-                  key={item.id}
-                  item={item}
-                  value={answers[item.id]}
-                  disabled={disabled}
-                  onChange={next => onAnswer(item.id, next)}
-                />
+                /* รูปวาดกินเต็มแถว ไม่ให้ถูกบีบเหลือครึ่งคอลัมน์ */
+                <div key={item.id} style={item.kind === 'drawing' ? { gridColumn: '1 / -1' } : undefined}>
+                  <EvalControl
+                    item={item}
+                    value={answers[item.id]}
+                    disabled={disabled}
+                    onChange={next => onAnswer(item.id, next)}
+                  />
+                </div>
               ))}
-            </Flex>
+            </div>
           )}
         </Col>
       </Row>
@@ -549,9 +572,13 @@ function FocusInner({ an }: { an: string }) {
   const [promptBusy, setPromptBusy] = useState(false);
 
   const [listView, setListView] = useState<ListView>('table');
+  /* ขอบเขตรายการ: เฉพาะใบที่เปิดในหอปัจจุบันของผู้ป่วย (หอที่กำลังดูแลอยู่) หรือทั้งหมดทุกหอเพื่อเห็นภาพรวม */
+  const [scope, setScope] = useState<'ward' | 'all'>('ward');
 
   const [pickOpen, setPickOpen] = useState(false);
-  const [pickTemplate, setPickTemplate] = useState<number | null>(null);
+  /* เลือกได้หลายหัวข้อ เปิดพร้อมกันในครั้งเดียว (ผู้ป่วยหนึ่งรายมักมีหลายปัญหา) */
+  const [pickTemplates, setPickTemplates] = useState<number[]>([]);
+  const [pickQ, setPickQ] = useState('');
   // เวลาที่เหตุการณ์เกิดจริง ไม่ใช่เวลาที่นั่งพิมพ์ — ตั้งต้นเป็นตอนนี้ แต่ย้อนหลังได้
   const [pickAt, setPickAt] = useState<Dayjs>(dayjs());
   const [pickLateReason, setPickLateReason] = useState('');
@@ -641,40 +668,56 @@ function FocusInner({ an }: { an: string }) {
     // ตั้งเวลาใหม่ทุกครั้งที่เปิด ไม่งั้นถ้าเปิดหน้าค้างไว้นาน จะได้เวลาตอนที่โหลดหน้า
     setPickAt(dayjs());
     setPickLateReason('');
-    setPickTemplate(null);
+    setPickTemplates([]);
+    setPickQ('');
     setPickOpen(true);
   };
 
+  /** เปิดทีละใบตามลำดับที่เลือก — ใบไหนไม่สำเร็จแจ้งชื่อไว้ ใบที่สำเร็จแล้วไม่ย้อนกลับ */
   const createRecord = async () => {
-    if (!pickTemplate) return;
+    if (pickTemplates.length === 0) return;
     setSaving(true);
-    try {
-      const res = await axios.post(
-        '/api/v1/nursing-records/focus',
-        {
-          an,
-          template_id: pickTemplate,
-          ward_code: patient?.ward,
-          ward_name: patient?.ward_name,
-          record_datetime: pickAt.format('YYYY-MM-DD HH:mm:ss'),
-          late_entry_reason: pickLateReason.trim() || undefined,
-        },
-        { headers: getHeaders() }
-      );
-      if (res.data?.success) {
-        message.success(res.data.message);
-        setPickOpen(false);
-        setPickTemplate(null);
-        await fetchRecords();
-        setOpenId(toNum(res.data.data.id));
-      } else {
-        message.error(res.data?.message || 'เปิดใบไม่สำเร็จ');
+    const created: number[] = [];
+    const failed: string[] = [];
+    const failedIds: number[] = [];
+    for (const templateId of pickTemplates) {
+      const title = templates.find(t => t.id === templateId)?.title ?? String(templateId);
+      try {
+        const res = await axios.post(
+          '/api/v1/nursing-records/focus',
+          {
+            an,
+            template_id: templateId,
+            ward_code: patient?.ward,
+            ward_name: patient?.ward_name,
+            record_datetime: pickAt.format('YYYY-MM-DD HH:mm:ss'),
+            late_entry_reason: pickLateReason.trim() || undefined,
+          },
+          { headers: getHeaders() }
+        );
+        if (res.data?.success) created.push(toNum(res.data.data.id));
+        else { failed.push(`${title}: ${res.data?.message || 'ไม่สำเร็จ'}`); failedIds.push(templateId); }
+      } catch (error) {
+        const detail = axios.isAxiosError(error) ? (error.response?.data as { message?: string } | undefined)?.message : undefined;
+        failed.push(`${title}: ${detail || 'ไม่สำเร็จ'}`);
+        failedIds.push(templateId);
       }
-    } catch (error: any) {
-      message.error(error?.response?.data?.message || 'เปิดใบไม่สำเร็จ');
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
+    if (created.length) {
+      message.success(`เปิดใบบันทึกแล้ว ${created.length} ใบ`);
+      await fetchRecords();
+    }
+    if (failed.length) {
+      message.error(`เปิดไม่สำเร็จ ${failed.length} ใบ — ${failed.join(' · ')}`, 8);
+      // เหลือเฉพาะหัวข้อที่ยังไม่สำเร็จให้กดซ้ำได้
+      setPickTemplates(failedIds);
+      return;
+    }
+    setPickOpen(false);
+    setPickTemplates([]);
+    // เปิดใบเดียวก็พาเข้าไปกรอกเลย หลายใบให้เห็นในรายการก่อน
+    if (created.length === 1) setOpenId(created[0]!);
   };
 
   // ---------------- บันทึกผลประเมิน ----------------
@@ -785,7 +828,7 @@ function FocusInner({ an }: { an: string }) {
 
   // ---------------- ส่วนหัว ----------------
 
-  const headerItems: DescriptionsProps['items'] = [
+  const headerItems: { key: string; label: string; children: React.ReactNode }[] = [
     { key: 'hn', label: 'HN', children: patient?.hn ?? '-' },
     { key: 'an', label: 'AN', children: an },
     { key: 'bed', label: 'เตียง', children: patient?.bedno ?? '-' },
@@ -797,6 +840,12 @@ function FocusInner({ an }: { an: string }) {
     },
   ];
 
+  const myWard = String(patient?.ward ?? '');
+  // ข้อมูลผู้ป่วยจาก HIS บางครั้งมีแต่รหัสหอ — ใช้ชื่อจากใบที่บันทึกไว้ในหอนั้นแทน
+  const myWardName = patient?.ward_name || records.find(r => String(r.ward_code ?? '') === myWard)?.ward_name || 'หอนี้';
+  const wardRecords = myWard ? records.filter(r => String(r.ward_code ?? '') === myWard) : records;
+  const shown = scope === 'all' ? records : wardRecords;
+
   const drafts = records.filter(r => r.status === 'draft');
   const finals = records.filter(r => r.status === 'final');
   const cancelled = records.filter(r => r.status === 'cancelled');
@@ -804,6 +853,7 @@ function FocusInner({ an }: { an: string }) {
   const isCancelled = openRecord?.status === 'cancelled';
 
   const columns: ColumnsType<FocusRecord> = [
+    { title: 'ลำดับ', key: 'idx', width: 64, align: 'center', render: (_, __, i) => <Text type="secondary">{i + 1}</Text> },
     {
       title: 'Focus',
       dataIndex: 'template_title',
@@ -841,6 +891,12 @@ function FocusInner({ an }: { an: string }) {
           </Space>
         </Flex>
       ),
+    },
+    {
+      title: 'หอผู้ป่วย',
+      key: 'ward',
+      width: 170,
+      render: (_, row) => <Text style={{ fontSize: 13 }}>{row.ward_name || row.ward_code || '-'}</Text>,
     },
     {
       title: 'ความคืบหน้า',
@@ -893,7 +949,32 @@ function FocusInner({ an }: { an: string }) {
   ];
 
   const publishedTemplates = templates.filter(t => t.status === 'published');
-  const chosen = publishedTemplates.find(t => t.id === pickTemplate) ?? null;
+  /* รายการหัวข้อในหน้าต่างเปิดใบใหม่: ค้นได้ · หอของผู้ป่วยขึ้นก่อน · บอกว่าหัวข้อไหนมีใบร่างค้างอยู่ */
+  const pickKey = pickQ.trim().toLowerCase();
+  const pickList = publishedTemplates.filter(t => !pickKey || `${t.title} ${t.code} ${t.objective ?? ''}`.toLowerCase().includes(pickKey));
+  const isOwnWard = (t: TemplateSummary) => String(t.owner_ward_code) === String(patient?.ward ?? '');
+  const pickGroups = [
+    { key: 'own', title: `แม่แบบของ${patient?.ward_name || 'หอนี้'}`, items: pickList.filter(isOwnWard) },
+    { key: 'other', title: 'แม่แบบจากหอผู้ป่วยอื่น', items: pickList.filter(t => !isOwnWard(t)) },
+  ].filter(g => g.items.length > 0);
+  const openDraftOf = (templateId: number) => records.filter(r => r.template_id === templateId && r.status === 'draft').length;
+  /** แม่แบบที่ตั้งจำนวนใบไว้ และผู้ป่วยรายนี้ครบแล้ว — เลือกไม่ได้ (เซิร์ฟเวอร์ตรวจซ้ำอีกชั้น) */
+  const blockedReason = (t: TemplateSummary): string | null => {
+    if (t.open_limit === 'one_per_admit' && records.some(r => r.template_id === t.id && r.status !== 'cancelled')) {
+      return 'เปิดได้ใบเดียวต่อการนอน รพ. — มีใบแล้ว แก้ไขในใบเดิม';
+    }
+    if (t.open_limit === 'one_open' && openDraftOf(t.id) > 0) {
+      return 'เปิดได้ทีละใบ — ปิดใบร่างเดิมก่อน';
+    }
+    return null;
+  };
+  /* สีตรงกับการ์ดตั้งค่าในหน้าแม่แบบ: ทีละใบ = ส้ม · ใบเดียวต่อการนอน = ม่วง */
+  const LIMIT_TAG: Record<string, { label: string; color: string }> = {
+    one_open: { label: 'ทีละใบ', color: 'orange' },
+    one_per_admit: { label: 'ใบเดียวต่อการนอน รพ.', color: 'purple' },
+  };
+  const togglePick = (id: number) =>
+    setPickTemplates(cur => (cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]));
 
   // ย้อนหลังเท่าไร ใช้ตัดสินว่าต้องขอเหตุผลไหม — ตัวเลขเดียวกับที่เซิร์ฟเวอร์บังคับ
   const backdatedHours = dayjs().diff(pickAt, 'hour', true);
@@ -903,51 +984,35 @@ function FocusInner({ an }: { an: string }) {
   const needLateReason = backdatedHours > LATE_HOURS;
   const lateReasonMissing = needLateReason && pickLateReason.trim().length < 5;
 
+  const canSave = Boolean(openRecord) && dirty && !isCancelled && !saving;
+
   return (
-    <>
-      <Card
-        size="small"
-        variant="borderless"
-        style={{ background: `linear-gradient(90deg, ${BRAND}, #00897b)`, marginBottom: 16 }}
-        styles={{ body: { padding: '12px 16px' } }}
-      >
-        <Flex align="center" justify="space-between" gap={16} wrap>
-          <Space size={12} align="center">
-            <Avatar size={40} shape="square" style={{ background: 'rgba(255,255,255,.2)' }} icon={<PiListChecksBold />} />
-            <div>
-              <Title level={5} style={{ color: '#fff', margin: 0 }}>
-                แผนการพยาบาล (Focus list)
-              </Title>
-              <Text style={{ color: '#fff', fontSize: 13, fontWeight: 600 }}>{patient?.ptname ?? '-'}</Text>
-            </div>
-          </Space>
-          <Space size={8} wrap>
-            <Tag style={{ margin: 0, background: 'rgba(255,255,255,.2)', border: 'none', color: '#fff' }}>
-              ร่าง {drafts.length}
-            </Tag>
-            <Tag style={{ margin: 0, background: 'rgba(255,255,255,.12)', border: 'none', color: 'rgba(255,255,255,.85)' }}>
-              เข้าเวชระเบียนแล้ว {finals.length}
-            </Tag>
-            {cancelled.length > 0 && (
-              <Tag style={{ margin: 0, background: 'rgba(255,255,255,.12)', border: 'none', color: 'rgba(255,255,255,.85)' }}>
-                ยกเลิก {cancelled.length}
-              </Tag>
-            )}
-          </Space>
+    <div onKeyDown={e => {
+      /* Ctrl+Enter (⌘+Enter) = บันทึก ไม่ต้องเลื่อนหาปุ่ม */
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canSave) { e.preventDefault(); requestSave(); }
+    }}>
+      {/* ── แถบผู้ป่วยบรรทัดเดียว (แบบเดียวกับบันทึกทางการพยาบาล) ── */}
+      <Flex align="center" gap={12} wrap className="rounded-xl text-white"
+        style={{ background: `linear-gradient(90deg, ${BRAND}, #00897b)`, padding: '10px 16px', marginBottom: 20 }}>
+        <Flex align="center" gap={8} className="shrink-0">
+          <PiListChecksBold className="text-xl opacity-90" />
+          <span className="font-bold">แผนการพยาบาล</span>
         </Flex>
-
-        <Divider style={{ margin: '10px 0', borderColor: 'rgba(255,255,255,.25)' }} />
-
-        <Descriptions
-          size="small"
-          column={{ xs: 1, sm: 2, md: 3, lg: 6 }}
-          items={headerItems}
-          styles={{
-            label: { color: 'rgba(255,255,255,.65)', fontSize: 12 },
-            content: { color: '#fff', fontSize: 12, fontWeight: 500 },
-          }}
-        />
-      </Card>
+        <span className="h-5 w-px bg-white/30 max-sm:hidden" />
+        <span className="text-[15px] font-bold">{patient?.ptname ?? '-'}</span>
+        <Flex gap={14} wrap className="text-xs">
+          {headerItems.map(it => (
+            <span key={it.key}><span className="opacity-70">{it.label}</span> <b className="font-semibold tabular-nums">{it.children}</b></span>
+          ))}
+        </Flex>
+        <Space size={6} wrap style={{ marginLeft: 'auto' }}>
+          <Tag style={{ margin: 0, background: 'rgba(255,255,255,.2)', border: 'none', color: '#fff' }}>ร่าง {drafts.length}</Tag>
+          <Tag style={{ margin: 0, background: 'rgba(255,255,255,.12)', border: 'none', color: 'rgba(255,255,255,.85)' }}>เข้าเวชระเบียนแล้ว {finals.length}</Tag>
+          {cancelled.length > 0 && (
+            <Tag style={{ margin: 0, background: 'rgba(255,255,255,.12)', border: 'none', color: 'rgba(255,255,255,.85)' }}>ยกเลิก {cancelled.length}</Tag>
+          )}
+        </Space>
+      </Flex>
 
       {loading ? (
         <Card><Skeleton active paragraph={{ rows: 8 }} /></Card>
@@ -976,6 +1041,17 @@ function FocusInner({ an }: { an: string }) {
                   {records.length > 0 && (
                     <Segmented
                       size="small"
+                      value={scope}
+                      onChange={v => setScope(v as 'ward' | 'all')}
+                      options={[
+                        { value: 'ward', label: `เฉพาะ${myWardName} (${wardRecords.length})` },
+                        { value: 'all', label: `ทั้งหมดทุกหอ (${records.length})` },
+                      ]}
+                    />
+                  )}
+                  {records.length > 0 && (
+                    <Segmented
+                      size="small"
                       value={listView}
                       onChange={v => setListView(v as ListView)}
                       // ประกอบไอคอนกับข้อความเองแทนการใช้ prop icon
@@ -992,7 +1068,12 @@ function FocusInner({ an }: { an: string }) {
                 </Space>
               }
             >
-              {records.length === 0 ? (
+              {records.length > 0 && shown.length === 0 ? (
+                <Empty
+                  description={`ยังไม่มีใบบันทึกใน${myWardName} — ดู "ทั้งหมดทุกหอ" เพื่อดูใบจากหอก่อนหน้า`}
+                  style={{ padding: '24px 0' }}
+                />
+              ) : records.length === 0 ? (
                 <Empty
                   description="ยังไม่มีใบบันทึก กด “เปิดใบใหม่” แล้วเลือก Focus จากแม่แบบของหอผู้ป่วย"
                   style={{ padding: '24px 0' }}
@@ -1002,15 +1083,15 @@ function FocusInner({ an }: { an: string }) {
                   rowKey="id"
                   size="small"
                   columns={columns}
-                  dataSource={records}
+                  dataSource={shown}
                   pagination={false}
-                  scroll={{ x: 960 }}
+                  scroll={{ x: 1150 }}
                   // ใบที่ยกเลิกยังอยู่ในรายการแต่ต้องดูจางกว่า จะได้ไม่สับสนกับใบที่ใช้งานจริง
                   onRow={row => (row.status === 'cancelled' ? { style: { opacity: 0.55 } } : {})}
                 />
               ) : (
                 <RecordTimeline
-                  records={records}
+                  records={shown}
                   onOpen={setOpenId}
                   onRemove={requestRemove}
                 />
@@ -1061,33 +1142,10 @@ function FocusInner({ an }: { an: string }) {
                     </Space>
                   </Flex>
 
-                  <Space size={8} wrap>
-                    {/* ทางกลับไปหน้ารายการ วางรวมกับปุ่มอื่นของใบ
-                        เป็นการปิดใบที่เปิดอยู่ ไม่ใช่การออกจากหน้า */}
-                    <Button icon={<PiArrowLeftBold />} onClick={() => setOpenId(null)}>
-                      รายการใบบันทึก
-                    </Button>
-                    <Button
-                      type="primary"
-                      icon={<VscSave />}
-                      loading={saving}
-                      disabled={!dirty || isCancelled}
-                      onClick={requestSave}
-                    >
-                      บันทึก
-                    </Button>
-                    {openRecord.status === 'draft' && (
-                      <Popconfirm
-                        title="ปิดใบเข้าเวชระเบียน?"
-                        description="หลังปิดแล้ว การแก้ไขทุกครั้งต้องระบุเหตุผลและระบบจะเก็บฉบับเดิมไว้"
-                        onConfirm={completeRecord}
-                        okText="ปิดใบ"
-                        cancelText="ยังก่อน"
-                      >
-                        <Button icon={<PiSealCheckBold />} loading={saving}>ปิดใบ</Button>
-                      </Popconfirm>
-                    )}
-                  </Space>
+                  {/* ทางกลับไปหน้ารายการ — เป็นการปิดใบที่เปิดอยู่ ไม่ใช่การออกจากหน้า */}
+                  <Button icon={<PiArrowLeftBold />} onClick={() => setOpenId(null)}>
+                    รายการใบบันทึก
+                  </Button>
                 </Flex>
 
                 {isCancelled && (
@@ -1138,14 +1196,6 @@ function FocusInner({ an }: { an: string }) {
                     description="ยังแก้ไขได้ แต่ต้องระบุเหตุผลทุกครั้ง และระบบจะเก็บฉบับก่อนแก้ไว้เป็นประวัติ"
                   />
                 )}
-                {dirty && (
-                  <Alert
-                    style={{ marginTop: 12 }}
-                    type="warning"
-                    showIcon
-                    title="มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก"
-                  />
-                )}
               </Card>
 
               {(openRecord.structure?.sections ?? []).map(section => (
@@ -1157,6 +1207,36 @@ function FocusInner({ an }: { an: string }) {
                   onAnswer={setAnswer}
                 />
               ))}
+
+              {/* แถบบันทึกติดขอบล่าง — ใบยาวแค่ไหนก็กดได้ทันที */}
+              {!isCancelled && (
+                <Flex align="center" gap={8} wrap style={{ position: 'sticky', bottom: 0, zIndex: 5, padding: '10px 0', background: 'var(--app-bg)' }}>
+                  <Button
+                    type="primary"
+                    size="large"
+                    icon={<VscSave />}
+                    loading={saving}
+                    disabled={!canSave}
+                    onClick={requestSave}
+                    style={{ flex: 1, minWidth: 220 }}
+                  >
+                    {dirty ? 'บันทึก' : 'ยังไม่มีการเปลี่ยนแปลง'}
+                    {dirty && <span style={{ fontSize: 11, opacity: 0.75, marginLeft: 8 }}>Ctrl+Enter</span>}
+                  </Button>
+                  {openRecord.status === 'draft' && (
+                    <Popconfirm
+                      title="ปิดใบเข้าเวชระเบียน?"
+                      description="หลังปิดแล้ว การแก้ไขทุกครั้งต้องระบุเหตุผลและระบบจะเก็บฉบับเดิมไว้"
+                      onConfirm={completeRecord}
+                      okText="ปิดใบ"
+                      cancelText="ยังก่อน"
+                    >
+                      <Button size="large" icon={<PiSealCheckBold />} loading={saving}>ปิดใบเข้าเวชระเบียน</Button>
+                    </Popconfirm>
+                  )}
+                  {dirty && <Tag color="warning" style={{ margin: 0 }}>มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก</Tag>}
+                </Flex>
+              )}
             </>
           )}
         </Flex>
@@ -1208,19 +1288,36 @@ function FocusInner({ an }: { an: string }) {
       </Modal>
 
       {/* ---------- เลือกแม่แบบ ---------- */}
-      <Modal
+      {/* หน้าต่างด้านข้าง สูงเต็มจอ — รายการหัวข้อยาวได้โดยไม่ต้องเลื่อนในกล่องเล็ก และยังเห็นรายการใบเดิมด้านซ้าย */}
+      <Drawer
         open={pickOpen}
         title="เปิดใบบันทึกใหม่"
-        onCancel={() => setPickOpen(false)}
-        onOk={createRecord}
-        okText="เปิดใบ"
-        cancelText="ยกเลิก"
-        okButtonProps={{ disabled: !pickTemplate || lateReasonMissing, loading: saving }}
-        width={640}
+        placement="right"
+        size={720}
+        rootClassName="pick-drawer"
+        onClose={() => { if (!saving) setPickOpen(false); }}
+        footer={
+          <Flex justify="space-between" align="center" gap={8}>
+            <Text type="secondary" style={{ fontSize: 12 }}>เลือกแล้ว {pickTemplates.length} หัวข้อ</Text>
+            <Space>
+              <Button onClick={() => setPickOpen(false)} disabled={saving}>ยกเลิก</Button>
+              <Button
+                type="primary"
+                icon={<PiPlusBold />}
+                onClick={createRecord}
+                loading={saving}
+                disabled={pickTemplates.length === 0 || lateReasonMissing}
+              >
+                {pickTemplates.length > 1 ? `เปิด ${pickTemplates.length} ใบ` : 'เปิดใบ'}
+              </Button>
+            </Space>
+          </Flex>
+        }
       >
-        <Flex vertical gap={12} style={{ marginTop: 12 }}>
+        <style>{`.pick-drawer .ant-drawer-content-wrapper { max-width: 100vw; }`}</style>
+        <Flex vertical gap={12}>
           <Text type="secondary" style={{ fontSize: 13 }}>
-            เลือก Focus จากแม่แบบที่หอผู้ป่วยเขียนไว้ กิจกรรมการพยาบาลจะมาสำเร็จรูป
+            ติ๊กเลือก Focus ได้หลายหัวข้อ กิจกรรมการพยาบาลจะมาสำเร็จรูป
             สิ่งที่ต้องกรอกคือคอลัมน์ประเมินผล
           </Text>
 
@@ -1268,50 +1365,69 @@ function FocusInner({ an }: { an: string }) {
               description="ผู้ดูแลระบบต้องสร้างและเผยแพร่แม่แบบก่อน จึงจะเปิดใบบันทึกได้"
             />
           ) : (
-            <>
-              <Select
-                showSearch
-                placeholder="ค้นหา Focus"
-                style={{ width: '100%' }}
-                value={pickTemplate}
-                onChange={setPickTemplate}
-                optionFilterProp="label"
-                options={publishedTemplates.map(t => ({
-                  value: t.id,
-                  label: `${t.title} — ${t.owner_ward_name ?? t.owner_ward_code}`,
-                }))}
-              />
-
-              {chosen && (
-                <Card size="small" style={{ background: 'var(--surface-muted)' }}>
-                  <Descriptions
-                    size="small"
-                    column={1}
-                    items={[
-                      { key: 'c', label: 'รหัส', children: `${chosen.code} · รุ่นที่ ${chosen.version}` },
-                      { key: 'w', label: 'หอผู้ป่วยเจ้าของ', children: chosen.owner_ward_name ?? chosen.owner_ward_code },
-                      { key: 'o', label: 'วัตถุประสงค์', children: chosen.objective || '-' },
-                      { key: 's', label: 'จำนวนระยะ', children: `${chosen.section_count ?? '-'} ระยะ` },
-                    ]}
-                    styles={{ label: { width: 140, fontSize: 12 }, content: { fontSize: 12 } }}
-                  />
-                  {String(chosen.owner_ward_code) !== String(patient?.ward ?? '') && (
-                    <Alert
-                      style={{ marginTop: 10 }}
-                      type="info"
-                      showIcon
-                      icon={<PiInfoBold />}
-                      title="แม่แบบนี้เป็นของหอผู้ป่วยอื่น"
-                      description="ใช้ได้ตามปกติ แต่ควรตรวจว่าเนื้อหาตรงกับแนวทางของหอที่ดูแลผู้ป่วยรายนี้"
-                    />
-                  )}
-                </Card>
+            <Flex vertical gap={8}>
+              <Flex gap={8} align="center" wrap>
+                <Input.Search allowClear placeholder="ค้นหา Focus / รหัส / วัตถุประสงค์" value={pickQ} onChange={e => setPickQ(e.target.value)} style={{ flex: 1, minWidth: 240 }} />
+                {pickTemplates.length > 0 && <Button size="small" type="link" onClick={() => setPickTemplates([])}>ล้าง</Button>}
+              </Flex>
+              <div>
+                {pickGroups.length === 0 ? (
+                  <Empty description="ไม่พบหัวข้อตามคำค้น" style={{ padding: '16px 0' }} />
+                ) : pickGroups.map(g => (
+                  <div key={g.key} style={{ marginBottom: 10 }}>
+                    <Text type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>{g.title} ({g.items.length})</Text>
+                    <Flex vertical gap={6} style={{ marginTop: 6 }}>
+                      {g.items.map(t => {
+                        const on = pickTemplates.includes(t.id);
+                        const drafts = openDraftOf(t.id);
+                        const blocked = blockedReason(t);
+                        return (
+                          <label key={t.id} style={{
+                            display: 'flex', gap: 10, alignItems: 'flex-start', cursor: blocked ? 'not-allowed' : 'pointer', padding: '8px 12px', borderRadius: 8,
+                            border: `1px solid ${on ? BRAND : 'var(--color-slate-200)'}`, background: on ? `${BRAND}0f` : 'transparent',
+                            opacity: blocked ? 0.6 : 1,
+                          }}>
+                            <Checkbox checked={on} disabled={Boolean(blocked)} onChange={() => togglePick(t.id)} style={{ marginTop: 2 }} />
+                            <Flex vertical gap={2} style={{ flex: 1, minWidth: 0 }}>
+                              <Flex gap={6} wrap align="center">
+                                <Text strong style={{ fontSize: 14 }}>{t.title}</Text>
+                                {t.open_limit && t.open_limit !== 'none' && (
+                                  <Tag variant="solid" color={LIMIT_TAG[t.open_limit]?.color} style={{ margin: 0, fontSize: 11 }}>{LIMIT_TAG[t.open_limit]?.label}</Tag>
+                                )}
+                                {drafts > 0 && !blocked && (
+                                  <Tooltip title="หัวข้อนี้มีใบที่ยังเป็นร่างอยู่ อาจกรอกต่อในใบเดิมแทนการเปิดใหม่">
+                                    <Tag color="orange" style={{ margin: 0, fontSize: 11 }}>มีใบร่างเปิดอยู่ {drafts}</Tag>
+                                  </Tooltip>
+                                )}
+                                {blocked && <Tag color="red" style={{ margin: 0, fontSize: 11 }}>{blocked}</Tag>}
+                              </Flex>
+                              <Text type="secondary" style={{ fontSize: 12 }}>
+                                {t.code} · รุ่นที่ {t.version} · {t.section_count ?? '-'} ระยะ
+                                {!isOwnWard(t) && <> · {t.owner_ward_name ?? t.owner_ward_code}</>}
+                              </Text>
+                              {t.objective && <Text type="secondary" style={{ fontSize: 12 }}>วัตถุประสงค์: {t.objective}</Text>}
+                            </Flex>
+                          </label>
+                        );
+                      })}
+                    </Flex>
+                  </div>
+                ))}
+              </div>
+              {pickTemplates.some(id => { const t = publishedTemplates.find(x => x.id === id); return t && !isOwnWard(t); }) && (
+                <Alert
+                  type="info"
+                  showIcon
+                  icon={<PiInfoBold />}
+                  title="มีแม่แบบของหอผู้ป่วยอื่น"
+                  description="ใช้ได้ตามปกติ แต่ควรตรวจว่าเนื้อหาตรงกับแนวทางของหอที่ดูแลผู้ป่วยรายนี้"
+                />
               )}
-            </>
+            </Flex>
           )}
         </Flex>
-      </Modal>
-    </>
+      </Drawer>
+    </div>
   );
 }
 

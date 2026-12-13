@@ -4,7 +4,7 @@ import {
     PiIdentificationBadgeBold, PiBuildingsBold, PiForkKnifeBold, PiTagBold, PiSlidersHorizontalBold,
     PiClockCounterClockwiseBold, PiChartBarBold, PiGearSixBold, PiHospitalBold, PiUsersThreeBold,
     PiCalendarCheckBold, PiGaugeBold, PiTrendUpBold, PiIdentificationCardBold, PiScanBold, PiDeviceMobileCameraBold, PiChartLineUpBold, PiCpuBold, PiFilesBold, PiFlaskBold, PiClipboardTextBold, PiBowlFoodBold, PiStethoscopeBold, PiDropBold,
-    PiHeartbeatBold, PiUserGearBold, PiLightningBold } from 'react-icons/pi';
+    PiHeartbeatBold, PiUserGearBold, PiPathBold } from 'react-icons/pi';
 import { VscAccount, VscChecklist } from 'react-icons/vsc';
 import { GrUserAdd } from 'react-icons/gr';
 import { SiWikibooks } from 'react-icons/si';
@@ -81,13 +81,14 @@ export const MENU: MenuSection[] = [
         ],
     },
     /*
-      งานเฉพาะกิจ — ระบบเฉพาะเรื่องที่ทำเป็นโครงการ (เริ่มจาก NSTE-CARE) ระบบใหม่ในลักษณะนี้เพิ่มในหมวดนี้
+      Clinical Pathway (เดิมชื่อหมวด "งานเฉพาะกิจ") — ระบบติดตามผู้ป่วยตามแนวทางเฉพาะโรค (เริ่มจาก NSTE-CARE) ระบบใหม่ในลักษณะนี้เพิ่มในหมวดนี้
+      key ยังเป็น 'special' เพื่อไม่ให้สิทธิ์รายเมนูที่ผู้ดูแลตั้งไว้หลุด
       ผู้รับผิดชอบ (เช่น Case Manager) ตั้งรายคนที่หน้าตั้งค่าของแต่ละระบบ ไม่ผูกกับกลุ่มงาน
     */
     {
         key: 'special',
-        heading: 'งานเฉพาะกิจ',
-        icon: PiLightningBold,
+        heading: 'Clinical Pathway',
+        icon: PiPathBold,
         groups: ['nursing', 'admin'],
         items: [
             { key: 'special.nste', href: '/special/nste-care', label: 'NSTE-CARE ติดตามผู้ป่วยเจ็บหน้าอก', icon: PiHeartbeatBold, tasks: ['nste_cm'] },
@@ -137,6 +138,8 @@ export const MENU: MenuSection[] = [
             { key: 'nutrition.dashboard', href: '/ipd/nutrition-dashboard', label: 'ยอดอาหารตามประเภท Dashboard', icon: TbReportSearch },
             { key: 'nutrition.orders', href: '/ipd/order-food', label: 'รายการสั่งอาหารรายหอผู้ป่วย', icon: TbReportSearch },
             { key: 'nutrition.items', href: '/ipd/food-items', label: 'จัดการรายการเมนูอาหาร', icon: IoFastFoodOutline },
+            /* สัญญาราคาอาหาร: หัวหน้างานโภชนาการ (ตามทะเบียนบุคลากร) และผู้ดูแลระบบ */
+            { key: 'nutrition.prices', href: '/ipd/food-prices', label: 'สัญญาราคาอาหาร', icon: PiMoneyWavyBold, groups: ['admin'], tasks: ['nutrition_head'] },
         ],
     },
     {

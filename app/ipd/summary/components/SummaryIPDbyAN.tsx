@@ -9,12 +9,16 @@ import {
   Font,
   Image,
   PDFViewer,
+  Svg,
+  Circle,
+  Path,
 } from '@react-pdf/renderer';
 import { Text } from '@/app/lib/pdfThai';
 import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
 import type { Sheet as GraphicSheetData } from '../../nursing-records/components/GraphicSheet';
 import { renderGraphicSheetPng } from '../../nursing-records/components/graphicSheetImage';
+import { renderDrawingPng, isDrawingAnswer, type DrawingAnswer } from '../../../components/DrawingPad';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import {
@@ -64,6 +68,12 @@ const prepThai = (text: string) => text.replace(/([่-๋]?)ำ/g, 'ํ$1า');
 /** สีของหัวกระดาษ — ชุดเดียวกับใบรายงานผลการตรวจสุขภาพ */
 const C = { brand: '#0b6b37', brandDark: '#143d26', brandLight: '#eefaf2', muted: '#5f6b66', line: '#cfdad3' };
 
+/*
+  ความสูงหัวกระดาษ = ขอบบน 22 + แถวโลโก้ 46 + แถบผู้ป่วย 31 + แถบชื่อฟอร์ม 23 + ช่องว่าง 12
+  ใช้ร่วมกับพื้นที่วางภาพฟอร์มปรอท แก้ที่เดียว
+*/
+const HEADER_H = 134;
+
 // 2. Styles
 const styles = StyleSheet.create({
   /*
@@ -71,7 +81,7 @@ const styles = StyleSheet.create({
     ตัวเนื้อหาต้องเว้นที่ด้านบนล่างให้พอ ไม่งั้นบรรทัดแรกจะพิมพ์ทับหัวกระดาษ
   */
   page: {
-    paddingTop: 104,
+    paddingTop: HEADER_H,
     paddingBottom: 42,
     paddingHorizontal: 28,
     fontFamily: 'Sarabun',
@@ -124,6 +134,21 @@ const styles = StyleSheet.create({
     ต้องกำหนดความสูงให้ทั้งแถบและขีด ด้วยเหตุผลเดียวกับ formHeaderRow
     กล่อง absolute ไม่มีความสูงของพ่อแม่มาจำกัด ลูกจะยืดจนหลุดกระดาษ
   */
+  /*
+    ผู้ป่วยอยู่บนหัวกระดาษก่อนชื่อฟอร์ม ซ้ำทุกหน้ารวมหน้าที่ล้นต่อ
+    แผ่นที่หลุดจากแฟ้มต้องรู้ว่าของใครทันทีที่หยิบขึ้นมา — ล็อกความสูงเหตุผลเดียวกับ formHeaderRow
+  */
+  /* หน้าตาเดียวกับแถบชื่อฟอร์ม — พื้นเขียวอ่อน ขีดเขียวนำหน้า */
+  patientStrip: {
+    flexDirection: 'row',
+    height: 31,
+    marginTop: 5,
+    backgroundColor: C.brandLight,
+  },
+  patientBar: { width: 3, height: 31, backgroundColor: C.brand, marginRight: 7 },
+  patientBody: { height: 31, paddingVertical: 3.5, flexGrow: 1 },
+  patientLine: { height: 12, fontSize: 7.5, lineHeight: 1.45, color: C.muted },
+  patientValue: { color: C.brandDark, fontWeight: 'bold' },
   titleBand: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -223,6 +248,12 @@ export interface PatientData {
   ward: string;
   bed: string;
   doctor: string;
+  /** จาก HIS (ipt.dchdate/dchtime) — ยังไม่จำหน่าย = 'ยังไม่จำหน่าย' */
+  dischargeDate: string;
+  /** วันนอน = วันที่จำหน่าย − วันที่รับ (ตามที่ HIS คิด) ยังไม่จำหน่ายนับถึงวันนี้ */
+  los: string;
+  /** ประเภทการจำหน่าย (ชื่อจากตาราง dchtype ของ HIS) */
+  dischargeType: string;
 }
 
 /** ข้อมูลดิบจาก /api/v1/patients/patient-by-an */
@@ -238,6 +269,11 @@ interface PatientRow {
   doctor_name?: string;
   regdate?: string;
   pttype_name?: string;
+  dchdate?: string | null;
+  dchtype?: string | null;
+  /** ชื่อประเภทการจำหน่ายตามตาราง dchtype ของ HIS — แสดงตามนั้น ไม่แปล */
+  dchtype_name?: string | null;
+  los_days?: number | null;
 }
 
 /** บันทึกแรกรับจาก /api/v1/nursing-records/admit/:an — คีย์ตรงกับชื่อคอลัมน์ */
@@ -250,16 +286,20 @@ type AdmitRecord = Record<string, unknown>;
  * เพราะแต่ละหอใช้แม่แบบของตัวเอง และแม่แบบถูกคัดลอกติดไปกับบันทึกตอนบันทึก
  * รายงานย้อนหลังจึงต้องวาดตามแม่แบบรุ่นที่ใช้ตอนนั้น ไม่ใช่รุ่นล่าสุดในระบบ
  */
-type PlanAnswer = boolean | number | string;
+type PlanAnswer = boolean | number | string | DrawingAnswer;
 
 interface PlanEval {
   id: string;
-  kind: 'check' | 'choice' | 'number' | 'text' | 'time';
+  kind: 'check' | 'choice' | 'number' | 'text' | 'time' | 'drawing';
   label: string;
   unit?: string | null;
   options?: string[];
   allow_other?: boolean;
+  image_id?: number;
 }
+
+/** รูปวาดที่แปลงเป็น PNG แล้ว (react-pdf วาดเส้นทับรูปเองไม่ได้) — คีย์คือ id ของรายการประเมิน */
+interface PlanDrawingPng { dataUrl: string; width: number; height: number }
 
 interface PlanSection {
   id: string;
@@ -275,6 +315,8 @@ interface FocusRecord {
   template_version: number;
   structure: { sections: PlanSection[] } | null;
   answers: Record<string, PlanAnswer> | null;
+  /** เติมฝั่งหน้าเว็บก่อนสร้าง PDF ไม่ได้มาจาก API */
+  drawings?: Record<string, PlanDrawingPng>;
   record_datetime: string;
   shift?: string | null;
   status: 'draft' | 'final' | 'cancelled';
@@ -343,6 +385,22 @@ const RISK_TH: Record<string, string> = {
 
 const SEX_LABEL: Record<string, string> = { '1': 'ชาย', '2': 'หญิง' };
 
+/**
+ * วันนอน = ตามที่ HIS คิด (วันที่จำหน่าย − วันที่รับ นับตามวันปฏิทิน)
+ * ยกเว้นรับและจำหน่ายวันเดียวกัน (HIS ได้ 0) แต่อยู่เกิน 6 ชม. นับเป็น 1 วัน
+ * ยังไม่จำหน่ายใช้กฎเดียวกันโดยนับถึงตอนนี้
+ */
+const losText = (row: PatientRow | null): string => {
+  if (!row?.regdate) return '-';
+  const reg = dayjs(row.regdate);
+  const end = row.dchdate ? dayjs(row.dchdate) : dayjs();
+  let days = row.dchdate && row.los_days !== null && row.los_days !== undefined
+    ? Number(row.los_days)
+    : end.startOf('day').diff(reg.startOf('day'), 'day');
+  if (days === 0 && end.diff(reg, 'minute') > 6 * 60) days = 1;
+  return `${days} วัน${row.dchdate ? '' : ' (ถึงวันนี้)'}`;
+};
+
 const toPatientData = (row: PatientRow | null, an: string): PatientData => ({
   hn: row?.hn ?? '-',
   an: row?.an ?? an,
@@ -350,10 +408,13 @@ const toPatientData = (row: PatientRow | null, an: string): PatientData => ({
   age: row?.birthday ? dayjs().diff(dayjs(row.birthday), 'year') : null,
   gender: SEX_LABEL[String(row?.sex ?? '')] ?? '-',
   rights: row?.pttype_name ?? '-',
-  admitDate: row?.regdate ? dayjs(row.regdate).format('D MMMM BBBB HH:mm น.') : '-',
+  admitDate: row?.regdate ? dayjs(row.regdate).format('D MMM BBBB HH:mm น.') : '-',
   ward: row?.ward_name ?? row?.ward ?? '-',
   bed: row?.bedno ?? '-',
   doctor: row?.doctor_name ?? '-',
+  dischargeDate: row?.dchdate ? dayjs(row.dchdate).format('D MMM BBBB HH:mm น.') : 'ยังไม่จำหน่าย',
+  los: losText(row),
+  dischargeType: row?.dchtype_name ?? row?.dchtype ?? '-',
 });
 
 // ---------- ตัวช่วยแปลงค่าที่เก็บเป็นรหัสให้เป็นข้อความไทย ----------
@@ -468,14 +529,11 @@ const FormHeader = ({ title, docCode, patient }: { title: string; docCode?: stri
         {/* เลขหน้าแบบ render ของ react-pdf 4.3 ไม่วาดออกมา (4.9 ใช้ในเบราว์เซอร์ไม่ได้) — ผู้ป่วยและชื่อฟอร์มอยู่บนแถบทุกหน้าแทน */}
       </View>
     </View>
+    {patient && <PatientStrip patient={patient} />}
     <View style={styles.titleBand}>
       <View style={styles.titleBar} />
       <Text style={styles.titleText}>{prepThai(title)}</Text>
-      {(!!patient || !!docCode) && (
-        <Text style={styles.titlePatient}>
-          {patient ? `${patient.name} · HN ${patient.hn} · AN ${patient.an}` : ''}{docCode ? `${patient ? '  ·  ' : ''}${docCode}` : ''}
-        </Text>
-      )}
+      {!!docCode && <Text style={styles.titlePatient}>{docCode}</Text>}
     </View>
   </View>
 );
@@ -496,28 +554,36 @@ const FormFooter = () => (
   </View>
 );
 
-// 4. Component ส่วนหัวกระดาษที่ใช้ซ้ำทุกหน้า
-const PatientHeader = ({ patientData }: { patientData: PatientData }) => (
-  <View style={{ marginBottom: 10, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#ccc', borderBottomStyle: 'solid' }}>
-    <View style={styles.row}>
-      <Text style={styles.col6}><Text style={styles.bold}>ชื่อ-สกุล: </Text>{patientData.name}</Text>
-      <Text style={styles.col6}><Text style={styles.bold}>HN: </Text>{patientData.hn}  <Text style={styles.bold}>AN: </Text>{patientData.an}</Text>
+// 4. ข้อมูลผู้ป่วยบนหัวกระดาษ — สองบรรทัด ป้ายสีเทา ค่าตัวหนา
+//    ไม่ใส่อายุ เพศ สิทธิ — ผู้ใช้ไม่ต้องการให้ซ้ำทุกหน้า หัวกระดาษมีไว้ระบุตัวผู้ป่วยเท่านั้น
+const PatientStrip = ({ patient }: { patient: PatientData }) => {
+  const item = (label: string, value: string, last = false) => (
+    <>
+      {label}: <Text style={styles.patientValue}>{prepThai(value || '-')}</Text>{last ? '' : '    '}
+    </>
+  );
+  return (
+    <View style={styles.patientStrip}>
+      <View style={styles.patientBar} />
+      <View style={styles.patientBody}>
+      <Text style={styles.patientLine}>
+        {item('ชื่อ-สกุล', patient.name)}
+        {item('HN', patient.hn)}
+        {item('AN', patient.an)}
+        {item('หอผู้ป่วย', patient.ward)}
+        {item('เตียง', patient.bed)}
+        {item('แพทย์ผู้ดูแล', patient.doctor, true)}
+      </Text>
+      <Text style={styles.patientLine}>
+        {item('วันที่ Admit', patient.admitDate)}
+        {item('วันที่จำหน่าย', patient.dischargeDate)}
+        {item('วันนอน', patient.los)}
+        {item('ประเภทการจำหน่าย', patient.dischargeType, true)}
+      </Text>
+      </View>
     </View>
-    <View style={styles.row}>
-      <Text style={styles.col4}><Text style={styles.bold}>อายุ: </Text>{patientData.age !== null ? `${patientData.age} ปี` : '-'}</Text>
-      <Text style={styles.col4}><Text style={styles.bold}>เพศ: </Text>{patientData.gender}</Text>
-      <Text style={styles.col6}><Text style={styles.bold}>สิทธิ: </Text>{patientData.rights}</Text>
-    </View>
-    <View style={styles.row}>
-      <Text style={styles.col4}><Text style={styles.bold}>หอผู้ป่วย: </Text>{patientData.ward}</Text>
-      <Text style={styles.col4}><Text style={styles.bold}>เตียง: </Text>{patientData.bed}</Text>
-      <Text style={styles.col6}><Text style={styles.bold}>วันที่ Admit: </Text>{patientData.admitDate}</Text>
-    </View>
-    <View style={styles.row}>
-      <Text style={styles.col12}><Text style={styles.bold}>แพทย์ผู้ดูแล: </Text>{patientData.doctor}</Text>
-    </View>
-  </View>
-);
+  );
+};
 
 // ===================== Page 1 =====================
 const AdmissionPage = ({ patientData, admit }: { patientData: PatientData; admit: AdmitRecord | null }) => (
@@ -525,7 +591,6 @@ const AdmissionPage = ({ patientData, admit }: { patientData: PatientData; admit
     {/* ชื่อตรงกับฟอร์มกระดาษ SD-IM-003.019 เพื่อให้เทียบกับแฟ้มเวชระเบียนได้ */}
     <FormHeader patient={patientData} title="1. ใบบันทึกการรวบรวมข้อมูลแรกรับ (Admission Record)" docCode="SD-IM-003.019" />
     <FormFooter />
-    <PatientHeader patientData={patientData} />
 
     {!admit ? (
       <Text style={{ marginTop: 20, textAlign: 'center', color: '#999' }}>
@@ -890,7 +955,6 @@ const VitalSignsPage = ({ patientData, vitals, vitalMeta }: {
     <Page size="A4" style={styles.page} wrap>
       <FormHeader patient={patientData} title="2. แบบบันทึกสัญญาณชีพ (Vital Signs Record)" />
     <FormFooter />
-      <PatientHeader patientData={patientData} />
 
       {rows.length === 0 ? (
         <Text style={{ marginTop: 12, color: '#8a8a8a' }}>
@@ -1053,7 +1117,6 @@ const ProgressNotesPage = ({ patientData }: { patientData: PatientData }) => (
   <Page size="A4" style={styles.page}>
     <FormHeader patient={patientData} title="3. บันทึกทางการพยาบาล (Nursing Progress Notes)" />
     <FormFooter />
-    <PatientHeader patientData={patientData} />
     <View style={styles.table}>
       <View style={styles.tableRow}>
         <View style={[styles.tableColHeader, styles.w15]}><Text>วัน/เวลา</Text></View>
@@ -1077,10 +1140,34 @@ const ProgressNotesPage = ({ patientData }: { patientData: PatientData }) => (
 
 // ===================== Page 4 =====================
 
-const PLAN_STATUS: Record<string, string> = {
-  draft: 'ฉบับร่าง',
-  final: 'ยืนยันแล้ว',
-  cancelled: 'ยกเลิกแล้ว',
+/**
+ * สถานะใบเป็นสัญลักษณ์หน้าชื่อผู้บันทึก แทนบรรทัดข้อความ — ประหยัดที่ และมีคำอธิบายสัญลักษณ์ใต้ชื่อฟอร์ม
+ * วาดด้วย Svg ไม่ใช้อักขระ ✓ เพราะฟอนต์ Sarabun ไม่มีตัวนี้
+ */
+const PlanStatusMark = ({ status, size = 8 }: { status: string; size?: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 10 10">
+    {status === 'final' ? (
+      <>
+        <Circle cx="5" cy="5" r="5" fill="#16a34a" />
+        <Path d="M2.6 5.2 L4.3 6.9 L7.5 3.4" stroke="#ffffff" strokeWidth={1.4} fill="none" />
+      </>
+    ) : status === 'cancelled' ? (
+      <>
+        <Circle cx="5" cy="5" r="5" fill="#b42318" />
+        <Path d="M3.2 3.2 L6.8 6.8 M6.8 3.2 L3.2 6.8" stroke="#ffffff" strokeWidth={1.4} />
+      </>
+    ) : (
+      <Circle cx="5" cy="5" r="4.2" fill="none" stroke="#d97706" strokeWidth={1.6} />
+    )}
+  </Svg>
+);
+
+/** ชื่อผู้บันทึกแบบที่พยาบาลลงชื่อในฟอร์มกระดาษ "พว.ชื่อ นามสกุล" — ตัดคำนำหน้าทั่วไปออกก่อน */
+const nurseSign = (name?: string | null): string => {
+  const n = (name ?? '').trim();
+  if (!n) return BLANK;
+  if (n.startsWith('พว.')) return n;
+  return `พว.${n.replace(/^(นางสาว|นาง|นาย|น\.ส\.)\s*/, '')}`;
 };
 
 /**
@@ -1097,6 +1184,8 @@ const answerText = (item: PlanEval, raw: PlanAnswer | undefined): string => {
       return `${raw}${item.unit ? ` ${item.unit}` : ''}`;
     case 'time':
       return `${raw} น.`;
+    case 'drawing':
+      return isDrawingAnswer(raw) ? `วาด ${raw.strokes.length} เส้น` : BLANK;
     case 'choice':
       /* ค่าที่ไม่อยู่ในตัวเลือกคือค่าที่พยาบาลพิมพ์เองในช่อง "อื่นๆ (ระบุ)" ต้องบอกให้รู้ */
       return (item.options ?? []).includes(String(raw)) ? String(raw) : `${raw} (ระบุเอง)`;
@@ -1122,7 +1211,18 @@ const CarePlanPage = ({ patientData, plans }: { patientData: PatientData; plans:
     <Page size="A4" style={styles.page} wrap>
       <FormHeader patient={patientData} title="4. แผนการพยาบาล (Nursing Care Plan)" />
       <FormFooter />
-      <PatientHeader patientData={patientData} />
+
+      {/* คำอธิบายสัญลักษณ์สถานะหน้าชื่อผู้บันทึก */}
+      {rows.length > 0 && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', marginBottom: 2 }}>
+          <PlanStatusMark status="final" size={7} />
+          <Text style={{ fontSize: 7, color: '#5f6b66', marginLeft: 2, marginRight: 10 }}>ยืนยันแล้ว</Text>
+          <PlanStatusMark status="draft" size={7} />
+          <Text style={{ fontSize: 7, color: '#5f6b66', marginLeft: 2, marginRight: 10 }}>ฉบับร่าง (ยังแก้ไขได้ ไม่ใช้อ้างอิง)</Text>
+          <PlanStatusMark status="cancelled" size={7} />
+          <Text style={{ fontSize: 7, color: '#5f6b66', marginLeft: 2 }}>ยกเลิก</Text>
+        </View>
+      )}
 
       {rows.length === 0 ? (
         <Text style={{ marginTop: 12, color: '#8a8a8a' }}>
@@ -1134,29 +1234,26 @@ const CarePlanPage = ({ patientData, plans }: { patientData: PatientData; plans:
 
         return (
           <View key={r.id} style={{ marginBottom: 10 }}>
-            <Text style={styles.subHeader}>
-              {dayjs(r.record_datetime).format('D MMM BBBB HH:mm น.')}
-              {r.shift ? ` · เวร${r.shift}` : ''} · {r.template_title}
-            </Text>
-            <Text style={{ fontSize: 7, color: '#8a8a8a', marginBottom: 3 }}>
-              {join([
-                `ผู้บันทึก ${r.nurse_name ?? BLANK}`,
-                r.nurse_major,
-                `แม่แบบ ${r.template_code} v${r.template_version}`,
-                PLAN_STATUS[r.status] ?? r.status,
-                r.is_late_entry && r.entered_at
-                  ? `บันทึกเข้าระบบ ${dayjs(r.entered_at).format('DD/MM/BB HH:mm')}`
-                    + (r.late_entry_reason ? ` — ${r.late_entry_reason}` : '')
-                  : null,
-              ])}
-            </Text>
-
-            {/* ร่างยังแก้ได้และยังไม่มีใครยืนยัน ต้องเห็นบนกระดาษว่าอ่านเป็นข้อมูลสุดท้ายไม่ได้ */}
-            {r.status === 'draft' && (
-              <Text style={{ fontSize: 7.5, color: '#b42318', marginBottom: 3 }}>
-                ฉบับร่าง — ยังไม่ได้ยืนยัน เนื้อหายังแก้ไขได้ ไม่ใช้อ้างอิง
+            {/* ผู้บันทึกชิดขวาบนแถบเดียวกับเวลาที่บันทึก — ไม่เสียบรรทัดแยก */}
+            <View style={[styles.subHeader, { flexDirection: 'row', alignItems: 'center' }]}>
+              <Text style={{ flexGrow: 1, flexShrink: 1 }}>
+                {dayjs(r.record_datetime).format('D MMM BBBB HH:mm น.')}
+                {r.shift ? ` · เวร${r.shift}` : ''} · {r.template_title}
+              </Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', marginLeft: 8 }}>
+                <PlanStatusMark status={r.status} />
+                <Text style={{ fontSize: 8.5, marginLeft: 3 }}>{nurseSign(r.nurse_name)}</Text>
+              </View>
+            </View>
+            {/* สถานะอยู่ที่สัญลักษณ์หน้าชื่อผู้บันทึก บรรทัดนี้เหลือเฉพาะการบันทึกย้อนหลัง */}
+            {r.is_late_entry && r.entered_at && (
+              <Text style={{ fontSize: 7, color: '#8a8a8a', marginBottom: 3 }}>
+                บันทึกเข้าระบบ {dayjs(r.entered_at).format('DD/MM/BB HH:mm')}
+                {r.late_entry_reason ? ` — ${r.late_entry_reason}` : ''}
               </Text>
             )}
+
+            {/* ร่างยังแก้ได้และยังไม่มีใครยืนยัน ต้องเห็นบนกระดาษว่าอ่านเป็นข้อมูลสุดท้ายไม่ได้ */}
 
             {r.status === 'cancelled' ? (
               /* ยกเลิกแล้วแต่ยังพิมพ์ออกมา เพราะบันทึกที่เคยมีอยู่ต้องตรวจสอบย้อนหลังได้ */
@@ -1171,8 +1268,14 @@ const CarePlanPage = ({ patientData, plans }: { patientData: PatientData; plans:
                   <View style={[styles.tableColHeader, styles.flex1]}><Text>ผลการประเมิน</Text></View>
                 </View>
 
-                {sections.map(sec => (
+                {sections.map(sec => {
+                  /* รูปวาดแยกไปแถวเต็มความกว้างใต้ระยะ — ไม่ยัดในคอลัมน์แคบ และไม่ทำให้แถวข้อความยืดว่างเมื่อรูปต้องขึ้นหน้าใหม่ */
+                  const pics = sec.evaluations.filter(ev => ev.kind === 'drawing' && r.drawings?.[ev.id]);
+                  const textEvals = sec.evaluations.filter(ev => !pics.includes(ev));
+                  return (
                   <View key={sec.id}>
+                    {/* หัวระยะกับเนื้อหาตัดหน้าไปด้วยกัน หัวระยะไม่ค้างท้ายหน้าโดยไม่มีเนื้อหาตาม */}
+                    <View wrap={false}>
                     <View style={styles.tableRow}>
                       <View style={[styles.tableCol, styles.flex1, { backgroundColor: '#f2f6f5' }]}>
                         <Text style={styles.bold}>{sec.title}</Text>
@@ -1187,18 +1290,43 @@ const CarePlanPage = ({ patientData, plans }: { patientData: PatientData; plans:
                           ))}
                       </View>
                       <View style={[styles.tableCol, styles.flex1]}>
-                        {sec.evaluations.length === 0
-                          ? <Text style={{ color: '#8a8a8a' }}>{BLANK}</Text>
-                          : sec.evaluations.map(ev => (
-                            <Text key={ev.id} style={{ marginBottom: 1 }}>
-                              <Text style={styles.bold}>{ev.label}: </Text>
-                              {answerText(ev, answers[ev.id])}
-                            </Text>
-                          ))}
+                        {textEvals.length === 0
+                          ? <Text style={{ color: '#8a8a8a' }}>{pics.length ? 'ดูรูปประกอบด้านล่าง' : BLANK}</Text>
+                          : textEvals.map(ev => {
+                            /* คนอ่านมองหาคำตอบ ไม่ใช่หัวข้อ — คำตอบตัวหนา ช่องที่ยังไม่ประเมินเป็นสีเทา */
+                            const txt = answerText(ev, answers[ev.id]);
+                            const blank = txt === BLANK;
+                            return (
+                              <Text key={ev.id} style={{ marginBottom: 1.5 }}>
+                                <Text style={{ color: '#475467' }}>{ev.label}: </Text>
+                                <Text style={blank ? { color: '#98a2b3' } : styles.bold}>
+                                  {blank ? (ev.kind === 'drawing' ? 'ไม่ได้วาด' : 'ยังไม่ประเมิน') : txt}
+                                </Text>
+                              </Text>
+                            );
+                          })}
                       </View>
                     </View>
+                    </View>
+                    {pics.length > 0 && (
+                      <View style={[styles.tableRow, { flexWrap: 'wrap' }]} wrap={false}>
+                        {pics.map(ev => {
+                          const png = r.drawings![ev.id];
+                          /* กว้างสุด 250pt สูงสุด 160pt — สองรูปวางคู่กันได้ในหน้า A4 */
+                          const k = Math.min(250 / png.width, 160 / png.height);
+                          return (
+                            <View key={ev.id} style={{ padding: 4, width: '50%' }}>
+                              <Text style={[styles.bold, { marginBottom: 2 }]}>{ev.label}</Text>
+                              {/* eslint-disable-next-line jsx-a11y/alt-text */}
+                              <Image src={png.dataUrl} style={{ width: png.width * k, height: png.height * k, borderWidth: 0.5, borderColor: '#d0d5dd' }} />
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
                   </View>
-                ))}
+                  );
+                })}
               </View>
             )}
 
@@ -1220,8 +1348,8 @@ const CarePlanPage = ({ patientData, plans }: { patientData: PatientData; plans:
 // ===================== ฟอร์มปรอท (Graphic sheet) =====================
 /** ฟอร์มปรอทหนึ่งใบ (7 วัน) ต่อหนึ่งหน้า — ภาพวาดจากตัววาดเดียวกับหน้าจอ */
 export interface GraphicSheetImage { start: string; dataUrl: string; width: number; height: number }
-/* พื้นที่เนื้อหา A4: กว้าง 539.28 · สูง 841.89 - 104 - 42 */
-const SHEET_BOX = { w: 539.28, h: 841.89 - 104 - 42 };
+/* พื้นที่เนื้อหา A4: กว้าง 539.28 · สูงหักหัวและท้ายกระดาษ */
+const SHEET_BOX = { w: 539.28, h: 841.89 - HEADER_H - 42 };
 const GraphicSheetPages = ({ patientData, sheets }: { patientData: PatientData; sheets: GraphicSheetImage[] }) => (
   <>
     {sheets.map(g => {
@@ -1244,7 +1372,6 @@ const MARPage = ({ patientData }: { patientData: PatientData }) => (
   <Page size="A4" style={styles.page}>
     <FormHeader patient={patientData} title="6. บันทึกการให้ยา (MAR)" />
     <FormFooter />
-    <PatientHeader patientData={patientData} />
     <View style={styles.table}>
       <View style={styles.tableRow}>
         <View style={[styles.tableColHeader, styles.w30]}><Text>ชื่อยา / ขนาด / วิธีให้</Text></View>
@@ -1273,7 +1400,6 @@ const SpecialCarePage = ({ patientData }: { patientData: PatientData }) => (
   <Page size="A4" style={styles.page}>
     <FormHeader patient={patientData} title="7. บันทึกการดูแลพิเศษ (Special Care Records)" />
     <FormFooter />
-    <PatientHeader patientData={patientData} />
     
     <Text style={styles.subHeader}>Pain Assessment & Management</Text>
     <View style={styles.table}>
@@ -1298,7 +1424,6 @@ const EducationPage = ({ patientData }: { patientData: PatientData }) => (
   <Page size="A4" style={styles.page}>
     <FormHeader patient={patientData} title="8. บันทึกการศึกษาและให้ความรู้ (Patient Education)" />
     <FormFooter />
-    <PatientHeader patientData={patientData} />
     <View style={styles.table}>
       <View style={styles.tableRow}>
         <View style={[styles.tableColHeader, styles.w15]}><Text>วันที่</Text></View>
@@ -1317,61 +1442,260 @@ const EducationPage = ({ patientData }: { patientData: PatientData }) => (
 );
 
 // ===================== Page 9 =====================
-const HandoverPage = ({ patientData }: { patientData: PatientData }) => (
-  <Page size="A4" style={styles.page}>
-    <FormHeader patient={patientData} title="9. บันทึกการส่งเวร (Nursing Handover / SBAR)" />
-    <FormFooter />
-    <PatientHeader patientData={patientData} />
-    <Text style={styles.subHeader}>เวรเช้า ส่งต่อ เวรบ่าย (วันที่ 26/10/66)</Text>
-    <View style={[styles.table, { borderTopWidth: 0, borderLeftWidth: 0 }]}>
-      <View style={styles.row}>
-        <Text style={[styles.bold, styles.w15]}>S (Situation):</Text>
-        <Text style={styles.flex1}>ผู้ป่วยชาย 45 ปี Dx. Pneumonia มีไข้ หอบเหนื่อย ได้รับ O2 cannula 3 LPM</Text>
-      </View>
-      <View style={styles.row}>
-        <Text style={[styles.bold, styles.w15]}>B (Background):</Text>
-        <Text style={styles.flex1}>Admit วันแรก มีโรคประจำตัว HT ปฏิเสธแพ้ยา</Text>
-      </View>
-      <View style={styles.row}>
-        <Text style={[styles.bold, styles.w15]}>A (Assessment):</Text>
-        <Text style={styles.flex1}>รู้สึกตัวดี V/S ล่าสุด T 37.5, PR 98, RR 20, BP 120/75, O2 Sat 98% ไอมีเสมหะ</Text>
-      </View>
-      <View style={styles.row}>
-        <Text style={[styles.bold, styles.w15]}>R (Recommendation):</Text>
-        <Text style={styles.flex1}>ติดตามไข้และอาการหอบเหนื่อย, O2 Sat คอยกระตุ้นให้จิบน้ำบ่อยๆ และไอระบายเสมหะ</Text>
-      </View>
-    </View>
-  </Page>
-);
+/** บันทึกส่งเวรจาก /api/v1/nursing-records/handover/:an */
+interface HandoverRow {
+  id: number;
+  handover_datetime: string;
+  shift_from: string;
+  shift_to: string;
+  nurse_from?: string | null;
+  nurse_to?: string | null;
+  situation?: string | null;
+  background?: string | null;
+  assessment?: string | null;
+  recommendation?: string | null;
+  iv_fluid_status?: string | null;
+  diet?: string | null;
+  activity?: string | null;
+  safety_concerns?: string | null;
+  pending_orders?: string | null;
+  family_issues?: string | null;
+  ward_code?: string | null;
+  ward_name?: string | null;
+}
+
+/* สีตัวอักษร SBAR ชุดเดียวกับหน้าจอส่งเวร */
+const HO_SBAR = [
+  { key: 'situation', letter: 'S', label: 'Situation', color: '#dc2626' },
+  { key: 'background', letter: 'B', label: 'Background', color: '#ea580c' },
+  { key: 'assessment', letter: 'A', label: 'Assessment', color: '#2563eb' },
+  { key: 'recommendation', letter: 'R', label: 'Recommendation', color: '#16a34a' },
+] as const;
+const HO_EXTRA = [
+  { key: 'iv_fluid_status', label: 'IV' },
+  { key: 'diet', label: 'อาหาร' },
+  { key: 'activity', label: 'กิจกรรม' },
+  { key: 'safety_concerns', label: 'ความปลอดภัย' },
+  { key: 'pending_orders', label: 'คำสั่งค้าง' },
+  { key: 'family_issues', label: 'ญาติ' },
+] as const;
+
+/**
+ * บันทึกการส่งเวร — ใบละหนึ่งบล็อก เรียงเก่าไปใหม่เหมือนหน้าอื่น
+ * แถบหัวแบบเดียวกับแผนการพยาบาล: เวลา·เวรส่ง→เวรรับ ซ้าย, พว.ผู้ส่ง → พว.ผู้รับ ขวา
+ */
+/* แถวตารางส่งเวรชิดกว่าตารางทั่วไป — ข้อความสั้นบรรทัดเดียวเป็นส่วนใหญ่ */
+const HO_CELL = { paddingVertical: 2, paddingHorizontal: 4 };
+
+const HandoverPage = ({ patientData, handovers }: { patientData: PatientData; handovers: HandoverRow[] }) => {
+  const rows = [...handovers].sort(
+    (a, b) => dayjs(a.handover_datetime).unix() - dayjs(b.handover_datetime).unix()
+  );
+  return (
+    <Page size="A4" style={styles.page} wrap>
+      <FormHeader patient={patientData} title="9. บันทึกการส่งเวร (Nursing Handover / SBAR)" />
+      <FormFooter />
+
+      {rows.length === 0 ? (
+        <Text style={{ marginTop: 12, color: '#8a8a8a' }}>ยังไม่มีบันทึกการส่งเวรของ AN นี้</Text>
+      ) : rows.map((r, idx) => {
+        /* ค่าที่เป็นแค่ "-" ไม่มีข้อมูล ไม่ต้องพิมพ์ */
+        const extras = HO_EXTRA.filter(f => !['', '-'].includes(String(r[f.key] ?? '').trim()));
+        const sbar = HO_SBAR.filter(f => String(r[f.key] ?? '').trim());
+        return (
+          /* ใบส่งเวรสั้น — ทั้งใบขึ้นหน้าใหม่ด้วยกัน ไม่ให้หัวค้างท้ายหน้า */
+          <View key={r.id} wrap={false}>
+            {/* ไม่เว้นช่วงระหว่างใบ — แถบหัวใบถัดไปต่อจากตารางใบก่อนทันที · ใบแรกห่างจากชื่อฟอร์มเพียงช่องของหัวกระดาษ */}
+            <View style={[styles.subHeader, { flexDirection: 'row', alignItems: 'center', marginTop: 0, marginBottom: 2 }]}>
+              <Text style={{ flexGrow: 1, flexShrink: 1 }}>
+                {idx + 1}. {dayjs(r.handover_datetime).format('D MMM BBBB HH:mm น.')} · เวร{r.shift_from} → เวร{r.shift_to}
+                {r.ward_name || r.ward_code ? ` · ${r.ward_name || `หอ ${r.ward_code}`}` : ''}
+              </Text>
+              <Text style={{ fontSize: 8.5, marginLeft: 8 }}>
+                {nurseSign(r.nurse_from)} → {r.nurse_to ? nurseSign(r.nurse_to) : BLANK}
+              </Text>
+            </View>
+            <View style={[styles.table, { marginBottom: 0 }]}>
+              {sbar.length === 0 ? (
+                <View style={styles.tableRow}>
+                  <View style={[styles.tableCol, HO_CELL, styles.flex1]}><Text style={{ color: '#8a8a8a' }}>{BLANK}</Text></View>
+                </View>
+              ) : sbar.map(f => (
+                <View key={f.key} style={styles.tableRow}>
+                  <View style={[styles.tableCol, HO_CELL, { width: 90, backgroundColor: '#f8faf9' }]}>
+                    <Text style={[styles.bold, { color: f.color }]}>{f.letter}<Text style={{ color: '#475467', fontWeight: 'normal' }}> : {f.label}</Text></Text>
+                  </View>
+                  <View style={[styles.tableCol, HO_CELL, styles.flex1]}>
+                    <Text>{String(r[f.key])}</Text>
+                  </View>
+                </View>
+              ))}
+              {extras.length > 0 && (
+                <View style={styles.tableRow}>
+                  <View style={[styles.tableCol, HO_CELL, { width: 90, backgroundColor: '#f8faf9' }]}>
+                    <Text style={{ color: '#475467' }}>ข้อมูลเพิ่มเติม</Text>
+                  </View>
+                  <View style={[styles.tableCol, HO_CELL, styles.flex1]}>
+                    <Text>
+                      {extras.map((f, i) => (
+                        <Text key={f.key}>
+                          <Text style={{ color: f.key === 'safety_concerns' ? '#b42318' : '#475467' }}>{f.label}: </Text>
+                          <Text style={styles.bold}>{String(r[f.key])}</Text>
+                          {i < extras.length - 1 ? '    ' : ''}
+                        </Text>
+                      ))}
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </View>
+          </View>
+        );
+      })}
+    </Page>
+  );
+};
 
 // ===================== Page 10 =====================
-const DischargePage = ({ patientData }: { patientData: PatientData }) => (
-  <Page size="A4" style={styles.page}>
-    <FormHeader patient={patientData} title="10. บันทึกการจำหน่าย (Discharge Record)" />
-    <FormFooter />
-    <PatientHeader patientData={patientData} />
-    
-    <Text style={styles.subHeader}>ข้อมูลการจำหน่ายผู้ป่วย</Text>
-    <View style={styles.row}>
-      <Text style={styles.col6}><Text style={styles.bold}>วันที่จำหน่าย: </Text>29/10/66</Text>
-      <Text style={styles.col6}><Text style={styles.bold}>ประเภทการจำหน่าย: </Text>แพทย์อนุญาตให้กลับ (Improved)</Text>
-    </View>
-    
-    <Text style={styles.subHeader}>สภาพผู้ป่วยเมื่อจำหน่าย</Text>
-    <Text>ผู้ป่วยรู้สึกตัวดี ไม่มีไข้ หายใจปกติไม่ต้องใช้ O2 ทานอาหารได้ปกติ เดินได้เอง</Text>
-    
-    <Text style={styles.subHeader}>คำแนะนำการดูแลตนเองที่บ้าน (D-METHOD)</Text>
-    <Text><Text style={styles.bold}>D (Disease): </Text>ให้ความรู้เรื่องปอดอักเสบ การป้องกันการติดเชื้อซ้ำ</Text>
-    <Text><Text style={styles.bold}>M (Medication): </Text>อธิบายสรรพคุณยาและให้รับประทานยาปฏิชีวนะจนหมด</Text>
-    <Text><Text style={styles.bold}>E (Environment): </Text>จัดสิ่งแวดล้อมให้อากาศถ่ายเทสะดวก พักผ่อนให้เพียงพอ</Text>
-    
-    <Text style={styles.subHeader}>การนัดหมายติดตามอาการ</Text>
-    <Text>คลินิกอายุรกรรม วันที่ 5/11/66 เวลา 09:00 น.</Text>
-  </Page>
+/** บันทึกการจำหน่ายของพยาบาล (ใบเดียวต่อ AN) — ค่ารหัสตรงกับ DischargeRecord / recordFormsController */
+interface DischargeRow {
+  id: number;
+  discharge_datetime?: string | null;
+  discharge_type?: string | null;
+  discharge_condition?: string | null;
+  vital_t?: string | null; vital_p?: string | null; vital_r?: string | null; vital_bp?: string | null; vital_o2sat?: string | null;
+  medication_instructions?: string | null; diet_instructions?: string | null; activity_instructions?: string | null;
+  wound_care_instructions?: string | null; warning_signs?: string | null; follow_up_appointment?: string | null;
+  education_completed?: boolean; medication_provided?: boolean; documents_given?: boolean;
+  transportation_arranged?: boolean; referral_arranged?: boolean;
+  discharged_with?: string | null; caregiver_name?: string | null; caregiver_phone?: string | null; discharge_destination?: string | null;
+  nurse_name?: string | null; record_datetime?: string | null;
+  [k: string]: unknown;
+}
+const DC_TYPE: Record<string, string> = {
+  physician_order: 'แพทย์อนุญาต', against_advice: 'ขัดคำแนะนำแพทย์ (AMA)', transfer: 'ส่งต่อ/Refer', death: 'เสียชีวิต', escape: 'หนีกลับ',
+};
+const DC_CONDITION: Record<string, string> = { improved: 'ดีขึ้น', recovered: 'หายดี', unchanged: 'เหมือนเดิม', worse: 'แย่ลง', death: 'เสียชีวิต' };
+const DC_WITH: Record<string, string> = { relative: 'ญาติ', self: 'ตนเอง', ambulance: 'รถพยาบาล', refer_team: 'ทีมส่งต่อ' };
+const DC_CHECKLIST = [
+  { key: 'education_completed', label: 'ให้ความรู้/สอนผู้ป่วยและญาติ' },
+  { key: 'medication_provided', label: 'จ่ายยากลับบ้าน' },
+  { key: 'documents_given', label: 'มอบเอกสาร/ใบนัด/ใบรับรองแพทย์' },
+  { key: 'transportation_arranged', label: 'จัดเตรียมการเดินทางกลับ' },
+  { key: 'referral_arranged', label: 'จัดเตรียมการส่งต่อ (ถ้ามี)' },
+];
+const DC_INSTRUCTIONS = [
+  { key: 'medication_instructions', label: 'ยาที่ต้องรับประทาน' },
+  { key: 'diet_instructions', label: 'อาหาร' },
+  { key: 'activity_instructions', label: 'กิจกรรม/การปฏิบัติตัว' },
+  { key: 'wound_care_instructions', label: 'การดูแลแผล' },
+  { key: 'warning_signs', label: 'อาการผิดปกติที่ต้องมาพบแพทย์' },
+  { key: 'follow_up_appointment', label: 'นัดติดตาม' },
+];
+const DC_CELL = { paddingVertical: 2.5, paddingHorizontal: 4 };
+const DC_LABEL_W = 118;
+
+/** ช่องติ๊กบนกระดาษ: ทำแล้ว = กรอบเขียวมีเครื่องหมายถูก · ยังไม่ทำ = กรอบเปล่า */
+const CheckMark = ({ on, size = 8 }: { on: boolean; size?: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 10 10">
+    {on ? (
+      <>
+        <Path d="M0.5 0.5 H9.5 V9.5 H0.5 Z" fill="#16a34a" stroke="#16a34a" strokeWidth={1} />
+        <Path d="M2.4 5.2 L4.2 7 L7.6 3.2" stroke="#ffffff" strokeWidth={1.5} fill="none" />
+      </>
+    ) : (
+      <Path d="M0.5 0.5 H9.5 V9.5 H0.5 Z" fill="none" stroke="#98a2b3" strokeWidth={1} />
+    )}
+  </Svg>
 );
 
+const DischargePage = ({ patientData, discharge: d }: { patientData: PatientData; discharge: DischargeRow | null }) => {
+  const str = (v: unknown) => String(v ?? '').trim();
+  const dt = (v: unknown) => (str(v) ? dayjs(str(v)).format('D MMM BBBB HH:mm น.') : BLANK);
+  const row = (label: string, value: React.ReactNode, key?: string) => (
+    <View key={key} style={styles.tableRow} wrap={false}>
+      <View style={[styles.tableCol, DC_CELL, { width: DC_LABEL_W, backgroundColor: '#f8faf9' }]}>
+        <Text style={{ color: '#475467' }}>{label}</Text>
+      </View>
+      <View style={[styles.tableCol, DC_CELL, styles.flex1]}>{value}</View>
+    </View>
+  );
+  const val = (v: unknown, map?: Record<string, string>) => {
+    const t = str(v);
+    return t ? <Text style={styles.bold}>{map?.[t] ?? t}</Text> : <Text style={{ color: '#8a8a8a' }}>ไม่ได้บันทึก</Text>;
+  };
+  const vs = d ? [
+    ['T', d.vital_t, '°C'], ['P', d.vital_p, '/min'], ['R', d.vital_r, '/min'], ['BP', d.vital_bp, 'mmHg'], ['SpO₂', d.vital_o2sat, '%'],
+  ].filter(([, v]) => str(v)) : [];
+  const done = d ? DC_CHECKLIST.filter(c => !!d[c.key]).length : 0;
+  const receiver = d ? [str(d.caregiver_name), str(d.caregiver_phone) && `โทร ${str(d.caregiver_phone)}`].filter(Boolean).join(' · ') : '';
+
+  return (
+    <Page size="A4" style={styles.page}>
+      <FormHeader patient={patientData} title="10. บันทึกการจำหน่าย (Discharge Record)" />
+      <FormFooter />
+
+      {!d ? (
+        <Text style={{ marginTop: 12, color: '#8a8a8a' }}>ยังไม่มีบันทึกการจำหน่ายของ AN นี้</Text>
+      ) : (
+        <View>
+          {/* แถบหัวใบ: เวลาที่บันทึกซ้าย ผู้บันทึกขวา (แบบเดียวกับแผนการพยาบาล) */}
+          <View style={[styles.subHeader, { flexDirection: 'row', alignItems: 'center', marginTop: 0, marginBottom: 2 }]}>
+            <Text style={{ flexGrow: 1 }}>ข้อมูลการจำหน่าย</Text>
+            <Text style={{ fontSize: 8.5 }}>บันทึก {dt(d.record_datetime)}   {nurseSign(d.nurse_name)}</Text>
+          </View>
+          <View style={[styles.table, { marginBottom: 0 }]}>
+            {row('วันเวลาจำหน่าย', <Text style={styles.bold}>{dt(d.discharge_datetime)}</Text>)}
+            {row('ประเภทการจำหน่าย', val(d.discharge_type, DC_TYPE))}
+            {row('สภาพเมื่อจำหน่าย', val(d.discharge_condition, DC_CONDITION))}
+            {row('สัญญาณชีพขณะจำหน่าย', vs.length === 0 ? val('') : (
+              <Text>
+                {vs.map(([l, v, u], i) => (
+                  <Text key={String(l)}>
+                    <Text style={{ color: '#475467' }}>{l} </Text><Text style={styles.bold}>{String(v)}</Text>
+                    <Text style={{ color: '#475467' }}> {u}</Text>{i < vs.length - 1 ? '     ' : ''}
+                  </Text>
+                ))}
+              </Text>
+            ))}
+            {row('จำหน่ายไปกับ', val(d.discharged_with, DC_WITH))}
+            {row('ผู้รับ', val(receiver))}
+            {row('สถานที่จำหน่ายไป', val(d.discharge_destination))}
+          </View>
+
+          <View wrap={false}>
+            <View style={[styles.subHeader, { flexDirection: 'row', alignItems: 'center', marginTop: 6, marginBottom: 2 }]}>
+              <Text style={{ flexGrow: 1 }}>ความพร้อมก่อนจำหน่าย</Text>
+              <Text style={{ fontSize: 8.5 }}>{done}/{DC_CHECKLIST.length}</Text>
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 4, paddingTop: 2 }}>
+              {DC_CHECKLIST.map(c => (
+                <View key={c.key} style={{ width: '50%', flexDirection: 'row', alignItems: 'center', marginBottom: 3 }}>
+                  <CheckMark on={!!d[c.key]} />
+                  <Text style={{ marginLeft: 4, color: d[c.key] ? '#1d2939' : '#8a8a8a' }}>{c.label}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+
+          <View wrap={false}>
+            <View style={[styles.subHeader, { marginTop: 6, marginBottom: 2 }]}>
+              <Text>คำแนะนำเมื่อจำหน่าย</Text>
+            </View>
+            <View style={[styles.table, { marginBottom: 0 }]}>
+              {DC_INSTRUCTIONS.map(f => row(f.label, str(d[f.key]) ? <Text>{str(d[f.key])}</Text> : val(''), f.key))}
+            </View>
+          </View>
+        </View>
+      )}
+    </Page>
+  );
+};
+
 // ===================== Main Document =====================
-const FullMedicalReport = ({ patientData, admit, vitals, vitalMeta, plans, sheets }: {
+const FullMedicalReport = ({ patientData, admit, vitals, vitalMeta, plans, sheets, handovers, discharge }: {
+  handovers: HandoverRow[];
+  discharge: DischargeRow | null;
   patientData: PatientData;
   admit: AdmitRecord | null;
   vitals: VitalRow[];
@@ -1388,8 +1712,8 @@ const FullMedicalReport = ({ patientData, admit, vitals, vitalMeta, plans, sheet
     <MARPage patientData={patientData} />
     <SpecialCarePage patientData={patientData} />
     <EducationPage patientData={patientData} />
-    <HandoverPage patientData={patientData} />
-    <DischargePage patientData={patientData} />
+    <HandoverPage patientData={patientData} handovers={handovers} />
+    <DischargePage patientData={patientData} discharge={discharge} />
   </Document>
 );
 
@@ -1399,6 +1723,8 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
   const [admit, setAdmit] = useState<AdmitRecord | null>(null);
   const [vitals, setVitals] = useState<VitalRow[]>([]);
   const [plans, setPlans] = useState<FocusRecord[]>([]);
+  const [handovers, setHandovers] = useState<HandoverRow[]>([]);
+  const [discharge, setDischarge] = useState<DischargeRow | null>(null);
   const [sheets, setSheets] = useState<GraphicSheetImage[]>([]);
   const [vitalMeta, setVitalMeta] = useState<VitalMeta>({
     age_group: null, age_known: true, news2_applicable: true,
@@ -1448,10 +1774,42 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
 
       try {
         const res = await axios.get(`/api/v1/nursing-records/focus/${an}`, { headers });
-        setPlans(res.data?.data ?? []);
+        const rows: FocusRecord[] = res.data?.data ?? [];
+        /* รูปวาด → PNG ทีละรายการ วาดไม่ได้ก็ตกไปแสดงเป็นข้อความ "วาด N เส้น" รายงานส่วนอื่นยังพิมพ์ได้ */
+        for (const r of rows) {
+          if (r.status === 'cancelled') continue;
+          for (const sec of r.structure?.sections ?? []) {
+            for (const ev of sec.evaluations) {
+              const ans = r.answers?.[ev.id];
+              if (ev.kind !== 'drawing' || !ev.image_id || !isDrawingAnswer(ans)) continue;
+              try {
+                r.drawings = { ...(r.drawings ?? {}), [ev.id]: await renderDrawingPng(ev.image_id, ans, 600) };
+              } catch (error) {
+                console.error('Error rendering care plan drawing:', error);
+              }
+            }
+          }
+        }
+        setPlans(rows);
       } catch (error) {
         console.error('Error fetching care plan records:', error);
         setPlans([]);
+      }
+
+      try {
+        const res = await axios.get(`/api/v1/nursing-records/handover/${an}`, { headers });
+        setHandovers(res.data?.success ? (res.data.data ?? []) : []);
+      } catch (error) {
+        console.error('Error fetching handover records:', error);
+        setHandovers([]);
+      }
+
+      try {
+        const res = await axios.get(`/api/v1/nursing-records/discharge/${an}`, { headers });
+        setDischarge(res.data?.success ? (res.data.data ?? null) : null);
+      } catch (error) {
+        console.error('Error fetching discharge record:', error);
+        setDischarge(null);
       }
 
       /*
@@ -1499,7 +1857,7 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
       <PDFViewer style={{ width: '100%', height: '100%', border: 'none' }}>
         <FullMedicalReport
           patientData={patientData} admit={admit}
-          vitals={vitals} vitalMeta={vitalMeta} plans={plans} sheets={sheets}
+          vitals={vitals} vitalMeta={vitalMeta} plans={plans} sheets={sheets} handovers={handovers} discharge={discharge}
         />
       </PDFViewer>
     </div>

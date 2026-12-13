@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  Alert, Button, Card, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Popover, Radio, Select,
+  Alert, Button, Card, Checkbox, DatePicker, Flex, Form, Input, InputNumber, Modal, Popover, Radio, Segmented, Select,
   Table, Tag, TimePicker, Tooltip,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -17,7 +17,7 @@ import {
   ROUTE_LABEL, FREQ_LABEL, DEFAULT_TIMES, CLASS_LABEL, REASON_LABEL, STATUS_LABEL, UNITS, SITES,
   SLOT_STATE, type SlotState, isAntibioticName, courseDay,
 } from '../../../lib/mar';
-import { PiPillBold, PiPlusBold, PiCaretLeftBold, PiCaretRightBold, PiChartBarBold, PiWarningBold, PiSealCheckBold } from 'react-icons/pi';
+import { PiPillBold, PiPlusBold, PiCaretLeftBold, PiCaretRightBold, PiChartBarBold, PiWarningBold, PiSealCheckBold, PiClockBold } from 'react-icons/pi';
 import { VscTrash, VscEdit } from 'react-icons/vsc';
 
 /*
@@ -135,29 +135,70 @@ const askReason = async (title: string, confirmText: string) => {
   return r.isConfirmed ? String(r.value).trim() : null;
 };
 
-const SlotChip = ({ slot, onClick }: { slot: Slot; onClick?: () => void }) => {
+const BRAND = '#006b5f';
+type Shift = 'ดึก' | 'เช้า' | 'บ่าย';
+const SHIFTS: Shift[] = ['ดึก', 'เช้า', 'บ่าย'];
+/** เวรตามชั่วโมง: ดึก 00–08 · เช้า 08–16 · บ่าย 16–24 */
+const shiftOf = (h: number): Shift => (h < 8 ? 'ดึก' : h < 16 ? 'เช้า' : 'บ่าย');
+const SHIFT_TONE: Record<Shift, string> = { ดึก: '#4f46e5', เช้า: '#0f766e', บ่าย: '#c2410c' };
+/** ทางให้ยาที่ต้องระบุตำแหน่ง */
+const SITE_ROUTES = new Set(['IV', 'IM', 'SC', 'ID']);
+
+const slotDetail = (slot: Slot) => {
   const s = SLOT_STATE[slot.state];
-  const time = dayjs(slot.scheduled_at).format('HH:mm');
-  const detail = slot.admin_datetime
+  return slot.admin_datetime
     ? `${STATUS_LABEL[slot.admin_status ?? ''] ?? ''} ${dayjs(slot.admin_datetime).format('HH:mm')}`
       + (slot.delay !== null && slot.delay !== 0 ? ` (${slot.delay > 0 ? '+' : ''}${slot.delay} นาที)` : '')
       + (slot.reason_code ? ` · ${REASON_LABEL[slot.reason_code] ?? slot.reason_code}` : '')
     : `${s.label} · ช่วงให้ยา ±${slot.window_minutes} นาที`;
+};
+
+/** ช่องมื้อยาในตาราง — เวลามื้ออยู่ที่หัวคอลัมน์แล้ว ในช่องจึงบอกสถานะ + เวลาที่ให้จริง */
+const GridSlot = ({ slot, onClick }: { slot: Slot; onClick?: () => void }) => {
+  const s = SLOT_STATE[slot.state];
+  const sub = slot.admin_datetime ? `${dayjs(slot.admin_datetime).format('HH:mm')} น.` : onClick ? 'กดบันทึก' : '';
   return (
-    <Tooltip title={detail}>
+    <Tooltip title={slotDetail(slot)}>
       <button
         type="button"
         onClick={onClick}
         disabled={!onClick}
-        className="inline-flex flex-col items-center rounded-md border px-2 py-0.5 leading-tight text-[11px] font-semibold disabled:cursor-default"
-        style={{ color: s.color, backgroundColor: s.bg, borderColor: s.color }}
+        className={`w-full min-w-17 rounded-md border px-1.5 py-1 leading-tight text-[11px] font-semibold disabled:cursor-default ${onClick ? 'cursor-pointer hover:shadow-sm' : ''}`}
+        style={{ color: s.color, backgroundColor: slot.state === 'upcoming' ? 'transparent' : s.bg, borderColor: s.color, borderStyle: slot.state === 'upcoming' ? 'dashed' : 'solid' }}
       >
-        <span className="text-xs">{time}</span>
-        <span className="font-normal">{s.label}</span>
+        <div>{s.label}</div>
+        {sub && <div className="font-normal opacity-80 tabular-nums">{sub}</div>}
       </button>
     </Tooltip>
   );
 };
+
+/** ปุ่มตัวเลือกแบบชิป ใช้เป็นลูกของ Form.Item ได้ (value/onChange) — กดซ้ำเพื่อยกเลิกเมื่อ allowClear */
+function ChipPick({ value, onChange, options, allowClear }: {
+  value?: string; onChange?: (v: string | undefined) => void; options: { value: string; label: string }[]; allowClear?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {options.map(o => {
+        const on = value === o.value;
+        return (
+          <button key={o.value} type="button" aria-pressed={on} onClick={() => onChange?.(on && allowClear ? undefined : o.value)}
+            className={`rounded-full border px-2.5 py-1 text-xs transition-colors cursor-pointer ${on ? 'text-white' : 'border-gray-300 bg-white text-gray-700 hover:border-[#006b5f] hover:text-[#006b5f]'}`}
+            style={on ? { background: BRAND, borderColor: BRAND } : undefined}>
+            {o.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+const QuickChip = ({ children, onClick }: { children: React.ReactNode; onClick: () => void }) => (
+  <button type="button" onClick={onClick}
+    className="inline-flex items-center gap-1 rounded-full border border-dashed border-gray-300 bg-white px-2 py-0.5 text-[11px] text-gray-600 cursor-pointer hover:border-[#006b5f] hover:text-[#006b5f]">
+    {children}
+  </button>
+);
 
 /* ───────────────────────── ฟอร์มคำสั่งยา ───────────────────────── */
 
@@ -319,6 +360,7 @@ function AdminModal({ target, onClose, onSaved, patient, an }: {
   const status: string = Form.useWatch('status', form) ?? 'given';
   const adverse: boolean = Form.useWatch('adverse_reaction', form) ?? false;
   const postScore: number | null = Form.useWatch('post_score', form) ?? null;
+  const route: string | undefined = Form.useWatch('route', form);
   const order = target?.order;
 
   useEffect(() => {
@@ -375,33 +417,48 @@ function AdminModal({ target, onClose, onSaved, patient, an }: {
         </div>
       </div>
 
-      <Form form={form} layout="vertical" onFinish={submit} className="[&_.ant-form-item]:mb-3">
+      <Form form={form} layout="vertical" onFinish={submit} className="[&_.ant-form-item]:mb-3"
+        /* Ctrl+Enter (⌘+Enter) = บันทึก */
+        onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); form.submit(); } }}>
         <Form.Item name="status" label="ผลการให้ยา">
           <Radio.Group optionType="button" buttonStyle="solid"
             options={Object.entries(STATUS_LABEL).map(([value, label]) => ({ value, label }))} />
         </Form.Item>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-x-3">
-          <Form.Item label="วันเวลา" name="admin_datetime" rules={[{ required: true }]}>
-            <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" disabledDate={d => d.isAfter(dayjs(), 'day')} />
+          <Form.Item label="วันเวลา" required>
+            <Form.Item name="admin_datetime" noStyle rules={[{ required: true, message: 'ระบุวันเวลา' }]}>
+              <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" disabledDate={d => d.isAfter(dayjs(), 'day')} />
+            </Form.Item>
+            <Flex gap={4} wrap className="mt-1.5">
+              {target?.slot && (
+                <QuickChip onClick={() => form.setFieldValue('admin_datetime', dayjs(target.slot!.scheduled_at))}>
+                  <PiClockBold /> ตามมื้อ {dayjs(target.slot.scheduled_at).format('HH:mm')}
+                </QuickChip>
+              )}
+              <QuickChip onClick={() => form.setFieldValue('admin_datetime', dayjs())}><PiClockBold /> ตอนนี้</QuickChip>
+            </Flex>
           </Form.Item>
           {given ? (
             <Form.Item label={`ขนาดที่ให้ (${order.dose_unit ?? ''})`} name="dose_value" rules={[{ required: true, message: 'ระบุขนาดที่ให้' }]}>
               <InputNumber min={0.001} className="w-full" />
             </Form.Item>
-          ) : (
-            <Form.Item label="เหตุผลที่ไม่ได้ให้" name="reason_code" rules={[{ required: true, message: 'เลือกเหตุผล' }]}>
-              <Select options={Object.entries(REASON_LABEL).map(([value, label]) => ({ value, label }))} />
-            </Form.Item>
-          )}
+          ) : null}
         </div>
+        {!given && (
+          <Form.Item label="เหตุผลที่ไม่ได้ให้" name="reason_code" rules={[{ required: true, message: 'เลือกเหตุผล' }]}>
+            <ChipPick options={Object.entries(REASON_LABEL).map(([value, label]) => ({ value, label }))} />
+          </Form.Item>
+        )}
 
         {given && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-3">
             <Form.Item label="ทางให้ยา" name="route">
               <Select options={Object.entries(ROUTE_LABEL).map(([value, label]) => ({ value, label }))} />
             </Form.Item>
-            <Form.Item label="ตำแหน่ง" name="site"><Select allowClear options={SITES.map(s => ({ value: s, label: s }))} /></Form.Item>
           </div>
+        )}
+        {given && route && SITE_ROUTES.has(route) && (
+          <Form.Item label="ตำแหน่ง" name="site"><ChipPick allowClear options={SITES.map(s => ({ value: s, label: s }))} /></Form.Item>
         )}
         {!given && <Form.Item label="รายละเอียดเพิ่มเติม" name="held_reason"><Input maxLength={500} /></Form.Item>}
 
@@ -469,6 +526,10 @@ export default function MedicationRecord({ an, embedded = false, initialDate, on
   const [orderModal, setOrderModal] = useState<{ open: boolean; order: Order | null }>({ open: false, order: null });
   const [adminTarget, setAdminTarget] = useState<{ order: Order; slot: Slot | null } | null>(null);
   const me = getUserProfile()?.username ?? '';
+  const [shiftFilter, setShiftFilter] = useState<'all' | Shift>('all');
+  const [tab, setTab] = useState<'admins' | 'orders'>('admins');
+  const [histScope, setHistScope] = useState<'day' | 'all'>('day');
+  const tabsRef = React.useRef<HTMLDivElement>(null);
 
   const fetchData = useCallback(async () => {
     const headers = headersOf();
@@ -587,34 +648,39 @@ export default function MedicationRecord({ an, embedded = false, initialDate, on
     </div>
   );
 
-  const marColumns: ColumnsType<Order> = [
-    { title: 'ยา', key: 'drug', width: 280, render: (_, o) => OrderCell(o) },
-    {
-      title: 'มื้อยา (กดเพื่อบันทึก)', key: 'slots',
-      render: (_, o) => {
-        if (o.prn) {
-          const n = prnOnDay(o);
-          const over = o.prn_max_per_day !== null && n >= o.prn_max_per_day;
-          return (
-            <div className="flex items-center gap-2 flex-wrap">
-              <Button size="small" icon={<PiPlusBold />} disabled={!!marError || !!o.discontinued_at || !date.isSame(dayjs(), 'day')}
-                onClick={() => setAdminTarget({ order: o, slot: null })}>ให้ยา PRN</Button>
-              <span className="text-xs text-gray-500">วันนี้ {n} ครั้ง{o.prn_max_per_day ? ` / สูงสุด ${o.prn_max_per_day}` : ''}</span>
-              {over && <Tag color="red" className="m-0"><PiWarningBold className="inline" /> ครบจำนวนสูงสุดแล้ว</Tag>}
-            </div>
-          );
-        }
-        return (
-          <div className="flex flex-wrap gap-1.5">
-            {slots.filter(s => s.order_id === o.id).map(s => (
-              <SlotChip key={s.scheduled_at} slot={s}
-                onClick={!s.admin_id && !marError && s.state !== 'upcoming' ? () => setAdminTarget({ order: o, slot: s }) : undefined} />
-            ))}
-          </div>
-        );
-      },
-    },
+  /* ───── ตารางเวลา: คอลัมน์ = เวลามื้อของวันนั้น จัดกลุ่มตามเวร ───── */
+  const schedRows = marRows.filter(o => !o.prn);
+  const prnRows = marRows.filter(o => o.prn);
+  const slotHHmm = (s: Slot) => dayjs(s.scheduled_at).format('HH:mm');
+  const times = [...new Set(slots.map(slotHHmm))].sort()
+    .filter(t => shiftFilter === 'all' || shiftOf(Number(t.slice(0, 2))) === shiftFilter);
+  const gridRows = shiftFilter === 'all' ? schedRows
+    : schedRows.filter(o => slots.some(s => s.order_id === o.id && shiftOf(dayjs(s.scheduled_at).hour()) === shiftFilter));
+  const slotClick = (o: Order, s: Slot) =>
+    (!s.admin_id && !marError && s.state !== 'upcoming' ? () => setAdminTarget({ order: o, slot: s }) : undefined);
+
+  const gridColumns: ColumnsType<Order> = [
+    { title: 'ยา', key: 'drug', width: 260, fixed: 'left', render: (_, o) => OrderCell(o) },
+    ...SHIFTS.map(sh => ({ sh, ts: times.filter(t => shiftOf(Number(t.slice(0, 2))) === sh) }))
+      .filter(g => g.ts.length > 0)
+      .map(g => ({
+        key: g.sh,
+        title: <span className="text-xs font-semibold" style={{ color: SHIFT_TONE[g.sh] }}>เวร{g.sh}</span>,
+        align: 'center' as const,
+        children: g.ts.map(t => ({
+          key: t, width: 88, align: 'center' as const,
+          title: <span className="tabular-nums">{t}</span>,
+          render: (_: unknown, o: Order) => {
+            const s = slots.find(x => x.order_id === o.id && slotHHmm(x) === t);
+            return s ? <GridSlot slot={s} onClick={slotClick(o, s)} /> : <span className="text-gray-300">–</span>;
+          },
+        })),
+      })),
   ];
+
+  const prnLast = (o: Order) => admins
+    .filter(a => a.order_id === o.id && a.status === 'given')
+    .reduce<Admin | null>((m, a) => (!m || a.admin_datetime > m.admin_datetime ? a : m), null);
 
   const orderColumns: ColumnsType<Order> = [
     { title: 'ยา', key: 'drug', render: (_, o) => OrderCell(o) },
@@ -691,87 +757,173 @@ export default function MedicationRecord({ an, embedded = false, initialDate, on
     { title: '', key: 'del', width: 44, render: (_, a) => <Button size="small" danger type="text" icon={<VscTrash />} onClick={() => deleteAdmin(a)} /> },
   ];
 
-  const missedOnDay = slots.filter(s => s.state === 'missed').length;
+  const cnt = (st: SlotState) => slots.filter(s => s.state === st).length;
+  const missedOnDay = cnt('missed');
+  const dueOnDay = cnt('due');
+  const recordedOnDay = slots.filter(s => s.admin_id).length;
   const pendingVerify = orders.filter(o => !o.verified_by && !o.discontinued_at).length;
   const formattedAdmitDate = patient?.regdate ? dayjs(patient.regdate).format('DD/MM/YYYY HH:mm') : '-';
+  const isToday = date.isSame(dayjs(), 'day');
+  const adminsShown = histScope === 'day' ? admins.filter(a => dayjs(a.admin_datetime).isSame(date, 'day')) : admins;
+  const goVerify = () => { setTab('orders'); tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+
+  const headerItems = [
+    { k: 'hn', label: 'HN', value: patient?.hn || '-' },
+    { k: 'an', label: 'AN', value: an },
+    { k: 'bed', label: 'เตียง', value: patient?.bedno || '-' },
+    ...(patient?.ward_name ? [{ k: 'ward', label: 'หอ', value: patient.ward_name }] : []),
+    { k: 'admit', label: 'Admit', value: formattedAdmitDate },
+  ];
+
+  const stat = (label: string, n: number, color: string, bg: string) => (
+    <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold" style={{ color, background: bg }}>
+      {label} <span className="tabular-nums">{n}</span>
+    </span>
+  );
 
   return (
-    <div className={embedded ? 'font-sans' : 'bg-slate-50 min-h-screen font-sans'}>
+    <div className={embedded ? 'font-sans' : 'min-h-screen font-sans'} style={embedded ? undefined : { background: 'var(--app-bg)' }}>
       {!embedded && <Navbar />}
-      <div className={embedded ? '' : 'p-4 max-w-7xl mx-auto'}>
-        {/* หัวเรื่อง (ในลิ้นชักใช้หัวของลิ้นชักแทน) */}
-        <div hidden={embedded} className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-4 min-w-0">
-            <div className="w-10 h-10 shrink-0 bg-white/20 rounded-xl flex items-center justify-center">
-              <PiPillBold className="text-white text-xl" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-base sm:text-lg font-bold text-white m-0 leading-snug">บันทึกการให้ยา (Medication Administration Record)</h1>
-              <div className="flex flex-wrap items-center gap-3 mt-0.5">
-                <span className="text-white/90 text-sm font-semibold">{patient?.ptname ?? '-'}</span>
-                <Tag className="border-none bg-white/20 text-white m-0 text-xs">HN: {patient?.hn || '-'}</Tag>
-                <Tag className="border-none bg-white/20 text-white m-0 text-xs">AN: {an}</Tag>
-                <span className="text-white/70 text-xs">เตียง {patient?.bedno || '-'}</span>
-                <span className="text-white/70 text-xs">Admit: {formattedAdmitDate}</span>
-              </div>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Link href="/ipd/mar-dashboard"><Button size="small" icon={<PiChartBarBold />} className="border-white/30 text-white bg-white/10 hover:bg-white/20">วิเคราะห์การให้ยา</Button></Link>
-          </div>
-        </div>
+      <div className={embedded ? '' : 'p-4 mx-auto'} style={embedded ? undefined : { maxWidth: 1600 }}>
+        {/* ── แถบผู้ป่วยบรรทัดเดียว (แบบเดียวกับบันทึกทางการพยาบาล / ส่งเวร) — ในลิ้นชักใช้หัวของลิ้นชักแทน ── */}
+        {!embedded && (
+          <Flex align="center" gap={12} wrap className="rounded-xl text-white mb-4"
+            style={{ background: `linear-gradient(90deg, ${BRAND}, #00897b)`, padding: '10px 16px' }}>
+            <Flex align="center" gap={8} className="shrink-0">
+              <PiPillBold className="text-xl opacity-90" />
+              <span className="font-bold">บันทึกการให้ยา (MAR)</span>
+            </Flex>
+            <span className="h-5 w-px bg-white/30 max-sm:hidden" />
+            <span className="text-[15px] font-bold">{patient?.ptname ?? '-'}</span>
+            <Flex gap={14} wrap className="text-xs">
+              {headerItems.map(it => (
+                <span key={it.k}><span className="opacity-70">{it.label}</span> <b className="font-semibold tabular-nums">{it.value}</b></span>
+              ))}
+            </Flex>
+            <Link href="/ipd/mar-dashboard" className="ml-auto">
+              <Button size="small" icon={<PiChartBarBold />} className="border-white/30! text-white! bg-white/10! hover:bg-white/20!">วิเคราะห์การให้ยา</Button>
+            </Link>
+          </Flex>
+        )}
 
         {marError && <Alert type="error" showIcon className="mb-4" title="บันทึกการให้ยายังใช้งานไม่ได้" description={marError} />}
         {!marError && pendingVerify > 0 && (
-          <Alert type="warning" showIcon className="mb-4" title={`มี ${pendingVerify} คำสั่งยาที่ยังไม่ผ่านการตรวจทาน`}
-            description="คำสั่งที่คัดลอกจากคำสั่งแพทย์ต้องมีพยาบาลวิชาชีพอีกคนตรวจทาน — การให้ยาตามคำสั่งที่ยังไม่ตรวจทานจะถูกนับแยกในรายงาน" />
+          <Alert type="warning" showIcon className="mb-3 py-1.5!"
+            title={<span className="text-sm">มี <b>{pendingVerify}</b> คำสั่งยาที่ยังไม่ผ่านการตรวจทาน <span className="text-gray-500 text-xs">· ต้องมีพยาบาลวิชาชีพอีกคนตรวจทาน การให้ยาตามคำสั่งนี้จะถูกนับแยกในรายงาน</span></span>}
+            action={<Button size="small" icon={<PiSealCheckBold />} onClick={goVerify}>ไปตรวจทาน</Button>} />
         )}
 
         {loading ? <FormSkeleton /> : (
           <div className="flex flex-col gap-4">
+            {/* ── ตารางเวลาให้ยา ── */}
             <Card size="small" className="shadow-sm rounded-xl"
               title={
-                <div className="flex flex-wrap items-center gap-2 py-1">
-                  <span className="font-bold text-violet-700">ตารางให้ยา</span>
-                  <Button size="small" type="text" icon={<PiCaretLeftBold />} onClick={() => setDate(d => d.subtract(1, 'day'))} />
-                  <DatePicker size="small" value={date} format="DD/MM/YYYY" allowClear={false} onChange={d => d && setDate(d)} disabledDate={d => d.isAfter(dayjs(), 'day')} />
-                  <Button size="small" type="text" icon={<PiCaretRightBold />} disabled={date.isSame(dayjs(), 'day')} onClick={() => setDate(d => d.add(1, 'day'))} />
-                  {missedOnDay > 0 && <Tag color="red" className="m-0">ไม่มีบันทึก {missedOnDay} มื้อ</Tag>}
+                <div className="flex flex-wrap items-center gap-1.5 py-1">
+                  <span className="font-bold mr-1">ตารางให้ยา</span>
+                  <Button size="small" type="text" icon={<PiCaretLeftBold />} aria-label="วันก่อนหน้า" onClick={() => setDate(d => d.subtract(1, 'day'))} />
+                  <DatePicker size="small" value={date} format="DD/MM/YYYY" allowClear={false} onChange={d => d && setDate(d)} disabledDate={d => d.isAfter(dayjs(), 'day')} className="w-32" />
+                  <Button size="small" type="text" icon={<PiCaretRightBold />} aria-label="วันถัดไป" disabled={isToday} onClick={() => setDate(d => d.add(1, 'day'))} />
+                  {!isToday && <Button size="small" type="link" className="px-1!" onClick={() => setDate(dayjs().startOf('day'))}>วันนี้</Button>}
                 </div>
               }
               extra={
-                <Popover content={
-                  <div className="flex flex-col gap-1 text-xs">
-                    {(Object.keys(SLOT_STATE) as SlotState[]).map(k => (
-                      <span key={k} className="flex items-center gap-2">
-                        <span className="inline-block w-3 h-3 rounded-sm border" style={{ background: SLOT_STATE[k].bg, borderColor: SLOT_STATE[k].color }} />
-                        {SLOT_STATE[k].label}
-                      </span>
-                    ))}
-                    <span className="text-gray-500 mt-1">ตรงเวลา = ภายใน ±{codes?.windows.standard_minutes ?? 60} นาที (ยาตรงเวลาเข้ม ±{codes?.windows.time_critical_minutes ?? 30})</span>
-                  </div>
-                }>
-                  <Button size="small" type="link">ความหมายของสี</Button>
-                </Popover>
+                <Flex align="center" gap={8} wrap>
+                  <Segmented size="small" value={shiftFilter} onChange={v => setShiftFilter(v as 'all' | Shift)}
+                    options={[{ value: 'all', label: 'ทั้งวัน' }, ...SHIFTS.map(s => ({ value: s, label: `เวร${s}` }))]} />
+                  <Popover content={
+                    <div className="flex flex-col gap-1 text-xs">
+                      {(Object.keys(SLOT_STATE) as SlotState[]).map(k => (
+                        <span key={k} className="flex items-center gap-2">
+                          <span className="inline-block w-3 h-3 rounded-sm border" style={{ background: SLOT_STATE[k].bg, borderColor: SLOT_STATE[k].color }} />
+                          {SLOT_STATE[k].label}
+                        </span>
+                      ))}
+                      <span className="text-gray-500 mt-1">ตรงเวลา = ภายใน ±{codes?.windows.standard_minutes ?? 60} นาที (ยาตรงเวลาเข้ม ±{codes?.windows.time_critical_minutes ?? 30})</span>
+                    </div>
+                  }>
+                    <Button size="small" type="link" className="px-1!">ความหมายของสี</Button>
+                  </Popover>
+                </Flex>
               }>
-              <Table<Order> rowKey="id" size="small" pagination={false} columns={marColumns} dataSource={marRows}
-                locale={{ emptyText: marError ? '-' : 'ไม่มีคำสั่งยาที่ต้องให้ในวันนี้' }} scroll={{ x: 'max-content' }} />
+              {slots.length > 0 && (
+                <Flex gap={6} wrap className="mb-2.5">
+                  {stat('บันทึกแล้ว', recordedOnDay, SLOT_STATE.on_time.color, SLOT_STATE.on_time.bg)}
+                  <span className="text-xs text-gray-400 self-center">จาก {slots.length} มื้อ</span>
+                  {dueOnDay > 0 && stat('ถึงเวลา', dueOnDay, SLOT_STATE.due.color, SLOT_STATE.due.bg)}
+                  {missedOnDay > 0 && stat('ไม่มีบันทึก', missedOnDay, SLOT_STATE.missed.color, SLOT_STATE.missed.bg)}
+                </Flex>
+              )}
+
+              {schedRows.length > 0 && (
+                <Table<Order> rowKey="id" size="small" pagination={false} bordered columns={gridColumns} dataSource={gridRows}
+                  locale={{ emptyText: `ไม่มีมื้อยาในเวร${shiftFilter === 'all' ? '' : shiftFilter}` }} scroll={{ x: 'max-content' }} />
+              )}
+
+              {prnRows.length > 0 && (
+                <div className={schedRows.length > 0 ? 'mt-3' : ''}>
+                  <div className="text-xs font-semibold text-gray-500 mb-1.5">ยาให้เมื่อมีอาการ (PRN)</div>
+                  <div className="grid gap-2 md:grid-cols-2">
+                    {prnRows.map(o => {
+                      const n = prnOnDay(o);
+                      const over = o.prn_max_per_day !== null && n >= o.prn_max_per_day;
+                      const last = prnLast(o);
+                      const nextOk = last && o.prn_min_interval_hours ? dayjs(last.admin_datetime).add(o.prn_min_interval_hours, 'hour') : null;
+                      return (
+                        <div key={o.id} className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-white px-3 py-2">
+                          {OrderCell(o)}
+                          <div className="flex flex-col items-end gap-1 shrink-0 text-xs text-gray-500">
+                            <Button size="small" icon={<PiPlusBold />} disabled={!!marError || !!o.discontinued_at || !isToday}
+                              onClick={() => setAdminTarget({ order: o, slot: null })}>ให้ยา PRN</Button>
+                            <span>วันนี้ {n} ครั้ง{o.prn_max_per_day ? ` / สูงสุด ${o.prn_max_per_day}` : ''}</span>
+                            {last && <span>ล่าสุด {fmt(last.admin_datetime)}{nextOk && nextOk.isAfter(dayjs()) ? ` · ให้ได้อีกหลัง ${nextOk.format('HH:mm')}` : ''}</span>}
+                            {over && <Tag color="red" className="m-0"><PiWarningBold className="inline" /> ครบจำนวนสูงสุดแล้ว</Tag>}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {marRows.length === 0 && (
+                <div className="py-6 text-center text-sm text-gray-400">{marError ? '-' : 'ไม่มีคำสั่งยาที่ต้องให้ในวันนี้'}</div>
+              )}
             </Card>
 
-            <Card size="small" className="shadow-sm rounded-xl"
-              title={<span className="font-bold text-violet-700">คำสั่งยา</span>}
-              extra={<Button type="primary" size="small" icon={<PiPlusBold />} disabled={!!marError || !patient?.ward}
-                onClick={() => setOrderModal({ open: true, order: null })} className="bg-violet-600">เพิ่มคำสั่งยา</Button>}>
-              <Table<Order> rowKey="id" size="small" pagination={false} columns={orderColumns} dataSource={orders}
-                rowClassName={o => (o.discontinued_at ? 'opacity-50' : '')} scroll={{ x: 'max-content' }}
-                locale={{ emptyText: 'ยังไม่มีคำสั่งยา' }} />
-            </Card>
-
-            <Card size="small" className="shadow-sm rounded-xl" title={<span className="font-bold text-violet-700">ประวัติการให้ยา</span>}>
-              <Table<Admin> rowKey="id" size="small" columns={adminColumns} dataSource={admins}
-                pagination={{ pageSize: 20, size: 'small', hideOnSinglePage: true }} scroll={{ x: 'max-content' }}
-                locale={{ emptyText: 'ยังไม่มีบันทึก' }} />
-            </Card>
+            {/* ── ประวัติการให้ยา / คำสั่งยา ── */}
+            <div ref={tabsRef} className="scroll-mt-20">
+              <Card size="small" className="shadow-sm rounded-xl"
+                title={
+                  <Segmented value={tab} onChange={v => setTab(v as 'admins' | 'orders')} className="my-1"
+                    options={[
+                      { value: 'admins', label: <span className="px-1">ประวัติการให้ยา <span className="text-gray-400 tabular-nums">({admins.length})</span></span> },
+                      {
+                        value: 'orders', label: (
+                          <span className="px-1">คำสั่งยา <span className="text-gray-400 tabular-nums">({orders.length})</span>
+                            {pendingVerify > 0 && <Tag color="orange" className="ml-1.5! mr-0! text-[10px]">รอตรวจทาน {pendingVerify}</Tag>}
+                          </span>
+                        ),
+                      },
+                    ]} />
+                }
+                extra={tab === 'orders' ? (
+                  <Button type="primary" size="small" icon={<PiPlusBold />} disabled={!!marError || !patient?.ward}
+                    onClick={() => setOrderModal({ open: true, order: null })}>เพิ่มคำสั่งยา</Button>
+                ) : (
+                  <Segmented size="small" value={histScope} onChange={v => setHistScope(v as 'day' | 'all')}
+                    options={[{ value: 'day', label: `วันที่ ${date.format('DD/MM')}` }, { value: 'all', label: 'ทั้งหมด' }]} />
+                )}>
+                {tab === 'orders' ? (
+                  <Table<Order> rowKey="id" size="small" pagination={false} columns={orderColumns} dataSource={orders}
+                    rowClassName={o => (o.discontinued_at ? 'opacity-50' : '')} scroll={{ x: 'max-content' }}
+                    locale={{ emptyText: 'ยังไม่มีคำสั่งยา' }} />
+                ) : (
+                  <Table<Admin> rowKey="id" size="small" columns={adminColumns} dataSource={adminsShown}
+                    pagination={{ pageSize: 20, size: 'small', hideOnSinglePage: true }} scroll={{ x: 'max-content' }}
+                    locale={{ emptyText: histScope === 'day' ? 'ยังไม่มีบันทึกในวันนี้' : 'ยังไม่มีบันทึก' }} />
+                )}
+              </Card>
+            </div>
           </div>
         )}
       </div>

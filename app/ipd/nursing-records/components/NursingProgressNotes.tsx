@@ -10,7 +10,6 @@ import {
   Col,
   Collapse,
   DatePicker,
-  Descriptions,
   Divider,
   Empty,
   Flex,
@@ -28,7 +27,6 @@ import {
   Tooltip,
   Typography,
 } from 'antd';
-import type { DescriptionsProps } from 'antd';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import Navbar from '../../../components/Navbar';
@@ -39,7 +37,6 @@ import Swal from 'sweetalert2';
 import { VscSave, VscCheck } from 'react-icons/vsc';
 import {
   PiNotePencilBold,
-  PiClipboardTextBold,
   PiStethoscopeBold,
   PiChatCircleTextBold,
   PiMagnifyingGlassBold,
@@ -52,7 +49,6 @@ import {
   PiPencilSimpleBold,
   PiTrashBold,
   PiLinkBold,
-  PiTagBold,
   PiUserBold,
   PiHeartbeatBold,
   PiArrowBendDownRightBold,
@@ -60,7 +56,7 @@ import {
 } from 'react-icons/pi';
 
 const { TextArea } = Input;
-const { Text, Title, Paragraph } = Typography;
+const { Text, Paragraph } = Typography;
 
 const BRAND = '#006b5f';
 
@@ -736,7 +732,7 @@ function ProgressNotesInner({ an }: { an: string }) {
   };
 
   const patientName = patient?.ptname ?? '-';
-  const headerItems: DescriptionsProps['items'] = [
+  const headerItems: { key: string; label: string; children: React.ReactNode }[] = [
     { key: 'hn', label: 'HN', children: patient?.hn ?? '-' },
     { key: 'an', label: 'AN', children: an },
     { key: 'bed', label: 'เตียง', children: patient?.bedno ?? '-' },
@@ -774,37 +770,21 @@ function ProgressNotesInner({ an }: { an: string }) {
         .note-form .ant-form-item-label > label { font-weight: 600; }
       `}</style>
 
-      {/* ── หัวเรื่อง + ข้อมูลผู้ป่วย ── */}
-      <Card
-        size="small"
-        variant="borderless"
-        style={{ background: `linear-gradient(90deg, ${BRAND}, #00897b)`, marginBottom: 16 }}
-        styles={{ body: { padding: '12px 16px' } }}
-      >
-        <Flex align="center" justify="space-between" gap={16} wrap>
-          <Space size={12} align="center">
-            <Avatar size={40} shape="square" style={{ background: 'rgba(255,255,255,.2)' }} icon={<PiNotePencilBold />} />
-            <div>
-              <Title level={5} style={{ color: '#fff', margin: 0 }}>
-                บันทึกทางการพยาบาล (Nursing Progress Notes)
-              </Title>
-              <Text style={{ color: '#fff', fontSize: 13, fontWeight: 600 }}>{patientName}</Text>
-            </div>
-          </Space>
+      {/* ── แถบผู้ป่วยบรรทัดเดียว: เห็นว่ากำลังเขียนของใคร โดยไม่กินพื้นที่แนวตั้งของฟอร์ม ── */}
+      <Flex align="center" gap={12} wrap className="rounded-xl text-white"
+        style={{ background: `linear-gradient(90deg, ${BRAND}, #00897b)`, padding: '10px 16px', marginBottom: 20 }}>
+        <Flex align="center" gap={8} className="shrink-0">
+          <PiNotePencilBold className="text-xl opacity-90" />
+          <span className="font-bold">บันทึกทางการพยาบาล</span>
         </Flex>
-
-        <Divider style={{ margin: '10px 0', borderColor: 'rgba(255,255,255,.25)' }} />
-
-        <Descriptions
-          size="small"
-          column={{ xs: 1, sm: 2, md: 3, lg: 6 }}
-          items={headerItems}
-          styles={{
-            label: { color: 'rgba(255,255,255,.65)', fontSize: 12 },
-            content: { color: '#fff', fontSize: 12, fontWeight: 500 },
-          }}
-        />
-      </Card>
+        <span className="h-5 w-px bg-white/30 max-sm:hidden" />
+        <span className="text-[15px] font-bold">{patientName}</span>
+        <Flex gap={14} wrap className="text-xs">
+          {headerItems.map(it => (
+            <span key={it.key}><span className="opacity-70">{it.label}</span> <b className="font-semibold tabular-nums">{it.children}</b></span>
+          ))}
+        </Flex>
+      </Flex>
 
       {loading ? (
         <Card><Skeleton active paragraph={{ rows: 8 }} /></Card>
@@ -824,100 +804,67 @@ function ProgressNotesInner({ an }: { an: string }) {
               )}
 
               <SectionCard
-                icon={<PiClipboardTextBold />}
-                title="กรอบการบันทึกและผู้บันทึก"
+                icon={<PiNotePencilBold />}
+                title={editing ? 'แก้ไขบันทึก' : 'บันทึกใหม่'}
                 accentColor={framework.color}
-                extra={<Text type="secondary" style={{ fontSize: 12 }}>{framework.full}</Text>}
+                extra={<Text type="secondary" style={{ fontSize: 12 }}>กรอกแล้ว {filledCount}/{framework.fields.length} ช่อง</Text>}
               >
-                <Form.Item name="note_type" style={{ marginBottom: 8 }}>
-                  <Segmented
-                    block
-                    options={FRAMEWORKS.map(f => ({
-                      value: f.value,
-                      label: (
-                        <span style={{
-                          fontWeight: watched?.note_type === f.value ? 700 : 500,
-                          color: watched?.note_type === f.value ? f.color : undefined,
-                        }}>
-                          {f.label}
-                        </span>
-                      ),
-                    }))}
-                    style={{ borderColor: framework.color }}
-                  />
-                </Form.Item>
-                <Text type="secondary" style={{ fontSize: 12 }}>{framework.desc}</Text>
-
-                {/* เวลา ผู้บันทึก และระดับผู้บันทึก คือข้อมูลกำกับของบันทึกฉบับนี้
-                    อยู่การ์ดเดียวกันจะเห็นพร้อมกันว่า "ใคร บันทึกเมื่อไร ในฐานะอะไร" */}
-                <Row gutter={12} style={{ marginTop: 12 }}>
-                  <Col xs={24} sm={9}>
-                    {/* ไม่มีช่องเลือกเวรแล้ว เวรเป็นผลของเวลาที่กรอก ให้เลือกเองมีแต่จะขัดกันเอง
-                        ระบบคำนวณให้และแสดงกำกับไว้ข้างล่างให้เห็นว่าจะบันทึกเป็นเวรอะไร */}
-                    <Form.Item
-                      label="วันเวลาที่เกิดเหตุการณ์"
-                      name="record_datetime"
-                      rules={[{ required: true, message: 'กรุณาระบุ' }]}
-                      extra={
-                        <Text type="secondary" style={{ fontSize: 11 }}>
-                          บันทึกเป็น{' '}
-                          <Text strong style={{ fontSize: 11 }}>เวร{derivedShift}</Text>
-                        </Text>
-                      }
-                    >
-                      <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
-                    </Form.Item>
-                    {/* เวลาเหตุการณ์แบบกดลัด — ส่วนใหญ่บันทึกหลังทำไม่นาน */}
-                    <Flex gap={4} wrap style={{ marginTop: -16, marginBottom: 12 }}>
+                {/* แถวกำกับบันทึก: กรอบ · เวลาเหตุการณ์ (+ปุ่มลัด) อยู่บรรทัดเดียว ลงมือเขียนได้ทันที */}
+                <Flex gap={16} wrap align="flex-start">
+                  <div>
+                    <div className="mb-1 text-xs font-semibold text-gray-600">กรอบการบันทึก</div>
+                    <Tooltip title={framework.desc} placement="bottomLeft">
+                      <div>
+                        <Form.Item name="note_type" noStyle>
+                          <Segmented
+                            options={FRAMEWORKS.map(f => ({
+                              value: f.value,
+                              label: (
+                                <span style={{
+                                  fontWeight: watched?.note_type === f.value ? 700 : 500,
+                                  color: watched?.note_type === f.value ? f.color : undefined,
+                                }}>
+                                  {f.label}
+                                </span>
+                              ),
+                            }))}
+                          />
+                        </Form.Item>
+                      </div>
+                    </Tooltip>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    {/* ไม่มีช่องเลือกเวร — เวรเป็นผลของเวลาที่กรอก ระบบคำนวณและแสดงกำกับไว้ */}
+                    <div className="mb-1 text-xs font-semibold text-gray-600">
+                      วันเวลาที่เกิดเหตุการณ์ <Tag color={shiftColor(derivedShift)} style={{ marginInlineStart: 4, fontSize: 11, lineHeight: '16px' }}>เวร{derivedShift}</Tag>
+                    </div>
+                    <Flex gap={6} wrap align="center">
+                      <Form.Item name="record_datetime" rules={[{ required: true, message: 'กรุณาระบุ' }]} style={{ marginBottom: 0 }}>
+                        <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: 175 }} />
+                      </Form.Item>
+                      {/* ส่วนใหญ่บันทึกหลังทำไม่นาน */}
                       {([['ตอนนี้', 0], ['15 น.ก่อน', 15], ['30 น.ก่อน', 30], ['1 ชม.ก่อน', 60]] as const).map(([t, m]) =>
                         chip(`t${m}`, t, () => form.setFieldValue('record_datetime', dayjs().subtract(m, 'minute')), 'border-sky-200 bg-white text-sky-800 hover:bg-sky-50'))}
                     </Flex>
-                  </Col>
-                  <Col xs={24} sm={9}>
-                    {/* ผู้บันทึกมาจากบัญชีที่เข้าสู่ระบบ แก้ไม่ได้ ฝั่ง server ก็ยึดตาม token
-                        ไม่ใช่ค่าที่ส่งมาจากหน้าจอ เพราะเป็นข้อมูลที่ใช้อ้างอิงว่าใครลงบันทึก */}
-                    <Form.Item
-                      label="ผู้บันทึก"
-                      colon={false}
-                      extra={
-                        <Text type="secondary" style={{ fontSize: 11 }}>จากบัญชีที่เข้าสู่ระบบ</Text>
-                      }
-                    >
-                      <Flex align="center" gap={6} style={{
-                        height: 32, padding: '0 11px', borderRadius: 6,
-                        background: 'var(--app-bg)', border: '1px solid var(--color-slate-200)',
-                      }}>
-                        <PiUserBold style={{ color: '#94a3b8', flexShrink: 0 }} />
-                        <Text strong style={{ fontSize: 13, ...WRAP }} ellipsis={{ tooltip: profile?.name }}>
-                          {profile?.name ?? 'ไม่พบบัญชีผู้ใช้'}
-                        </Text>
-                      </Flex>
-                    </Form.Item>
-                  </Col>
-                  <Col xs={24} sm={6}>
-                    {/* บทบาทมาจากตำแหน่งจริงในระบบบุคลากร เลือกเองไม่ได้
-                        ไม่งั้นผู้ช่วยพยาบาลเลือกเป็นวิชาชีพแล้วเลี่ยงการตรวจสอบได้ */}
-                    <Form.Item label="ในฐานะ" colon={false}>
-                      <Flex align="center" style={{ height: 32 }}>
-                        <Tag variant="solid" color={myRole?.color} style={{ margin: 0, color: '#fff', border: 'none' }}>
-                          {myRole?.label ?? profile?.position_name ?? '-'}
-                        </Tag>
-                      </Flex>
-                    </Form.Item>
-                  </Col>
-                </Row>
+                  </div>
+                </Flex>
 
-                {/* นักศึกษาไม่มีบัญชีของตัวเอง จึงกรอกผ่านบัญชีพยาบาลที่ควบคุมอยู่
-                    ติ๊กช่องนี้แล้วบันทึกจะเป็น "ร่าง" จนกว่าพยาบาลวิชาชีพจะอ่านทวนแล้วอนุมัติ */}
-                <Form.Item style={{ marginBottom: byTrainee ? 8 : 0 }}>
-                  <Flex align="center" gap={8}>
-                    <Switch size="small" checked={byTrainee} onChange={setByTrainee} />
-                    <Text style={{ fontSize: 13 }}>นักศึกษาพยาบาลเป็นผู้กรอกข้อมูลนี้</Text>
-                    {byTrainee && <Tag color="orange" style={{ margin: 0 }}>บันทึกเป็นร่าง รออนุมัติ</Tag>}
-                  </Flex>
-                </Form.Item>
+                {/* ผู้บันทึกมาจากบัญชีที่เข้าสู่ระบบ (server ยึดตาม token) และบทบาทมาจากตำแหน่งจริง เลือกเองไม่ได้
+                    ไม่งั้นผู้ช่วยพยาบาลเลือกเป็นวิชาชีพแล้วเลี่ยงการตรวจสอบได้ */}
+                <Flex align="center" gap={8} wrap style={{ marginTop: 12, fontSize: 13 }}>
+                  <PiUserBold className="text-slate-400" />
+                  <Text strong style={WRAP}>{profile?.name ?? 'ไม่พบบัญชีผู้ใช้'}</Text>
+                  <Tag variant="solid" color={myRole?.color} style={{ margin: 0, color: '#fff', border: 'none' }}>
+                    {myRole?.label ?? profile?.position_name ?? '-'}
+                  </Tag>
+                  <span className="mx-1 h-4 w-px bg-gray-200" />
+                  {/* นักศึกษาไม่มีบัญชีของตัวเอง จึงกรอกผ่านบัญชีพยาบาลที่ควบคุมอยู่ — บันทึกเป็นร่างจนกว่าจะอนุมัติ */}
+                  <Switch size="small" checked={byTrainee} onChange={setByTrainee} />
+                  <Text style={{ fontSize: 13 }}>นักศึกษาพยาบาลเป็นผู้กรอก</Text>
+                  {byTrainee && <Tag color="orange" style={{ margin: 0 }}>บันทึกเป็นร่าง รออนุมัติ</Tag>}
+                </Flex>
                 {byTrainee && (
-                  <Row gutter={12}>
+                  <Row gutter={12} style={{ marginTop: 8 }}>
                     <Col xs={24} sm={12}>
                       <Form.Item
                         label="ชื่อนักศึกษาผู้กรอก"
@@ -944,7 +891,7 @@ function ProgressNotesInner({ an }: { an: string }) {
                     extra={<Text type="secondary" style={{ fontSize: 11 }}>
                       เทียบเท่าการขีดฆ่าแล้วเซ็นกำกับในเวชระเบียนกระดาษ ข้อความเดิมจะถูกเก็บไว้
                     </Text>}
-                    style={{ marginBottom: 0 }}
+                    style={{ marginTop: 8, marginBottom: 0 }}
                   >
                     <TextArea autoSize={{ minRows: 2, maxRows: 4 }} placeholder="เช่น พิมพ์คะแนนความปวดผิด ที่ถูกคือ 8/10" />
                   </Form.Item>
@@ -954,7 +901,7 @@ function ProgressNotesInner({ an }: { an: string }) {
                   <Alert
                     type="warning"
                     showIcon
-                    style={{ marginTop: 4 }}
+                    style={{ marginTop: 8 }}
                     title="บันทึกนี้จะเป็นร่าง ยังไม่เข้าเวชระเบียน"
                     description={
                       <span style={{ fontSize: 12 }}>
@@ -965,11 +912,9 @@ function ProgressNotesInner({ an }: { an: string }) {
                     }
                   />
                 )}
-              </SectionCard>
 
-              {/* ── เนื้อหาตามกรอบที่เลือก ── */}
-              <SectionCard icon={<PiTagBold />} title={`เนื้อหาตามกรอบ ${framework.label}`} accentColor={framework.color}
-                extra={<Text type="secondary" style={{ fontSize: 12 }}>กรอกแล้ว {filledCount}/{framework.fields.length} ช่อง</Text>}>
+                <Divider style={{ margin: '12px 0' }} />
+
                 <Form.Item label="Focus / หัวข้อของบันทึกนี้" name="focus" rules={[{ required: true, message: 'กรุณาระบุหัวข้อ' }]} style={{ marginBottom: 6 }}>
                   <Input placeholder="เช่น ปวดแผลผ่าตัด, ไข้สูง, ติดตามอาการหลังให้ยา" />
                 </Form.Item>
@@ -979,6 +924,8 @@ function ProgressNotesInner({ an }: { an: string }) {
                   {COMMON_FOCUS.filter(f => !recentFocus.includes(f)).map(f => chip(`cf${f}`, f, () => form.setFieldValue('focus', f)))}
                 </Flex>
 
+                {/* ช่องเนื้อหาเรียง 2 คอลัมน์เมื่อกว้างพอ (DAR: D-S | D-O, A | R) ไม่ต้องเลื่อนลงยาว */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', columnGap: 16 }}>
                 {framework.fields.map(f => {
                   const renamed = framework.rename?.[f.name];
                   return (
@@ -1009,6 +956,7 @@ function ProgressNotesInner({ an }: { an: string }) {
                     </Form.Item>
                   );
                 })}
+                </div>
               </SectionCard>
 
               {/* ── เชื่อมกับแผนการพยาบาลและรหัสมาตรฐาน: ไม่บังคับ พับไว้ (เปิดเองเมื่อแก้/เขียนต่อจากบันทึกที่มีค่า) ── */}
@@ -1114,6 +1062,7 @@ function ProgressNotesInner({ an }: { an: string }) {
 
           {/* ── ไทม์ไลน์ ── */}
           <Col xs={24} xl={10}>
+            <div className="xl:sticky xl:top-20">
             <SectionCard
               icon={<PiClockCounterClockwiseBold />}
               title={`ประวัติการบันทึก (${notes.length})`}
@@ -1127,7 +1076,7 @@ function ProgressNotesInner({ an }: { an: string }) {
               {notes.length === 0 ? (
                 <Empty description="ยังไม่มีบันทึกทางการพยาบาลของผู้ป่วยรายนี้" />
               ) : (
-                <div style={{ maxHeight: 'calc(100vh - 260px)', overflowY: 'auto', paddingRight: 4 }}>
+                <div style={{ maxHeight: 'calc(100vh - 160px)', overflowY: 'auto', paddingRight: 4 }}>
                   <Timeline
                     items={notes.map(note => {
                       const fw = frameworkOf(note.note_type);
@@ -1212,6 +1161,7 @@ function ProgressNotesInner({ an }: { an: string }) {
                 </div>
               )}
             </SectionCard>
+            </div>
           </Col>
         </Row>
       )}

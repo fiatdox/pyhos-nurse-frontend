@@ -421,7 +421,7 @@ export default function FoodPricesPage() {
 
                     {!canManage && (
                         <Alert type="warning" showIcon className="mb-4"
-                            title="คุณดูได้อย่างเดียว การเพิ่มหรือแก้ไขสัญญาจำกัดเฉพาะผู้ดูแลระบบ" />
+                            title="คุณดูได้อย่างเดียว การเพิ่มหรือแก้ไขสัญญาจำกัดเฉพาะผู้ดูแลระบบและหัวหน้างานโภชนาการ" />
                     )}
 
                     {unpriced.length > 0 && (

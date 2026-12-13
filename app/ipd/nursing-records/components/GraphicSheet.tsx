@@ -1478,7 +1478,7 @@ export default function GraphicSheet({ an }: { an: string }) {
           <Button type="primary" icon={<PiPencilSimpleBold />} onClick={() => openEdit()} disabled={!sheet}>บันทึก I/O</Button>
           <Button icon={<PiPencilSimpleBold />} onClick={() => openEdit(undefined, 'body')} disabled={!sheet}>Wt/Ht/Diet</Button>
           <Button icon={<PiPencilSimpleBold />} onClick={() => openEdit(undefined, 'fte')} disabled={!sheet}>ระดับผู้ป่วย</Button>
-          <Button icon={<PiHeartbeatBold />} onClick={() => openVital()}>บันทึกสัญญาณชีพ</Button>
+          <Button icon={<PiHeartbeatBold />} onClick={() => openVital()}>สัญญาณชีพ</Button>
           <Button icon={<PiPillBold />} onClick={() => openMed()}>บันทึกการให้ยา</Button>
           <Button icon={<PiThermometerBold />} onClick={() => openPain()}>ประเมินความปวด</Button>
           <Button icon={<PiPersonSimpleWalkBold />} onClick={() => openFall()}>Fall risk</Button>
@@ -1530,7 +1530,7 @@ export default function GraphicSheet({ an }: { an: string }) {
       </Drawer>
 
       <Drawer open={vitalOpen} onClose={() => setVitalOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
-        title={<span>บันทึกสัญญาณชีพ <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
+        title={<span>สัญญาณชีพ · บันทึก / แก้ไขย้อนหลัง <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         <VitalSignsRecord key={vitalAt?.valueOf() ?? 'now'} an={an} embedded initialAt={vitalAt ?? undefined} onSaved={() => void load()} />
       </Drawer>

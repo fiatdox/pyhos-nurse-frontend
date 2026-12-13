@@ -27,6 +27,8 @@ interface Dashboard {
     summary: { total: number; days: number; patients: number; wards: number };
     by_class: { name: string; qty: number }[];
     by_diet: { name: string; qty: number }[];
+    /** หมวดอาหารเฉพาะโรค × ประเภทห้อง (เมนูหลายหมวดนับเข้าทุกหมวด · ไม่รวม NPO) */
+    by_category?: { name: string; sort: number; class: string; qty: number; patients: number }[];
     by_meal: { meal: number; class: string; qty: number }[];
     daily: { date: string; class: string; qty: number }[];
     by_ward: { ward_name: string; class: string; qty: number }[];
@@ -72,6 +74,20 @@ export default function NutritionDashboardPage() {
     useEffect(() => { fetchData(range); }, [fetchData, range]);
 
     const s = data?.summary;
+
+    /* รวมยอดต่อหมวด เรียงตามลำดับทะเบียน (อาหารทั่วไปขึ้นก่อน) */
+    const catRows = React.useMemo(() => {
+        const m = new Map<string, { name: string; sort: number; qty: number; patients: number }>();
+        for (const r of data?.by_category ?? []) {
+            const x = m.get(r.name) ?? { name: r.name, sort: r.sort, qty: 0, patients: 0 };
+            x.qty += r.qty;
+            /* ผู้ป่วยรายเดียวอาจได้หลายประเภทห้อง ใช้ค่ามากสุดเป็นค่าประมาณขั้นต่ำ ไม่บวกซ้ำ */
+            x.patients = Math.max(x.patients, r.patients);
+            m.set(r.name, x);
+        }
+        return [...m.values()].sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name, 'th'));
+    }, [data]);
+    const catTotal = catRows.reduce((a, r) => a + r.qty, 0);
     const perDay = s && s.days > 0 ? Math.round(s.total / s.days) : 0;
 
     const chartCard = (title: string, hint: string, height: number, body: React.ReactNode) => (
@@ -190,6 +206,43 @@ export default function NutritionDashboardPage() {
                             {chartCard('ยอดตามมื้อ', 'เช้า · กลางวัน · เย็น', 300,
                                 <MealStack data={data.by_meal} />)}
                         </div>
+
+                        {catRows.length > 0 && (
+                            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                                <div className="lg:col-span-2">
+                                    {chartCard('ยอดตามอาหารเฉพาะโรค', 'ซ้อนตามประเภทห้อง · ไม่รวม NPO', 300,
+                                        <WardStack data={(data.by_category ?? []).map(r => ({ ward_name: r.name, class: r.class, qty: r.qty }))} />)}
+                                </div>
+                                <Card className="shadow-lg rounded-2xl border-none" styles={{ body: { padding: 16 } }}>
+                                    <div className="font-semibold text-gray-700 mb-2">สรุปตามหมวด</div>
+                                    <table className="w-full text-sm">
+                                        <thead>
+                                            <tr className="text-left text-xs text-gray-500 border-b border-gray-100">
+                                                <th className="py-1.5 font-medium">หมวด</th>
+                                                <th className="py-1.5 font-medium text-right">ที่</th>
+                                                <th className="py-1.5 font-medium text-right">%</th>
+                                                <th className="py-1.5 font-medium text-right">ผู้ป่วย</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {catRows.map(r => (
+                                                <tr key={r.name} className="border-b border-gray-50">
+                                                    <td className="py-1.5">{r.name}</td>
+                                                    <td className="py-1.5 text-right tabular-nums">{r.qty.toLocaleString('th-TH')}</td>
+                                                    <td className="py-1.5 text-right tabular-nums text-gray-500">
+                                                        {catTotal ? ((r.qty / catTotal) * 100).toFixed(1) : '0.0'}
+                                                    </td>
+                                                    <td className="py-1.5 text-right tabular-nums">≥ {r.patients.toLocaleString('th-TH')}</td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                    <div className="text-[11px] text-gray-400 mt-2 leading-snug">
+                                        เมนูที่มีหลายหมวด (เช่น เบาหวาน + Low fat) นับเข้าทุกหมวด ผลรวมจึงอาจเกินยอดอาหารทั้งหมด
+                                    </div>
+                                </Card>
+                            </div>
+                        )}
 
                         {chartCard('เส้นทางยอดอาหาร', 'มื้อ → หอผู้ป่วย → ประเภทห้อง · ชี้ที่เส้นเพื่อดูยอด', 420,
                             <MealWardSankey data={data.meal_ward_class} />)}
