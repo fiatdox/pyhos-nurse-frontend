@@ -96,6 +96,20 @@ export const MENU: MenuSection[] = [
             { key: 'special.nste-cm', href: '/special/nste-care/case-managers', label: 'ตั้งค่า Case Manager (NSTE-CARE)', icon: PiUserGearBold, groups: ['admin'] },
         ],
     },
+    /*
+      ห้องผ่าตัด — จองห้อง/ตรวจอุปกรณ์และกำลังคน
+      จองได้ทุกคนในกลุ่มงานพยาบาล · ตั้งค่าห้อง/อุปกรณ์/บุคลากรเฉพาะผู้ดูแลห้องผ่าตัด (งานเฉพาะกิจ or_manager) และแอดมิน (ตรวจที่เซิร์ฟเวอร์)
+    */
+    {
+        key: 'or',
+        heading: 'ห้องผ่าตัด',
+        icon: PiHospitalBold,
+        groups: ['nursing', 'admin'],
+        items: [
+            { key: 'or.booking', href: '/or/booking', label: 'จองห้องผ่าตัด', icon: PiCalendarCheckBold, tasks: ['or_manager'] },
+            { key: 'or.managers', href: '/or/managers', label: 'ตั้งค่าผู้ดูแลห้องผ่าตัด', icon: PiUserGearBold, groups: ['admin'] },
+        ],
+    },
     {
         key: 'pharmacy',
         heading: 'ห้องยา',

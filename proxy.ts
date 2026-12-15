@@ -59,6 +59,12 @@ export function proxy(request: NextRequest) {
     const staffOk = staff.valid && staff.typ !== 'vendor';
     const vendorOk = vendor.valid && vendor.typ === 'vendor';
 
+    /*
+      จอแสดงผล (เช่น จอทีวีหน้าห้องผ่าตัด /display/or) ไม่ได้ล็อกอินด้วยบัญชีคน
+      ใช้รหัสจอที่ส่งไปกับทุกคำขอ API แทน เซิร์ฟเวอร์ตรวจรหัสเอง หน้าเปล่าที่ไม่มีรหัสจะไม่เห็นข้อมูลอะไร
+    */
+    if (pathname.startsWith('/display/')) return NextResponse.next();
+
     const isVendorArea = pathname === VENDOR_LOGIN || pathname.startsWith('/vendor/');
     const isLoginPage = pathname === '/';
 

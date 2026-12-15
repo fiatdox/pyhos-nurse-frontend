@@ -69,13 +69,14 @@ const RETRY_MAX_MS = 15000;
  * WebSocket ไม่ติดเรื่อง CORS จึงต่อข้ามพอร์ตได้โดยไม่ต้องตั้งอะไรเพิ่ม
  * บนเครื่องจริงที่มี nginx รวมโดเมนไว้แล้ว ค่านี้ชี้กลับมาโดเมนเดียวกันอยู่ดี
  */
-const socketUrl = (): string => {
+export const wsUrl = (path: string): string => {
     const api = process.env.NEXT_PUBLIC_API_URL;
     const base = api && api.startsWith('http')
         ? api
         : (typeof window !== 'undefined' ? window.location.origin : '');
-    return base.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws/rx';
+    return base.replace(/^http/, 'ws').replace(/\/$/, '') + path;
 };
+const socketUrl = (): string => wsUrl('/ws/rx');
 
 export const useRxSocket = ({ room, onNew, onStatus, onHn, onConsult, onWard, onReconnect }: Options) => {
     const [connected, setConnected] = useState(false);
