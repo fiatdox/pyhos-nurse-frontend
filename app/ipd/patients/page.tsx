@@ -23,6 +23,7 @@ import { IoFastFoodOutline } from 'react-icons/io5';
 import { WARD_PRESETS } from './wardPresets';
 import AdmissionDrawer, { type AdmissionValues } from '../register/AdmissionDrawer';
 import AssessmentWorkspace from './AssessmentWorkspace';
+import RecordDrawer from './RecordDrawer';
 
 /* three.js หนัก ~600 KB และใช้ WebGL — โหลดเฉพาะตอนเปิดผัง 3D และฝั่งเบราว์เซอร์เท่านั้น */
 const WardMdr3D = dynamic(() => import('./WardMdr3D'), {
@@ -190,7 +191,6 @@ const ASSESS_MENU = [
   { key: 'mental-health', icon: <PiSmileyNervousBold className="text-teal-500 text-base" />, label: 'สุขภาพจิต/ความวิตกกังวล' },
 ];
 const MENU_CLASS = '[&_.ant-dropdown-menu]:rounded-xl [&_.ant-dropdown-menu]:shadow-2xl [&_.ant-dropdown-menu]:border [&_.ant-dropdown-menu]:border-gray-100 [&_.ant-dropdown-menu-item]:rounded-lg [&_.ant-dropdown-menu-item]:mx-1 [&_.ant-dropdown-menu-item:hover]:bg-teal-50';
-const openRecord = (key: string, an: string) => window.open(`/ipd/nursing-records/${key}/${an}`, '_blank');
 
 /** ประเภทการจำหน่าย: สีแยกชัด (ย้าย ฟ้า · กลับบ้าน เขียว · ส่งต่อ ส้ม) */
 const DISCHARGE_TYPES = [
@@ -270,6 +270,9 @@ export default function PatientList() {
   /* Workspace แบบประเมิน (แยกจากแรกรับ) — seq เปลี่ยนทุกครั้งที่เปิด เริ่มที่แบบที่เลือกจากเมนู */
   const [assess, setAssess] = useState<{ seq: number; patient: PatientRecord; key: string } | null>(null);
   const [isAssessOpen, setIsAssessOpen] = useState(false);
+  /* แบบบันทึกเปิดในลิ้นชัก (เดิมเปิดแท็บใหม่) */
+  const [recordView, setRecordView] = useState<{ seq: number; patient: PatientRecord; key: string } | null>(null);
+  const [isRecordOpen, setIsRecordOpen] = useState(false);
   const [admissionTypes, setAdmissionTypes] = useState<AdmissionType[]>([]);
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
 
@@ -511,6 +514,14 @@ export default function PatientList() {
   const withWard = (path: string) => (selectedWard ? `${path}?ward=${encodeURIComponent(selectedWard)}` : path);
 
   /* ---- คอลัมน์ร่วม ---- */
+  /** ลำดับต่อเนื่องข้ามหน้า (หน้า 2 เริ่มที่ 51) — นับจากลำดับในรายการที่กรองแล้ว */
+  const noCol = (list: PatientRecord[]): ColumnsType<PatientRecord>[number] => {
+    const pos = new Map(list.map((r, i) => [r, i + 1]));
+    return {
+      title: 'ลำดับ', key: 'no', width: 64, align: 'center',
+      render: (_, r) => <span className="text-sm text-gray-500 tabular-nums">{pos.get(r) ?? '-'}</span>,
+    };
+  };
   const bedCol: ColumnsType<PatientRecord>[number] = {
     title: 'เตียง', key: 'bed', width: 76, align: 'center',
     render: (_, r) => (
@@ -552,6 +563,7 @@ export default function PatientList() {
   };
 
   const columns: ColumnsType<PatientRecord> = [
+    noCol(filteredPatients),
     bedCol,
     patientCol(),
     {
@@ -575,7 +587,7 @@ export default function PatientList() {
       title: 'ดำเนินการ', key: 'action', align: 'right', width: 520,
       render: (_, record) => (
         <div className="flex items-center justify-end gap-1.5 *:shrink-0">
-          <Dropdown trigger={['click']} menu={{ items: RECORD_MENU, onClick: ({ key }) => openRecord(key, record.an), className: MENU_CLASS }}>
+          <Dropdown trigger={['click']} menu={{ items: RECORD_MENU, onClick: ({ key }) => { setRecordView(prev => ({ seq: (prev?.seq ?? 0) + 1, patient: record, key })); setIsRecordOpen(true); }, className: MENU_CLASS }}>
             <Button type="primary" icon={<PiClipboardTextBold />}>แบบบันทึก <PiCaretDownBold className="text-xs" /></Button>
           </Dropdown>
           <Dropdown trigger={['click']} menu={{ items: ASSESS_MENU, onClick: ({ key }) => { setAssess(prev => ({ seq: (prev?.seq ?? 0) + 1, patient: record, key })); setIsAssessOpen(true); }, className: MENU_CLASS }}>
@@ -594,6 +606,7 @@ export default function PatientList() {
   ];
 
   const dischargedColumns: ColumnsType<PatientRecord> = [
+    noCol(filteredDischargedPatients),
     bedCol,
     patientCol(true),
     {
@@ -775,7 +788,7 @@ export default function PatientList() {
                     rowKey="admission_list_id"
                     pagination={{ defaultPageSize: 50, showSizeChanger: true, pageSizeOptions: [20, 50, 100], hideOnSinglePage: true }}
                     size="middle"
-                    scroll={{ x: 1100 }}
+                    scroll={{ x: 1170 }}
                     sticky
                     {...tableLoading(loading, filteredPatients, selectedWard ? (q || quick !== 'all' ? 'ไม่พบผู้ป่วยที่ตรงกับการค้นหา' : 'ไม่มีผู้ป่วยในหอนี้') : 'เลือกหอผู้ป่วยด้านบนก่อน')}
                     className="[&_.ant-table-thead_.ant-table-cell]:bg-teal-50! [&_.ant-table-thead_.ant-table-cell]:text-teal-900! [&_.ant-table-thead_.ant-table-cell]:font-semibold!"
@@ -792,7 +805,7 @@ export default function PatientList() {
                     rowKey="admission_list_id"
                     pagination={{ defaultPageSize: 50, showSizeChanger: true, pageSizeOptions: [20, 50, 100], hideOnSinglePage: true }}
                     size="middle"
-                    scroll={{ x: 1000 }}
+                    scroll={{ x: 1070 }}
                     sticky
                     {...tableLoading(dischargedLoading, filteredDischargedPatients, selectedWard ? 'ไม่พบผู้ป่วยจำหน่ายในช่วงวันที่นี้' : 'เลือกหอผู้ป่วยด้านบนก่อน')}
                     className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-100! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold!"
@@ -804,7 +817,7 @@ export default function PatientList() {
         </Card>
 
         {/* ---------- ผัง 3D การนอนของผู้ป่วยเชื้อดื้อยา (จำลอง ไม่บันทึก) ---------- */}
-        <Drawer
+        <Drawer focusable={{ trap: false }}
           open={map3dOpen}
           onClose={() => setMap3dOpen(false)}
           placement="bottom"
@@ -831,13 +844,13 @@ export default function PatientList() {
         </Drawer>
 
         {/* ---------- ลิ้นชักจำหน่าย / ย้าย ---------- */}
-        <Drawer
+        <Drawer focusable={{ trap: false }}
           title={<span className="text-white font-bold text-lg">จำหน่าย / ย้ายผู้ป่วย</span>}
           placement="right"
           size="min(520px, 100vw)"
           onClose={handleCancelShift}
           open={isDrawerOpen}
-          className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-close]:text-white font-sans"
+          className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-close]:text-white! [&_.ant-drawer-close:hover]:bg-white/15! font-sans"
           footer={selectedPatient && (
             <div className="flex items-center justify-end gap-2">
               <Button onClick={handleCancelShift}>ยกเลิก</Button>
@@ -911,6 +924,17 @@ export default function PatientList() {
             </>
           )}
         </Drawer>
+
+        {/* ---------- ลิ้นชักแบบบันทึก ---------- */}
+        {recordView && (
+          <RecordDrawer
+            key={recordView.seq}
+            open={isRecordOpen}
+            moduleKey={recordView.key}
+            patient={{ an: recordView.patient.an, hn: recordView.patient.hn, name: nameOf(recordView.patient), bed: bedOf(recordView.patient) }}
+            onClose={() => setIsRecordOpen(false)}
+          />
+        )}
 
         {/* ---------- Workspace แบบประเมิน ---------- */}
         {assess && (

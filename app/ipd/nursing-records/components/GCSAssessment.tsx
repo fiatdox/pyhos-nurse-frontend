@@ -282,6 +282,8 @@ export default function GCSAssessment({ an, embedded = false, onSaved, initialAt
   const pupilText = (size?: string, reaction?: string) => (size ? `${size.replace(' mm', '')}${reaction ? ` ${REACTION_TH[reaction] ?? reaction}` : ''}` : '-');
 
   const columns: ColumnsType<GCSRecord> = [
+    /* ลำดับแถวตามที่แสดง (ใหม่สุด = 1) นับต่อเนื่องข้ามหน้า */
+    { title: <span className="whitespace-nowrap">ลำดับ</span>, key: 'no', width: 52, align: 'center', render: (_v, r) => <span className="tabular-nums text-gray-500">{sortedRecords.indexOf(r) + 1}</span> },
     { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? <span className="whitespace-nowrap tabular-nums">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
     { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 60, align: 'center', render: (v) => v ? <Tag color={shiftColor[v] || 'default'} className="m-0 text-xs">{v}</Tag> : '-' },
     {

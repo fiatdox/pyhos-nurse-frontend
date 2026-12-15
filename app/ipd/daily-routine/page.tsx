@@ -11,6 +11,9 @@ import { WardGroupNote, type WardGroupInfo } from '../../lib/wardGroup';
 import { PiArrowCounterClockwiseBold, PiTrashBold } from 'react-icons/pi';
 import { BsMoonStarsFill, BsSunriseFill, BsSunFill } from 'react-icons/bs';
 
+/** หอที่เลือกไว้ล่าสุด — คีย์ร่วมกับ /ipd/patients, /ipd/register, /ipd/nutrition-assessment */
+const WARD_KEY = 'patients.ward';
+
 interface CareLevelOption {
   admission_shift_care_level_id: number;
   name: string;
@@ -180,6 +183,11 @@ interface PrevShiftRow {
 function DailyRoutineContent() {
   const { notification } = App.useApp();
   const [selectedWard, setSelectedWard] = useState<string>();
+  /** เลือกหอ = จำไว้ในเครื่อง (คีย์ร่วมกับ /ipd/patients, /ipd/register) เปิดหน้าครั้งหน้าได้หอเดิม */
+  const chooseWard = (w: string) => {
+    setSelectedWard(w);
+    try { localStorage.setItem(WARD_KEY, w); } catch { /* ไม่มี storage ก็ใช้ได้ แค่ไม่จำ */ }
+  };
   const [selectedDate, setSelectedDate] = useState<dayjs.Dayjs>(dayjs());
   const [wards, setWards] = useState<{ label: string; value: string }[]>([]);
   const [wardList, setWardList] = useState<{ his_code: string; general: number; crisis: number }[]>([]);
@@ -557,7 +565,10 @@ function DailyRoutineContent() {
           general: parseFloat(w.general) || 0,
           crisis: parseFloat(w.crisis) || 0,
         })));
-        // ไม่ set ค่าเริ่มต้น ให้ user เลือกเอง
+        // ไม่ set ค่าเริ่มต้น ให้ user เลือกเอง — ยกเว้นหอที่เคยเลือกไว้ (คีย์เดียวกับหน้าทะเบียนผู้ป่วย/รับใหม่)
+        let saved: string | null = null;
+        try { saved = localStorage.getItem(WARD_KEY); } catch { /* โหมดส่วนตัว/ปิด storage */ }
+        if (saved && options.some((o: { value: string }) => String(o.value) === saved)) setSelectedWard(saved);
       } catch (e) {
         console.error('Error fetching wards:', e);
       }
@@ -867,7 +878,7 @@ function DailyRoutineContent() {
             <h2 className="text-xl font-bold text-[var(--brand-text)] m-0">Daily Routine</h2>
             <div className="flex items-center gap-2 ml-auto flex-wrap">
               <span className="text-gray-600 text-sm">หอผู้ป่วย:</span>
-              <Select value={selectedWard} onChange={setSelectedWard} style={{ width: 180 }}
+              <Select value={selectedWard} onChange={chooseWard} style={{ width: 180 }}
                 placeholder="เลือกหอผู้ป่วย" options={wards} />
               <span className="text-gray-600 text-sm">วันที่:</span>
               <DatePicker value={selectedDate} onChange={(date) => date && setSelectedDate(date)}

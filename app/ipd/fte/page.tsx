@@ -8,6 +8,7 @@ import axios from 'axios';
 import dayjs from 'dayjs';
 import * as XLSX from 'xlsx';
 import { WardGroupNote, type WardGroupInfo } from '../../lib/wardGroup';
+import FteCellModal, { type FteCellTarget, type CellKind, type CellPosition } from './FteCellModal';
 
 const { Title } = Typography;
 
@@ -107,6 +108,31 @@ function Stat({ label, value, unit, hint, tone }: {
 }
 
 const ScheduleTableAntd = () => {
+  const [cellTarget, setCellTarget] = useState<FteCellTarget | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  /*
+    ช่องจำนวนคนขึ้นเวร กดแล้วเลือกคนลงเวรได้ทันที
+    แถวสรุปท้ายตารางไม่มี recordDate จึงไม่เป็นปุ่ม
+  */
+  const staffCell = (kind: CellKind, position: CellPosition) => function renderStaffCell(val: number, record: TableRow) {
+    if (!record.recordDate) return bold(val);
+    return (
+      <button
+        type="button"
+        title={`เลือกคนลงเวร ${position}`}
+        onClick={() => setCellTarget({
+          date: String(record.recordDate), shiftTypeId: Number(record.shiftTypeId),
+          shiftName: String(record.shiftName ?? ''), kind, position,
+          fte: record.fte === null || record.fte === undefined ? null : Number(record.fte),
+        })}
+        className="w-full min-h-7 rounded-md cursor-pointer border border-transparent hover:border-current hover:bg-current/10 focus-visible:outline-2 focus-visible:outline-offset-1"
+      >
+        {Number(val) > 0 ? <strong>{val}</strong> : <span className="opacity-40">{val}</span>}
+      </button>
+    );
+  };
+
   // กำหนดโครงสร้างคอลัมน์ (Columns)
   const columns: ColumnsType<TableRow> = [
     {
@@ -172,25 +198,25 @@ const ScheduleTableAntd = () => {
         {
           title: 'ไม่ใช่ OT',
           children: [
-            { title: 'RN', dataIndex: 'noOtRn', key: 'noOtRn', align: 'center', width: 40, className: 'text-red-500', render: bold },
-            { title: 'TN', dataIndex: 'noOtTn', key: 'noOtTn', align: 'center', width: 40, className: 'text-blue-500', render: bold },
-            { title: 'PN', dataIndex: 'noOtPn', key: 'noOtPn', align: 'center', width: 40, className: 'text-blue-500', render: bold },
+            { title: 'RN', dataIndex: 'noOtRn', key: 'noOtRn', align: 'center', width: 40, className: 'text-red-500', render: staffCell('regular', 'RN') },
+            { title: 'TN', dataIndex: 'noOtTn', key: 'noOtTn', align: 'center', width: 40, className: 'text-blue-500', render: staffCell('regular', 'TN') },
+            { title: 'PN', dataIndex: 'noOtPn', key: 'noOtPn', align: 'center', width: 40, className: 'text-blue-500', render: staffCell('regular', 'PN') },
           ],
         },
         {
           title: 'OT 8 hr',
           children: [
-            { title: 'RN', dataIndex: 'ot8Rn', key: 'ot8Rn', align: 'center', width: 40, className: 'text-red-500', render: bold },
-            { title: 'TN', dataIndex: 'ot8Tn', key: 'ot8Tn', align: 'center', width: 40, className: 'text-blue-500', render: bold },
-            { title: 'PN', dataIndex: 'ot8Pn', key: 'ot8Pn', align: 'center', width: 40, className: 'text-blue-500', render: bold },
+            { title: 'RN', dataIndex: 'ot8Rn', key: 'ot8Rn', align: 'center', width: 40, className: 'text-red-500', render: staffCell('ot8', 'RN') },
+            { title: 'TN', dataIndex: 'ot8Tn', key: 'ot8Tn', align: 'center', width: 40, className: 'text-blue-500', render: staffCell('ot8', 'TN') },
+            { title: 'PN', dataIndex: 'ot8Pn', key: 'ot8Pn', align: 'center', width: 40, className: 'text-blue-500', render: staffCell('ot8', 'PN') },
           ],
         },
         {
           title: 'OT 4 hr',
           children: [
-            { title: 'RN', dataIndex: 'ot4Rn', key: 'ot4Rn', align: 'center', width: 40, className: 'text-red-500', render: bold },
-            { title: 'TN', dataIndex: 'ot4Tn', key: 'ot4Tn', align: 'center', width: 40, className: 'text-blue-500', render: bold },
-            { title: 'PN', dataIndex: 'ot4Pn', key: 'ot4Pn', align: 'center', width: 40, className: 'text-blue-500', render: bold },
+            { title: 'RN', dataIndex: 'ot4Rn', key: 'ot4Rn', align: 'center', width: 40, className: 'text-red-500', render: staffCell('ot4', 'RN') },
+            { title: 'TN', dataIndex: 'ot4Tn', key: 'ot4Tn', align: 'center', width: 40, className: 'text-blue-500', render: staffCell('ot4', 'TN') },
+            { title: 'PN', dataIndex: 'ot4Pn', key: 'ot4Pn', align: 'center', width: 40, className: 'text-blue-500', render: staffCell('ot4', 'PN') },
           ],
         },
       ],
@@ -340,6 +366,9 @@ const ScheduleTableAntd = () => {
 
           const toRow = (r: FteRow, index: number, perDay: number) => ({
             key: `${r.record_date}-${r.shift_type_id}`,
+            recordDate: r.record_date,
+            shiftTypeId: r.shift_type_id,
+            shiftName: r.shift_name,
             date: dayjs(r.record_date).date(),
             indexInDay: index,
             rowSpanForDay: index === 0 ? perDay : 0,
@@ -422,7 +451,7 @@ const ScheduleTableAntd = () => {
     };
 
     fetchFteData();
-  }, [selectedWard, selectedMonth]);
+  }, [selectedWard, selectedMonth, reloadKey]);
 
   /*
     แถวสรุปมาจากเซิร์ฟเวอร์ ไม่ได้บวกเองที่หน้าจอ
@@ -551,6 +580,10 @@ const ScheduleTableAntd = () => {
             />
           )}
 
+          <div className="text-xs text-gray-500 mb-2">
+            กดตัวเลขในช่อง &quot;ขึ้นตามตารางเวร&quot; เพื่อเลือกคนลงเวรได้ทันที — บันทึกลงตารางเวรเดียวกับหน้าจัดเวร แล้ว FTE / product คำนวณใหม่
+          </div>
+
           <div style={{ overflowX: 'auto' }}>
             <Table
               columns={columns}
@@ -622,6 +655,12 @@ const ScheduleTableAntd = () => {
           </div>
         </Card>
       </div>
+      <FteCellModal
+        ward={selectedWard}
+        target={cellTarget}
+        onClose={() => setCellTarget(null)}
+        onSaved={() => { setCellTarget(null); setReloadKey(k => k + 1); }}
+      />
     </div>
   );
 };

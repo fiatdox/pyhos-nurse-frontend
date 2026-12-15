@@ -36,6 +36,17 @@ const WardOrderPDFDownloadBtn = dynamic(
     { ssr: false },
 );
 
+/** รายการที่หอยกเลิกในช่วงที่เลือก — ครัวดึงถาดออก */
+interface CancelledRow {
+    food_order_id: number;
+    ward_name: string;
+    meal_name: string;
+    order_date: string;
+    bedno: string | null;
+    food_name: string;
+    cancelled_at: string;
+}
+
 interface MenuRow {
     ward: string;
     ward_name: string;
@@ -80,6 +91,7 @@ export default function VendorKitchenPage() {
     const [menus, setMenus] = useState<MenuRow[]>([]);
     const [addons, setAddons] = useState<AddonRow[]>([]);
     const [beds, setBeds] = useState<BedRow[] | null>(null);
+    const [cancelled, setCancelled] = useState<CancelledRow[]>([]);
     const [loading, setLoading] = useState(false);
     const [searched, setSearched] = useState(false);
 
@@ -98,11 +110,13 @@ export default function VendorKitchenPage() {
             setMenus(res.data?.data?.menus ?? []);
             setAddons(res.data?.data?.addons ?? []);
             setBeds(res.data?.data?.beds ?? null);
+            setCancelled(res.data?.data?.cancelled ?? []);
             setSearched(true);
         } catch {
             setMenus([]);
             setAddons([]);
             setBeds(null);
+            setCancelled([]);
             setSearched(true);
         } finally {
             setLoading(false);
@@ -204,7 +218,7 @@ export default function VendorKitchenPage() {
             pad(mode === 'รายวัน'
                 ? `ประจำวันที่ ${day.format('DD/MM/BBBB')}`
                 : `ช่วงวันที่ ${range[0].format('DD/MM/BBBB')} - ${range[1].format('DD/MM/BBBB')}`),
-            pad('นับเฉพาะรายการที่งานโภชนาการอนุมัติแล้ว ตามยอดที่สั่ง ไม่ใช่ยอดที่รับมอบ'),
+            pad('ยอดที่หอผู้ป่วยสั่ง ณ เวลาที่ออกรายงาน (ไม่รวมที่ยกเลิก) ไม่ใช่ยอดที่ตรวจรับ'),
             pad(`ออกรายงานเมื่อ ${dayjs().format('DD/MM/BBBB HH:mm')} น.`),
             [],
             head,
@@ -264,17 +278,38 @@ export default function VendorKitchenPage() {
                     type="info"
                     showIcon
                     className="mb-4"
-                    title="แสดงเฉพาะรายการที่งานโภชนาการอนุมัติแล้ว"
-                    description="รายการที่หอผู้ป่วยเพิ่งสั่งจะยังไม่ขึ้นที่นี่จนกว่างานโภชนาการจะตรวจและกดอนุมัติ · จำนวนที่เห็นคือยอดที่สั่ง ไม่ใช่ยอดที่รับมอบแล้ว ใช้เตรียมของและจัดถาด ส่วนยอดที่ใช้คิดเงินดูที่หน้ายอดเงิน"
+                    title="ยอดที่หอผู้ป่วยสั่งเข้ามา ณ ตอนนี้"
+                    description="รายการขึ้นทันทีที่หอผู้ป่วยกดสั่ง และยังเปลี่ยนได้ (หอสั่งเพิ่ม/ยกเลิก) — กดดูรายการอีกครั้งก่อนจัดถาดทุกมื้อ · งานโภชนาการตรวจรับกับของที่ส่งจริงภายหลัง ยอดที่ใช้คิดเงินดูที่หน้ายอดเงิน"
                 />
+
+                {cancelled.length > 0 && (
+                    <Alert
+                        type="warning"
+                        showIcon
+                        className="mb-4"
+                        title={`หอผู้ป่วยยกเลิก ${cancelled.length} รายการในช่วงที่เลือก — ไม่ต้องส่ง`}
+                        description={
+                            <div className="flex flex-col gap-0.5 text-xs mt-1">
+                                {cancelled.slice(0, 30).map(c => (
+                                    <span key={c.food_order_id}>
+                                        {mode === 'ช่วงวันที่' && `${dayjs(c.order_date).format('DD/MM')} · `}
+                                        {c.ward_name} · {c.meal_name} · เตียง {c.bedno || '-'} · {c.food_name}
+                                        <span className="text-gray-500"> (ยกเลิก {c.cancelled_at} น.)</span>
+                                    </span>
+                                ))}
+                                {cancelled.length > 30 && <span className="text-gray-500">และอีก {cancelled.length - 30} รายการ</span>}
+                            </div>
+                        }
+                    />
+                )}
 
                 {searched && menus.length === 0 && (
                     <Alert
                         type="warning"
                         showIcon
                         className="mb-4"
-                        title="ยังไม่มีรายการที่อนุมัติในช่วงที่เลือก"
-                        description="อาจเป็นเพราะงานโภชนาการยังไม่ได้กดอนุมัติส่งบริษัท หรือช่วงนั้นไม่มีการสั่งอาหารประเภทที่บริษัทรับผิดชอบ — หากถึงเวลาแล้วยังไม่ขึ้น กรุณาติดต่องานโภชนาการ"
+                        title="ยังไม่มีรายการสั่งอาหารในช่วงที่เลือก"
+                        description="หอผู้ป่วยอาจยังไม่ได้สั่ง หรือช่วงนั้นไม่มีการสั่งอาหารประเภทที่บริษัทรับผิดชอบ — หากถึงเวลาแล้วยังไม่ขึ้น กรุณาติดต่อหอผู้ป่วยหรืองานโภชนาการ"
                     />
                 )}
 

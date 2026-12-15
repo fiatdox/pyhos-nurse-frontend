@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { App, Card, Input, Button, Table, Select, Tag, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import axios from 'axios';
@@ -9,7 +10,7 @@ import dayjs from 'dayjs';
 import 'dayjs/locale/th';
 import Navbar from '../../components/Navbar';
 import { VscSearch, VscRefresh } from "react-icons/vsc";
-import { PiUserPlusBold, PiStethoscopeBold, PiInfoBold } from 'react-icons/pi';
+import { PiUserPlusBold, PiStethoscopeBold, PiInfoBold, PiUsersThreeBold } from 'react-icons/pi';
 import Swal from 'sweetalert2';
 import AdmissionDrawer, { type AdmissionValues } from './AdmissionDrawer';
 
@@ -338,6 +339,14 @@ export default function RegisterPage() {
               <div className="text-white/80 text-sm">ดึงรายชื่อผู้ป่วยในจาก HIS แล้วลงทะเบียนเข้าระบบพยาบาล</div>
             </div>
           </div>
+          {/* กลับไปทะเบียนผู้ป่วย — หอที่เลือกที่นี่จำไว้ใน localStorage คีย์เดียวกัน (patients.ward) หน้าทะเบียนจึงเปิดหอเดียวกันเอง */}
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <Link href="/ipd/patients" className="flex-1 sm:flex-none">
+            <Button size="large" icon={<PiUsersThreeBold />}
+              className="w-full bg-white! border-white! text-[#006b5f]! font-semibold hover:bg-teal-50!">
+              ทะเบียนผู้ป่วย
+            </Button>
+          </Link>
           <Select
             size="large"
             placeholder="เลือกหอผู้ป่วย..."
@@ -350,6 +359,7 @@ export default function RegisterPage() {
           >
             {wards.map(w => <Option key={w.ward} value={wardValue(w)}>{wardLabel(w)}</Option>)}
           </Select>
+          </div>
         </div>
 
         <Card className="shadow-sm rounded-xl border border-gray-100" styles={{ body: { padding: 12 } }}>

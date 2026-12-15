@@ -393,7 +393,7 @@ export default function PharmacyShell({ children }: { children: React.ReactNode 
                 </main>
             </div>
 
-            <Drawer
+            <Drawer focusable={{ trap: false }}
                 open={drawer}
                 onClose={() => setDrawer(false)}
                 placement="left"

@@ -438,3 +438,36 @@ body {
   border-color: color-mix(in srgb, var(--brand-text) 45%, transparent);
   font-weight: 600;
 }
+
+/*
+  หัว drawer ทั้งระบบ: พื้นเขียวเข้ม ตัวอักษรและปุ่ม X สีขาว ให้ทุกหน้าหน้าตาเดียวกัน
+  ไม่อยู่ใน @layer เพราะต้องชนะสไตล์ของ antd (ซึ่งตั้งสีปุ่มปิดเป็นสีเทาเข้ม)
+  drawer ไหนต้องการสีหัวเฉพาะ (เช่น NSTE-CARE สีส้มอิฐ) ให้ใส่ bg แบบ ! ที่ตัว drawer เอง
+*/
+.ant-drawer .ant-drawer-header {
+  background-color: #005a50;
+  border-bottom-color: rgb(255 255 255 / 0.1);
+}
+.ant-drawer .ant-drawer-header .ant-drawer-title,
+.ant-drawer .ant-drawer-header .ant-drawer-extra { color: #fff; }
+.ant-drawer .ant-drawer-header .ant-drawer-close { color: #fff; }
+.ant-drawer .ant-drawer-header .ant-drawer-close:hover { color: #fff; background-color: rgb(255 255 255 / 0.15); }
+/* ข้อความรองในหัว (ชื่อผู้ป่วย / HN ฯลฯ) ใช้สีเทาเดิม จะจมบนพื้นเขียว */
+.ant-drawer .ant-drawer-title :is(.text-gray-400, .text-gray-500, .text-gray-600, .text-teal-700) { color: rgb(255 255 255 / 0.8); }
+/* ปุ่มหลักบนหัว drawer มักเป็นสีเขียวเดียวกับพื้นหัว — ใส่ขอบขาวให้ยังเห็นเป็นปุ่ม */
+.ant-drawer .ant-drawer-header .ant-btn-primary:not(:disabled) { box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7); }
+
+/* พิมพ์จากลิ้นชักแบบบันทึก (ฟอร์มปรอท / เวชระเบียนทั้งชุด) — พิมพ์เฉพาะเนื้อหาในลิ้นชัก ไม่พิมพ์ทะเบียนผู้ป่วยด้านหลัง */
+@media print {
+  body:has(.record-drawer.ant-drawer-open) > :not(.record-drawer):not(:has(.record-drawer.ant-drawer-open)) { display: none !important; }
+  .record-drawer .ant-drawer-mask,
+  .record-drawer .ant-drawer-header { display: none !important; }
+  .record-drawer.ant-drawer-open,
+  .record-drawer .ant-drawer-content-wrapper,
+  .record-drawer .ant-drawer-section,
+  .record-drawer .ant-drawer-content,
+  .record-drawer .ant-drawer-body {
+    position: static !important; inset: auto !important; width: auto !important; height: auto !important;
+    overflow: visible !important; transform: none !important; box-shadow: none !important;
+  }
+}

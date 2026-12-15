@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, createContext, useContext } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { Drawer, Menu, ConfigProvider, Checkbox, Alert, Spin, Typography, Segmented } from 'antd';
 import type { IconType } from 'react-icons';
@@ -99,7 +99,10 @@ const initialOf = (name: string) => {
     return bare.charAt(0) || '?';
 };
 
-const Navbar = () => {
+/** true = หน้านี้ถูกเปิดอยู่ในลิ้นชัก (เช่น แบบบันทึกจากทะเบียนผู้ป่วย) — ไม่แสดงแถบเมนูซ้ำ */
+export const NavbarHiddenContext = createContext(false);
+
+const NavbarBar = () => {
     const [openLeft, setOpenLeft] = useState(false);
     const [openRight, setOpenRight] = useState(false);
     const { mode, resolved, setMode } = useThemeMode();
@@ -336,7 +339,7 @@ const Navbar = () => {
             </div>
 
             {/* Left Drawer (Menu) */}
-            <Drawer
+            <Drawer focusable={{ trap: false }}
                 title={<span className="text-white font-bold text-lg">เมนู</span>}
                 placement="left"
                 onClose={onCloseLeft}
@@ -425,7 +428,7 @@ const Navbar = () => {
             </Drawer>
 
             {/* Right Drawer (User Profile) */}
-            <Drawer
+            <Drawer focusable={{ trap: false }}
                 title={<span className="text-white font-bold text-lg">บัญชีและตั้งค่า</span>}
                 placement="right"
                 onClose={onCloseRight}
@@ -537,7 +540,7 @@ const Navbar = () => {
             </Drawer>
 
             {/* ตั้งค่าผู้ช่วย AI — เฉพาะผู้ดูแลระบบ */}
-            <Drawer
+            <Drawer focusable={{ trap: false }}
                 title="ผู้ช่วย AI"
                 placement="right"
                 size={420}
@@ -593,5 +596,7 @@ const Navbar = () => {
         </nav>
     )
 }
+
+const Navbar = () => (useContext(NavbarHiddenContext) ? null : <NavbarBar />);
 
 export default Navbar

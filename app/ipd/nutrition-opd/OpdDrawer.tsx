@@ -199,7 +199,7 @@ export default function OpdDrawer({ open, record, onClose, onSaved }: {
   const bmi = form ? bmiOf(form.weight_kg, form.height_cm) : null;
 
   return (
-    <Drawer
+    <Drawer focusable={{ trap: false }}
       open={open}
       onClose={onClose}
       size="min(860px, 100vw)"

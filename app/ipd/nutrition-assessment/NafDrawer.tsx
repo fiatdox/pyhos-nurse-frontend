@@ -5,7 +5,7 @@ import { App, Alert, Button, DatePicker, Drawer, Input, InputNumber, Modal, Radi
 import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
-import { PiTrashBold, PiFloppyDiskBold, PiWarningCircleBold } from 'react-icons/pi';
+import { PiTrashBold, PiFloppyDiskBold, PiWarningCircleBold, PiForkKnifeBold, PiCheckBold, PiCheckCircleFill } from 'react-icons/pi';
 import {
   computeNaf, bmiOf, bmiScore, albuminScore, tlcScore, INFO_SOURCES, HEIGHT_METHODS, NAF_SINGLE, NAF_MULTI, NAF_DISEASES, NAF_LEVEL,
   type NafLevel, type NafOption,
@@ -28,7 +28,20 @@ interface HisVitals extends BodyVals {
   vstdate: string | null;
   his?: (BodyVals & { vstdate: string | null }) | null;
   register?: (BodyVals & { source: string | null; ward: string | null; reg_datetime: string | null }) | null;
+  /** คัดกรองภาวะโภชนาการตอนรับเข้า (หน้าลงทะเบียน) — null = ยังไม่ได้ตอบ */
+  screen?: AdmitScreen | null;
 }
+interface AdmitScreen {
+  weight_loss_6m: boolean; intake_less_7d: boolean; critical_illness: boolean;
+  weight_method: 'weighed' | 'asked' | 'estimated';
+  created_at: string | null; updated_at: string | null;
+}
+const SCREEN_QUESTIONS: { key: 'weight_loss_6m' | 'intake_less_7d' | 'critical_illness'; label: string }[] = [
+  { key: 'weight_loss_6m', label: 'น้ำหนักตัวลดลงโดยไม่ตั้งใจในช่วง 6 เดือนที่ผ่านมา' },
+  { key: 'intake_less_7d', label: 'ได้รับอาหารน้อยกว่าที่เคยได้ (>7 วัน)' },
+  { key: 'critical_illness', label: 'มีภาวะวิกฤต หรือกึ่งวิกฤตร่วมด้วย' },
+];
+const SCREEN_METHOD: Record<AdmitScreen['weight_method'], string> = { weighed: 'ชั่ง', asked: 'ซักถาม', estimated: 'กะประมาณ' };
 /** "2026-10-17" → "17/10/69" */
 const beDate = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${String(Number(d.slice(0, 4)) + 543).slice(-2)}`;
 
@@ -120,6 +133,46 @@ function Choices({ options, value, onToggle, multi, label }: {
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/** ค่าในแถวตรงกับค่าที่อยู่ในฟอร์มตอนนี้ไหม (เทียบทีละช่อง) */
+const same = (a: number | null | undefined, b: number | null | undefined) => a != null && b != null && Number(a) === Number(b);
+
+/**
+ * แถวแหล่งน้ำหนัก/ส่วนสูง (ตอนรับเข้า / HIS)
+ * ค่าที่ตรงกับฟอร์ม = ติ๊กเขียว · ตรงทุกช่องที่ฟอร์มใช้ = กรอบเขียว + ป้าย "กำลังใช้ค่านี้" แทนปุ่ม
+ */
+function SourceRow({ label, vals, form, weightOff, tone, onUse, useLabel, children }: {
+  label: React.ReactNode; vals: BodyVals | null; form: { weight_kg: number | null; height_cm: number | null };
+  weightOff: boolean; tone: 'blue' | 'sky'; onUse: () => void; useLabel: string; children?: React.ReactNode;
+}) {
+  const w = !weightOff && same(vals?.weight_kg, form.weight_kg);
+  const h = same(vals?.height_cm, form.height_cm);
+  const needW = !weightOff && form.weight_kg != null;
+  const needH = form.height_cm != null;
+  const active = !!vals && (needW || needH) && (!needW || w) && (!needH || h);
+  const base = tone === 'blue' ? 'border-blue-200 bg-blue-50 text-blue-900' : 'border-sky-200 bg-sky-50 text-sky-900';
+  const val = (on: boolean, name: string, v: number | null | undefined, unit: string) => (
+    <span className={`inline-flex items-center gap-1 ${on ? 'font-semibold text-teal-800' : ''}`}>
+      {on && <PiCheckBold className="text-teal-700" aria-hidden />}
+      {name} <b className="tabular-nums">{v ?? '–'}</b>{unit}
+      {on && <span className="sr-only">(ค่าในฟอร์ม)</span>}
+    </span>
+  );
+  return (
+    <div className={`mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-1.5 text-xs transition-colors ${active ? 'border-teal-600 bg-teal-50 text-teal-900 ring-1 ring-teal-600' : base}`}
+      aria-live="polite">
+      <span className="font-semibold">{label}</span>
+      {children ?? (vals && <>
+        {val(w, 'น้ำหนัก', vals.weight_kg, ' กก.')}
+        {val(h, 'ส่วนสูง', vals.height_cm, ' ซม.')}
+        <span>BMI <b className="tabular-nums">{vals.bmi ?? '–'}</b></span>
+        {active
+          ? <span className="ml-auto inline-flex items-center gap-1 rounded-full bg-teal-700 px-2.5 py-0.5 font-semibold text-white"><PiCheckCircleFill aria-hidden />กำลังใช้ค่านี้</span>
+          : <Button size="small" className="ml-auto" onClick={onUse}>{useLabel}</Button>}
+      </>)}
     </div>
   );
 }
@@ -268,7 +321,7 @@ export default function NafDrawer({ open, patient, round, records, onClose, onSa
   const shownBmi = bmiOf(unable ? null : form.weight_kg, form.height_cm);
 
   return (
-    <Drawer
+    <Drawer focusable={{ trap: false }}
       open={open}
       onClose={onClose}
       size="min(760px, 100vw)"
@@ -320,6 +373,47 @@ export default function NafDrawer({ open, patient, round, records, onClose, onSa
             </div>
           </div>
 
+          {/* ครั้งที่ 1: ผลคัดกรองตอนรับเข้า (หน้าลงทะเบียน) — แสดงให้ทราบ ไม่ได้เติมลงฟอร์ม */}
+          {round === 1 && (
+            <section className="rounded-xl border border-amber-200 bg-amber-50/60 p-3" aria-live="polite">
+              <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <PiForkKnifeBold className="text-amber-700" aria-hidden />
+                <span className="text-sm font-bold text-amber-900">คัดกรองภาวะโภชนาการตอนรับเข้า</span>
+                {his?.screen?.created_at && (
+                  <span className="text-xs text-amber-800 tabular-nums">
+                    ตอบเมื่อ {beDate(his.screen.created_at.slice(0, 10))} {his.screen.created_at.slice(11, 16)}
+                  </span>
+                )}
+                {his?.screen && (
+                  <span className="ml-auto rounded-full bg-white px-2 py-0.5 text-xs text-amber-900 ring-1 ring-amber-200">
+                    ตอบ “ใช่” <b className="tabular-nums">{SCREEN_QUESTIONS.filter(q => his.screen?.[q.key]).length}</b>/3 ข้อ
+                  </span>
+                )}
+              </div>
+              {his === undefined ? <span className="text-xs text-amber-800">กำลังดึง…</span>
+                : !his?.screen ? <span className="text-xs text-amber-800">ยังไม่มีผลคัดกรองตอนรับเข้าของ AN นี้</span>
+                : (
+                  <ul className="m-0 grid list-none gap-1 p-0">
+                    {SCREEN_QUESTIONS.map((q, i) => {
+                      const yes = his.screen![q.key];
+                      return (
+                        <li key={q.key} className="flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 text-sm text-gray-700">
+                          <span className="text-xs text-gray-400 tabular-nums">{i + 1}.</span>
+                          <span className="min-w-0 flex-1">{q.label}</span>
+                          <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${yes ? 'bg-orange-500 text-white' : 'bg-gray-100 text-gray-500'}`}>{yes ? 'ใช่' : 'ไม่ใช่'}</span>
+                        </li>
+                      );
+                    })}
+                    <li className="flex items-center gap-2 rounded-lg bg-white px-3 py-1.5 text-sm text-gray-700">
+                      <span className="text-xs text-gray-400 tabular-nums">4.</span>
+                      <span className="min-w-0 flex-1">วิธีประเมินน้ำหนัก</span>
+                      <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">{SCREEN_METHOD[his.screen.weight_method] ?? his.screen.weight_method}</span>
+                    </li>
+                  </ul>
+                )}
+            </section>
+          )}
+
           {patient.age != null && patient.age < 18 && (
             <Alert type="warning" showIcon title="คู่มือแนะนำให้ใช้ NAF กับผู้ป่วยอายุ 18 ปีขึ้นไป" />
           )}
@@ -364,26 +458,21 @@ export default function NafDrawer({ open, patient, round, records, onClose, onSa
             hint="BMI = น้ำหนัก (กก.) ÷ ส่วนสูง (ม.)² · หากไม่ทราบน้ำหนัก (ชั่งไม่ได้) ใช้ผล Albumin หรือ TLC อย่างใดอย่างหนึ่ง">
             {/* ค่าที่ลงตอนรับเข้า (หน้าลงทะเบียน) — ใช้ก่อนค่าจาก HIS */}
             {reg && (
-              <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs text-blue-900">
-                <span className="font-semibold">ตอนรับเข้า{reg.reg_datetime ? ` ${beDate(reg.reg_datetime.slice(0, 10))}` : ''}{reg.source === 'reported' ? ' (ญาติบอก)' : ''}</span>
-                <span>น้ำหนัก <b className="tabular-nums">{reg.weight_kg ?? '–'}</b> กก.</span>
-                <span>ส่วนสูง <b className="tabular-nums">{reg.height_cm ?? '–'}</b> ซม.</span>
-                <span>BMI <b className="tabular-nums">{reg.bmi ?? '–'}</b></span>
-                <Button size="small" className="ml-auto" onClick={useReg}>ใช้ค่านี้</Button>
-              </div>
+              <SourceRow tone="blue" vals={reg} form={form} weightOff={unable} onUse={useReg} useLabel="ใช้ค่านี้"
+                label={`ตอนรับเข้า${reg.reg_datetime ? ` ${beDate(reg.reg_datetime.slice(0, 10))}` : ''}${reg.source === 'reported' ? ' (ญาติบอก)' : ''}`} />
             )}
             {/* ค่าจาก HIS (ซักประวัติ opdscreen) */}
-            <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs text-sky-900" aria-live="polite">
-              <span className="font-semibold">HIS (ซักประวัติ{his?.vstdate ? ` ${beDate(his.vstdate)}` : ''})</span>
+            <SourceRow tone="sky" vals={hasHis ? his! : null} form={form} weightOff={unable} onUse={useHis} useLabel="ใช้ค่าจาก HIS"
+              label={`HIS (ซักประวัติ${his?.vstdate ? ` ${beDate(his.vstdate)}` : ''})`}>
               {his === undefined ? <span className="text-sky-700">กำลังดึง…</span>
                 : !hasHis ? <span className="text-sky-700">ไม่มีน้ำหนัก/ส่วนสูงใน HIS</span>
-                : <>
-                  <span>น้ำหนัก <b className="tabular-nums">{his!.weight_kg ?? '–'}</b> กก.</span>
-                  <span>ส่วนสูง <b className="tabular-nums">{his!.height_cm ?? '–'}</b> ซม.</span>
-                  <span>BMI <b className="tabular-nums">{his!.bmi ?? '–'}</b></span>
-                  <Button size="small" className="ml-auto" onClick={useHis}>ใช้ค่าจาก HIS</Button>
-                </>}
-            </div>
+                : undefined}
+            </SourceRow>
+            {!unable && (form.weight_kg != null || form.height_cm != null) && (
+              <div className="mb-2 text-[11px] text-gray-500">
+                <PiCheckBold className="mr-1 inline text-teal-700" aria-hidden />ติ๊กเขียว = ค่านั้นอยู่ในช่องน้ำหนัก/ส่วนสูงด้านล่างตอนนี้ · แก้ตัวเลขเองแล้วติ๊กจะหายไป
+              </div>
+            )}
 
             <div className="mb-1 text-xs font-semibold text-gray-600">2.1 น้ำหนัก</div>
             <Choices label="2.1 น้ำหนัก" options={NAF_SINGLE.weight_method.options} value={form.weight_method ? [form.weight_method] : []}

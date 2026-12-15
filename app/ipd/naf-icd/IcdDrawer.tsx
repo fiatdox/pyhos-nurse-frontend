@@ -73,10 +73,10 @@ export default function IcdDrawer({ an, open, onClose }: { an: string | null; op
   ] : [];
 
   return (
-    <Drawer
+    <Drawer focusable={{ trap: false }}
       title={<span className="text-white font-bold text-lg">ประวัติ NAF และการลงรหัส ICD-10</span>}
       placement="right" size="min(820px, 100vw)" open={open} onClose={onClose} destroyOnHidden
-      className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-close]:text-white"
+      className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-close]:text-white! [&_.ant-drawer-close:hover]:bg-white/15!"
     >
       {error && <Alert type="error" showIcon title="โหลดไม่สำเร็จ" description={error} />}
       {loading && !d && <Skeleton active paragraph={{ rows: 10 }} />}

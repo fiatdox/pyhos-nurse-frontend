@@ -199,8 +199,8 @@ export default function AssessmentWorkspace({ open, patient, initialKey, onClose
     const notToday = m.daily && at && !at.isSame(dayjs(), 'day');
     return (
       <span className="flex flex-wrap items-center gap-1">
-        {m.summarize(st.latest, []).map(s => (
-          <Tag key={s.text} color={s.tone === 'default' ? undefined : s.tone} className="m-0! px-1.5! text-[11px]! leading-4.5!">{s.text}</Tag>
+        {m.summarize(st.latest, []).map((s, i) => (
+          <Tag key={`${i}-${s.text}`} color={s.tone === 'default' ? undefined : s.tone} className="m-0! px-1.5! text-[11px]! leading-4.5!">{s.text}</Tag>
         ))}
         {!compact && at && <span className="text-gray-500" title={beShort(at)}>{ago(at)}</span>}
         {!compact && notToday && <span className="text-amber-600">· วันนี้ยังไม่ประเมิน</span>}
@@ -228,13 +228,13 @@ export default function AssessmentWorkspace({ open, patient, initialKey, onClose
   );
 
   return (
-    <Drawer
+    <Drawer focusable={{ trap: false }}
       title={title}
       placement="right"
       size="100vw"
       open={open}
       onClose={onClose}
-      className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-header]:py-2.5! [&_.ant-drawer-close]:text-white"
+      className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-header]:py-2.5! [&_.ant-drawer-close]:text-white! [&_.ant-drawer-close:hover]:bg-white/15!"
       styles={{ body: { padding: 0, display: 'flex', overflow: 'hidden' } }}
     >
       {/* เมนูแบบประเมิน */}
@@ -277,7 +277,7 @@ export default function AssessmentWorkspace({ open, patient, initialKey, onClose
           ))}
         </div>
 
-        <div className="mx-auto max-w-7xl p-4 sm:p-6">
+        <div className="p-3 sm:p-4">
           <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-lg ${mod.tone}`} aria-hidden>{mod.icon}</span>
             <div className="min-w-0 flex-1">

@@ -329,6 +329,8 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
   const scale = Array.from({ length: def.max + 1 }, (_, i) => i);
 
   const columns: ColumnsType<MentalHealthRecord> = [
+    /* ลำดับแถวตามที่แสดง (ใหม่สุด = 1) นับต่อเนื่องข้ามหน้า */
+    { title: <span className="whitespace-nowrap">ลำดับ</span>, key: 'no', width: 52, align: 'center', render: (_v, r) => <span className="tabular-nums text-gray-500">{sortedRecords.indexOf(r) + 1}</span> },
     { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? <span className="whitespace-nowrap tabular-nums">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
     { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 60, align: 'center', render: (v) => v ? <Tag color={shiftColor[v] || 'default'} className="m-0 text-xs">{v}</Tag> : '-' },
     { title: 'เครื่องมือ', dataIndex: 'assessment_tool', key: 'assessment_tool', width: 70, align: 'center' },

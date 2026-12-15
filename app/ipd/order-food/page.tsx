@@ -1381,7 +1381,7 @@ export default function OrderFoodPage() {
                     กำหนดอาหาร {selectedRowKeys.length} ราย{draftRows.length ? ` · ร่าง ${draftRows.length}` : ''}
                   </Button>
                 )}
-                <Drawer open={composerOpen} onClose={() => setComposerOpen(false)} placement="right"
+                <Drawer focusable={{ trap: false }} open={composerOpen} onClose={() => setComposerOpen(false)} placement="right"
                   styles={{ wrapper: { width: 400 }, body: { padding: 16 } }} title="กำหนดอาหาร">
                   <DietComposer<PatientFood>
                   selected={patients.filter(p => selectedRowKeys.includes(p.key))}
@@ -1418,13 +1418,13 @@ export default function OrderFoodPage() {
         />}
 
         {/* History Drawer */}
-        <Drawer
+        <Drawer focusable={{ trap: false }}
           title={<span className="text-white font-bold text-lg flex items-center gap-2"><PiClockBold /> ประวัติการสั่งอาหาร</span>}
           placement="right"
           styles={{ wrapper: { width: 450 } }}
           onClose={closeHistoryDrawer}
           open={isHistoryDrawerOpen}
-          className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-close]:text-white font-sans"
+          className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-close]:text-white! [&_.ant-drawer-close:hover]:bg-white/15! font-sans"
         >
           {selectedHistoryPatient && (
             <div className="space-y-6">

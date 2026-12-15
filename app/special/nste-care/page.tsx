@@ -85,8 +85,9 @@ export default function NsteCarePage() {
     const [cases, setCases] = useState<{ key: string; rows: CaseRow[]; error: string | null; status: number | null; at: number }>({ key: '', rows: [], error: null, status: null, at: 0 });
     const casesLoading = cases.key !== caseKey;
 
-    const [candDate, setCandDate] = useState(dayjs());
-    const candKey = `${candDate.format('YYYY-MM-DD')}|${reload}`;
+    /** ช่วงวันของรายชื่อเสนอเปิดเคส — ค่าเริ่ม 7 วันล่าสุด (เดิมวันนี้วันเดียว เช้า ๆ จึงว่าง) · ไม่เกิน 31 วันเพราะดึงจาก HIS ทีละวัน */
+    const [candRange, setCandRange] = useState<[dayjs.Dayjs, dayjs.Dayjs]>([dayjs().subtract(6, 'day'), dayjs()]);
+    const candKey = `${candRange[0].format('YYYY-MM-DD')}|${candRange[1].format('YYYY-MM-DD')}|${reload}`;
     const [cands, setCands] = useState<{ key: string; rows: Candidate[]; error: string | null }>({ key: '', rows: [], error: null });
     const candLoading = cands.key !== candKey;
     const [opening, setOpening] = useState<string | null>(null);
@@ -116,11 +117,11 @@ export default function NsteCarePage() {
     useEffect(() => {
         if (!canNurse) return;
         let alive = true;
-        axios.get('/api/v1/nste/candidates', { params: { date: candDate.format('YYYY-MM-DD') }, headers: authHeaders() })
+        axios.get('/api/v1/nste/candidates', { params: { from: candRange[0].format('YYYY-MM-DD'), to: candRange[1].format('YYYY-MM-DD') }, headers: authHeaders() })
             .then(res => { if (alive) setCands({ key: candKey, rows: res.data?.data ?? [], error: null }); })
             .catch(e => { if (alive) setCands({ key: candKey, rows: [], error: errMsg(e) }); });
         return () => { alive = false; };
-    }, [candKey, candDate, canNurse]);
+    }, [candKey, candRange, canNurse]);
 
     const openCase = async (c: Candidate) => {
         const ok = await Swal.fire({
@@ -151,7 +152,10 @@ export default function NsteCarePage() {
         delays: cases.rows.reduce((n, r) => n + Object.values(r.steps).filter(s => s.delay).length, 0),
     }), [cases.rows]);
 
+    const caseNo = new Map(cases.rows.map((r, i) => [r, i]));
     const caseColumns: ColumnsType<CaseRow> = [
+        // ลำดับนับต่อเนื่องข้ามหน้า (index ของ antd เริ่ม 1 ใหม่ทุกหน้า)
+        { title: 'ลำดับ', key: 'no', width: 64, align: 'center', render: (_, r) => <span className="tabular-nums text-gray-500">{(caseNo.get(r) ?? 0) + 1}</span> },
         {
             title: 'มาถึง', key: 'arrive', width: 120,
             render: (_, r) => <span className="tabular-nums whitespace-nowrap">{thDT(r.arrive_at ?? r.visit_date)}</span>,
@@ -253,8 +257,11 @@ export default function NsteCarePage() {
         },
     ];
 
+    const candNo = new Map(cands.rows.map((r, i) => [r, i]));
     const candColumns: ColumnsType<Candidate> = [
-        { title: 'มาถึง', key: 'a', width: 120, render: (_, c) => <span className="tabular-nums whitespace-nowrap">{thDT(c.arrive_at)}</span> },
+        // ลำดับนับต่อเนื่องข้ามหน้า (index ของ antd เริ่ม 1 ใหม่ทุกหน้า)
+        { title: 'ลำดับ', key: 'no', width: 64, align: 'center', render: (_, r) => <span className="tabular-nums text-gray-500">{(candNo.get(r) ?? 0) + 1}</span> },
+        { title: 'มาถึง', key: 'a', width: 120, render: (_, c) => <span className="tabular-nums whitespace-nowrap">{thDT(c.arrive_at ?? c.visit_date)}</span> },
         {
             title: 'ผู้ป่วย', key: 'p', width: 230,
             render: (_, c) => (
@@ -429,15 +436,30 @@ export default function NsteCarePage() {
                                                 scroll={{ x: 'max-content' }} pagination={cases.rows.length > 30 ? { pageSize: 30, size: 'small' } : false}
                                                 rowClassName={r => `cursor-pointer ${r.status === 'cancelled' ? 'opacity-60' : ''}`}
                                                 onRow={r => ({ onClick: () => setWorkspace(r.case_id) })}
-                                                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ยังไม่มีเคสในช่วงนี้" /> }} />
+                                                locale={{ emptyText: (
+                                                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={
+                                                        <div className="space-y-1">
+                                                            <div>ยังไม่มีเคสที่เปิดในช่วงนี้</div>
+                                                            <div className="text-xs text-gray-500">แท็บนี้แสดงเฉพาะผู้ป่วยที่กดเปิดเคสแล้ว · ผู้ป่วยที่เข้าเกณฑ์จาก HIS อยู่ในแท็บรายชื่อเสนอเปิดเคส</div>
+                                                        </div>
+                                                    }>
+                                                        {canNurse && <Button type="primary" onClick={() => setTab('candidates')}>ไปที่รายชื่อเสนอเปิดเคส</Button>}
+                                                    </Empty>
+                                                ) }} />
                                         </>
                             ) : (
                                         <>
                                             <div className="flex flex-wrap items-end gap-3 mb-3">
                                                 <div>
-                                                    <label className="block text-xs font-semibold text-gray-500 mb-1">วันที่</label>
-                                                    <DatePicker value={candDate} format="DD/MM/BBBB" allowClear={false} onChange={d => d && setCandDate(d)}
-                                                        disabledDate={d => d.isAfter(dayjs(), 'day')} />
+                                                    <label className="block text-xs font-semibold text-gray-500 mb-1">วันที่มา (ไม่เกิน 31 วัน)</label>
+                                                    <RangePicker value={candRange} format="DD/MM/BBBB" allowClear={false}
+                                                        onChange={d => d?.[0] && d?.[1] && setCandRange([d[0], d[1]])}
+                                                        disabledDate={(d, info) => d.isAfter(dayjs(), 'day') || (!!info?.from && Math.abs(d.diff(info.from, 'day')) > 30)}
+                                                        presets={[
+                                                            { label: 'วันนี้', value: [dayjs(), dayjs()] },
+                                                            { label: '7 วันล่าสุด', value: [dayjs().subtract(6, 'day'), dayjs()] },
+                                                            { label: '31 วันล่าสุด', value: [dayjs().subtract(30, 'day'), dayjs()] },
+                                                        ]} />
                                                 </div>
                                                 <div className="space-y-1">
                                                     <Text type="secondary" className="text-xs block">
@@ -452,7 +474,7 @@ export default function NsteCarePage() {
                                                 scroll={{ x: 'max-content' }} pagination={false}
                                                 rowClassName={c => `cursor-pointer ${c.case_id ? 'opacity-70' : ''}`}
                                                 onRow={c => ({ onClick: () => setPreview(c.vn) })}
-                                                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ไม่มีผู้ป่วยเข้าเกณฑ์ในวันนี้" /> }} />
+                                                locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ไม่มีผู้ป่วยเข้าเกณฑ์ในช่วงวันที่เลือก" /> }} />
                                         </>
                             )}
                         </>

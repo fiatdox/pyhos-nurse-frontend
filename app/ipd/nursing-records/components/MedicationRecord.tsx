@@ -800,7 +800,7 @@ export default function MedicationRecord({ an, embedded = false, initialDate, on
                 <span key={it.k}><span className="opacity-70">{it.label}</span> <b className="font-semibold tabular-nums">{it.value}</b></span>
               ))}
             </Flex>
-            <Link href="/ipd/mar-dashboard" className="ml-auto">
+            <Link href="/ipd/dashboard?tab=mar" className="ml-auto">
               <Button size="small" icon={<PiChartBarBold />} className="border-white/30! text-white! bg-white/10! hover:bg-white/20!">วิเคราะห์การให้ยา</Button>
             </Link>
           </Flex>

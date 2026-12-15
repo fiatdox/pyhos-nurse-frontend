@@ -1,0 +1,67 @@
+'use client';
+
+/** แบบบันทึกทั้งหมด — ใช้ร่วมกันระหว่างหน้าเต็ม /ipd/nursing-records/<module>/<AN> และลิ้นชักในทะเบียนผู้ป่วย */
+
+import React from 'react';
+import dynamic from 'next/dynamic';
+
+const NursingProgressNotes = dynamic(() => import('./components/NursingProgressNotes'), { ssr: false });
+const NursingCarePlan = dynamic(() => import('./components/NursingCarePlan'), { ssr: false });
+const MedicationRecord = dynamic(() => import('./components/MedicationRecord'), { ssr: false });
+const SpecialCareRecord = dynamic(() => import('./components/SpecialCareRecord'), { ssr: false });
+const PatientEducation = dynamic(() => import('./components/PatientEducation'), { ssr: false });
+const NursingHandover = dynamic(() => import('./components/NursingHandover'), { ssr: false });
+const DischargeRecord = dynamic(() => import('./components/DischargeRecord'), { ssr: false });
+const FallRiskAssessment = dynamic(() => import('./components/FallRiskAssessment'), { ssr: false });
+const BradenScale = dynamic(() => import('./components/BradenScale'), { ssr: false });
+const PainAssessment = dynamic(() => import('./components/PainAssessment'), { ssr: false });
+const WoundCareRecord = dynamic(() => import('./components/WoundCareRecord'), { ssr: false });
+const RestraintRecord = dynamic(() => import('./components/RestraintRecord'), { ssr: false });
+const GCSAssessment = dynamic(() => import('./components/GCSAssessment'), { ssr: false });
+const MentalHealthAssessment = dynamic(() => import('./components/MentalHealthAssessment'), { ssr: false });
+const GraphicSheet = dynamic(() => import('./components/GraphicSheet'), { ssr: false });
+const ChartExport = dynamic(() => import('./components/ChartExport'), { ssr: false });
+
+export const moduleComponents: Record<string, React.ComponentType<{ an: string }>> = {
+  nursing: NursingProgressNotes,
+  careplan: NursingCarePlan,
+  // หน้า I/O เดิมรวมเข้าฟอร์มปรอทแล้ว — ลิงก์เก่า /io/<an> ไปที่ฟอร์มปรอทแทน
+  io: GraphicSheet,
+  mar: MedicationRecord,
+  special: SpecialCareRecord,
+  education: PatientEducation,
+  handover: NursingHandover,
+  discharge: DischargeRecord,
+  'fall-risk': FallRiskAssessment,
+  braden: BradenScale,
+  pain: PainAssessment,
+  'wound-care': WoundCareRecord,
+  restraint: RestraintRecord,
+  gcs: GCSAssessment,
+  'mental-health': MentalHealthAssessment,
+  graphic: GraphicSheet,
+  // เวชระเบียนทั้งชุดสำหรับพิมพ์/PDF
+  chart: ChartExport,
+};
+
+export const moduleNames: Record<string, string> = {
+  admit: 'การบันทึกการรับผู้ป่วย',
+  vital: 'แบบบันทึกสัญญาณชีพ (Vital Signs Record)',
+  nursing: 'บันทึกทางการพยาบาล (Nursing Progress Notes)',
+  careplan: 'แผนการพยาบาล (Focus list / CNPG)',
+  io: 'ฟอร์มปรอท (Graphic sheet)',
+  mar: 'บันทึกการให้ยา (MAR)',
+  special: 'บันทึกการดูแลพิเศษ (Special Care Records)',
+  education: 'บันทึกการศึกษาและให้ความรู้ (Patient Education)',
+  handover: 'บันทึกการส่งเวร (Nursing Handover / SBAR)',
+  discharge: 'บันทึกการจำหน่าย (Discharge Record)',
+  'fall-risk': 'แบบประเมินความเสี่ยงพลัดตกหกล้ม (Fall Risk)',
+  braden: 'แบบประเมินแผลกดทับ (Braden Scale)',
+  pain: 'แบบประเมินความปวด (Pain Assessment)',
+  'wound-care': 'บันทึกการทำแผล (Wound Care Record)',
+  restraint: 'บันทึกการผูกยึด (Restraint Record)',
+  gcs: 'แบบประเมินระดับความรู้สึกตัว (GCS)',
+  'mental-health': 'แบบประเมินสุขภาพจิต/ความวิตกกังวล',
+  graphic: 'ฟอร์มปรอท (Graphic sheet)',
+  chart: 'พิมพ์เวชระเบียนทั้งชุด (PDF)',
+};

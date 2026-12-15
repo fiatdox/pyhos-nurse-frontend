@@ -92,7 +92,7 @@ export default function CandidatePreview({ vn, onClose, onOpenCase, onGoCase, op
             className="bg-amber-700! hover:bg-amber-800! border-none">เปิดเคส NSTE-CARE</Button>);
 
     return (
-        <Drawer
+        <Drawer focusable={{ trap: false }}
             open={!!vn} onClose={onClose} placement="right" size="100vw"
             styles={{ body: { padding: screens.md ? 20 : 12 } }}
             title={h ? (

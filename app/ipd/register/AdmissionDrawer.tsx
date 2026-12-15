@@ -17,14 +17,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { App, Button, DatePicker, Drawer, Form, Input, InputNumber, Segmented, Select, Skeleton, Tag } from 'antd';
+import { App, Button, DatePicker, Drawer, Form, Input, InputNumber, Select, Switch, Skeleton, Tag } from 'antd';
 import axios from 'axios';
 import dayjs from 'dayjs';
 import Swal from 'sweetalert2';
 import { VscSave } from 'react-icons/vsc';
 import {
   PiArrowsLeftRightBold, PiBabyBold, PiCheckCircleFill, PiCircleBold, PiCircleHalfFill, PiClipboardTextBold,
-  PiClockBold, PiHospitalBold, PiInfoBold, PiScalesBold, PiStethoscopeBold, PiUserPlusBold,
+  PiClockBold, PiForkKnifeBold, PiHospitalBold, PiInfoBold, PiScalesBold, PiStethoscopeBold, PiUserPlusBold,
 } from 'react-icons/pi';
 import SectionHead from '@/app/components/SectionHead';
 import { ChoiceButtons } from '../nursing-records/components/formKit';
@@ -61,7 +61,32 @@ export interface AdmissionValues {
   birthDate?: dayjs.Dayjs;
   weight_kg?: number | null;
   height_cm?: number | null;
+  /* คัดกรองภาวะโภชนาการ (สวิตช์ เปิด = ใช่) และวิธีประเมินน้ำหนัก */
+  ns_weight_loss?: boolean;
+  ns_intake_less?: boolean;
+  ns_critical?: boolean;
+  ns_method?: WeightMethod;
 }
+
+type WeightMethod = 'weighed' | 'asked' | 'estimated';
+/** คำตอบคัดกรองภาวะโภชนาการของ AN (1 ชุดต่อ AN) — ตรงกับ backend utils/nutritionScreen.ts */
+interface NutritionScreen {
+  weight_loss_6m: boolean; intake_less_7d: boolean; critical_illness: boolean; weight_method: WeightMethod;
+  first_ward?: string | null; created_at?: string | null; updated_at?: string | null;
+}
+const SCREEN_QUESTIONS = [
+  { name: 'ns_weight_loss', label: '1. ผู้ป่วยมีน้ำหนักตัวลดลงโดยไม่ตั้งใจในช่วง 6 เดือนที่ผ่านมาหรือไม่' },
+  { name: 'ns_intake_less', label: '2. ผู้ป่วยได้รับอาหารน้อยกว่าที่เคยได้ (> 7 วัน)' },
+  { name: 'ns_critical', label: '3. ผู้ป่วยมีภาวะวิกฤต หรือกึ่งวิกฤตร่วมด้วยหรือไม่' },
+] as const;
+const METHOD_OPTIONS = [
+  { value: 'weighed' as const, label: 'ชั่ง' },
+  { value: 'asked' as const, label: 'ซักถาม' },
+  { value: 'estimated' as const, label: 'กะประมาณ' },
+];
+const screenToForm = (s: NutritionScreen) => ({
+  ns_weight_loss: s.weight_loss_6m, ns_intake_less: s.intake_less_7d, ns_critical: s.critical_illness, ns_method: s.weight_method,
+});
 
 /** ที่มาของน้ำหนัก/ส่วนสูง ต้องตรงกับ BODY_SOURCES ฝั่ง backend */
 type BodySource = 'measured' | 'reported' | 'his' | 'carried';
@@ -152,6 +177,9 @@ export default function AdmissionDrawer({
   const [bodySource, setBodySource] = useState<BodySource>('measured');
   const [bodyFound, setBodyFound] = useState<BodyMeasure | null | undefined>(undefined);
   const [bodyReady, setBodyReady] = useState(true);
+  /* คัดกรองภาวะโภชนาการ: undefined = กำลังโหลด · null = AN นี้ยังไม่เคยตอบ (บังคับตอบตอนลงทะเบียน) */
+  const [screenFound, setScreenFound] = useState<NutritionScreen | null | undefined>(undefined);
+  const [screenReady, setScreenReady] = useState(true);
 
   const admissionTypeId = Form.useWatch('admissionTypeId', regForm);
   const wardId = Form.useWatch('wardId', regForm);
@@ -163,6 +191,10 @@ export default function AdmissionDrawer({
   const weight = Form.useWatch('weight_kg', regForm) as number | null | undefined;
   const height = Form.useWatch('height_cm', regForm) as number | null | undefined;
   const bmi = weight && height ? Math.round((weight / (height / 100) ** 2) * 10) / 10 : null;
+  const nsWeightLoss = Form.useWatch('ns_weight_loss', regForm);
+  const nsIntakeLess = Form.useWatch('ns_intake_less', regForm);
+  const nsCritical = Form.useWatch('ns_critical', regForm);
+  const nsMethod = Form.useWatch('ns_method', regForm);
   const admitValues = Form.useWatch([], admitForm) as Record<string, unknown> | undefined;
 
   const ward = wards.find(w => w.value === wardId);
@@ -181,6 +213,10 @@ export default function AdmissionDrawer({
         const d: BodyMeasure | null = res.data?.data ?? null;
         setBodyReady(res.data?.ready !== false);
         setBodyFound(d);
+        setScreenReady(res.data?.screen_ready !== false);
+        const scr: NutritionScreen | null = res.data?.data?.screen ?? null;
+        setScreenFound(scr);
+        if (scr) regForm.setFieldsValue(screenToForm(scr));
         if (regForm.getFieldValue('weight_kg') != null || regForm.getFieldValue('height_cm') != null) return;
         const row = d?.row, reg = d?.register, his = d?.his;
         const pick = hasBody(row) ? row : hasBody(reg) ? reg : hasBody(his) ? his : null;
@@ -191,7 +227,7 @@ export default function AdmissionDrawer({
           setBodySource(BODY_SOURCES.includes(src) ? src : 'measured');
         } else setBodySource(pick === reg ? 'carried' : 'his');
       })
-      .catch(() => { if (alive) setBodyFound(null); });
+      .catch(() => { if (alive) { setBodyFound(null); setScreenFound(null); } });
     return () => { alive = false; };
   }, [patient, mode, regForm]);
 
@@ -207,7 +243,8 @@ export default function AdmissionDrawer({
   );
 
   /* ---------- เมนูหมวด: นับช่องที่กรอกแล้วของแต่ละหมวด ---------- */
-  const regFields: unknown[] = [admissionTypeId, wardId, admitDate, specialtyCode, bed, weight, height, ...(admissionTypeId === 2 ? [referFromWardId] : [])];
+  const regFields: unknown[] = [admissionTypeId, wardId, admitDate, specialtyCode, bed, weight, height,
+    ...(screenReady ? [nsWeightLoss, nsIntakeLess, nsCritical, nsMethod] : []), ...(admissionTypeId === 2 ? [referFromWardId] : [])];
   const regItem: RailItem = { domId: REG_ID, title: 'ลงทะเบียนรับเข้า', short: 'ลงทะเบียน', n: regFields.filter(filled).length, total: regFields.length };
   const showMaternity = !!admitValues?.is_maternity || !!ward?.laborRoom;
   const admitItems: RailItem[] = ADMIT_SECTIONS.filter(sec => !sec.maternity || showMaternity).map(sec => ({
@@ -295,11 +332,24 @@ export default function AdmissionDrawer({
       admission_change_shift_type_id: values.shiftTypeId ?? null,
     };
     /* ส่งน้ำหนัก/ส่วนสูงเฉพาะเมื่อฐานข้อมูลพร้อม — ไม่ส่งจะไม่ไปลบค่าเดิม */
+    /* ที่มาของน้ำหนัก: ค่าเติมจาก HIS/หอก่อนหน้าที่ไม่ได้แก้ คงที่มาเดิม · กรอกเอง ตามวิธีประเมิน (ชั่ง = วัดจริง) */
+    const source: BodySource = bodySource === 'his' || bodySource === 'carried' ? bodySource
+      : values.ns_method && values.ns_method !== 'weighed' ? 'reported' : 'measured';
     const body = bodyReady ? {
       weight_kg: values.weight_kg ?? null,
       height_cm: values.height_cm ?? null,
-      body_measure_source: values.weight_kg != null || values.height_cm != null ? bodySource : null,
+      body_measure_source: values.weight_kg != null || values.height_cm != null ? source : null,
     } : {};
+    /* คัดกรองภาวะโภชนาการ: ส่งเมื่อ AN นี้ยังไม่เคยตอบ หรือแก้คำตอบเดิม — รับย้ายที่ไม่แก้ ไม่ต้องส่ง */
+    /* สวิตช์มีค่าเสมอ (ปิด = ไม่ใช่) — ถือว่าตอบแล้วเมื่อเลือกวิธีประเมินน้ำหนัก */
+    const screenNow = values.ns_method ? {
+      weight_loss_6m: !!values.ns_weight_loss, intake_less_7d: !!values.ns_intake_less,
+      critical_illness: !!values.ns_critical, weight_method: values.ns_method,
+    } : null;
+    const screenChanged = !!screenNow && (!screenFound
+      || screenNow.weight_loss_6m !== screenFound.weight_loss_6m || screenNow.intake_less_7d !== screenFound.intake_less_7d
+      || screenNow.critical_illness !== screenFound.critical_illness || screenNow.weight_method !== screenFound.weight_method);
+    const screen = screenReady && screenChanged ? { nutrition_screen: screenNow } : {};
     try {
       if (listId == null) {
         const res = await axios.post('/api/v1/patients/register', {
@@ -309,10 +359,12 @@ export default function AdmissionDrawer({
           ...common,
           ...(values.doctor_name?.trim() ? { incharge_doctor: values.doctor_name.trim() } : {}),
           ...body,
+          ...screen,
         }, { headers: authHeaders() });
         const id = res.data?.data?.admission_list_id;
         const newId = id != null ? Number(id) : null;
         setListId(newId);
+        if (screenNow) setScreenFound(screenNow);
         return newId;
       } else {
         await axios.put('/api/v1/patients/update-patient', {
@@ -320,7 +372,9 @@ export default function AdmissionDrawer({
           ...common,
           incharge_doctor: values.doctor_name?.trim() || '',
           ...body,
+          ...screen,
         }, { headers: authHeaders() });
+        if (screenNow) setScreenFound(screenNow);
         return listId;
       }
     } catch (error) {
@@ -361,6 +415,35 @@ export default function AdmissionDrawer({
             )}
           </section>
 
+          {/* คัดกรองภาวะโภชนาการ — บังคับตอบครั้งแรกของ AN · รับย้ายดึงคำตอบเดิมมาแสดง (แก้ได้) */}
+          {screenReady && (
+            <section className="rounded-xl border border-amber-200 bg-amber-50/50 p-3" aria-label="คัดกรองภาวะโภชนาการ">
+              <SectionHead className="border-amber-200 bg-amber-100 text-amber-900" icon={<PiForkKnifeBold />} title={<>คัดกรองภาวะโภชนาการ <span className="text-red-500" aria-label="ต้องกรอก">*</span></>}
+                right={screenFound
+                  ? <Tag color="blue" className="m-0">ตอบไว้แล้ว{screenFound.first_ward ? ` · ${wards.find(w => w.value === screenFound.first_ward)?.label ?? `หอ ${screenFound.first_ward}`}` : ''}{screenFound.created_at ? ` ${beYmd(screenFound.created_at.slice(0, 10))}` : ''}</Tag>
+                  : undefined} />
+              {screenFound === null && <div className="mb-2 text-xs text-orange-700">บังคับตอบก่อนบันทึก (1 ครั้งต่อ AN) · รับย้ายหอจะดึงคำตอบนี้ไปแสดง</div>}
+              <div className="flex flex-col gap-3">
+                <div className="divide-y divide-amber-100 rounded-lg border border-amber-100 bg-white">
+                  {SCREEN_QUESTIONS.map(q => (
+                    <label key={q.name} className="flex min-h-12 cursor-pointer items-center justify-between gap-3 px-3 py-2">
+                      <span className="text-sm text-gray-800">{q.label}</span>
+                      <Form.Item name={q.name} valuePropName="checked" initialValue={false} noStyle>
+                        <Switch checkedChildren="ใช่" unCheckedChildren="ไม่ใช่" className="shrink-0 bg-gray-400! [&.ant-switch-checked]:bg-orange-500!" />
+                      </Form.Item>
+                    </label>
+                  ))}
+                </div>
+                <Form.Item name="ns_method" label="4. วิธีประเมินน้ำหนัก" className="mb-0!"
+                  rules={[{ required: true, message: 'กรุณาเลือกวิธีประเมิน' }]}>
+                  <ChoiceButtons<WeightMethod> size="sm" cols={3} onTone="border-blue-600 bg-blue-600 text-white" options={METHOD_OPTIONS} />
+                </Form.Item>
+              </div>
+            </section>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-3">
           <section className="rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="วันเวลารับเข้า">
             <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiClockBold />} title="วันเวลารับเข้า"
               right={shiftId ? <Tag color={SHIFT_COLOR[shiftId]} className="m-0 font-bold">เวร{SHIFT_NAME[shiftId]}</Tag> : undefined} />
@@ -371,9 +454,6 @@ export default function AdmissionDrawer({
             </Form.Item>
             <Form.Item name="shiftTypeId" hidden rules={[{ required: true, message: 'กรุณาเลือกเวร' }]}><Input /></Form.Item>
           </section>
-        </div>
-
-        <div className="flex flex-col gap-3">
           <section className="rounded-xl border border-violet-200 bg-violet-50/50 p-3" aria-label="การรักษาและเตียง">
             <SectionHead className="border-violet-200 bg-violet-100 text-violet-800" icon={<PiStethoscopeBold />} title="การรักษาและเตียง" />
             <Form.Item label="แผนกการรักษา" name="specialtyCode" rules={[{ required: true, message: 'กรุณาเลือกแผนก' }]} extra={specialtyExtra}>
@@ -397,11 +477,11 @@ export default function AdmissionDrawer({
             <SectionHead className="border-blue-200 bg-blue-100 text-blue-800" icon={<PiScalesBold />} title="น้ำหนัก ส่วนสูง"
               right={<span className="text-xs font-normal text-blue-800">ใช้ในแบบบันทึกและงานโภชนาการ</span>} />
             <div className="grid grid-cols-3 gap-3">
-              <Form.Item label="น้ำหนัก (กก.)" name="weight_kg" className="mb-0!">
+              <Form.Item label="น้ำหนัก (กก.)" name="weight_kg" className="mb-0!" rules={[{ required: bodyReady, message: 'กรอกน้ำหนัก' }]}>
                 <InputNumber min={0.3} max={400} step={0.1} className="w-full!" placeholder="กก." disabled={!bodyReady}
                   onChange={() => setBodySource(s => (s === 'reported' ? s : 'measured'))} />
               </Form.Item>
-              <Form.Item label="ส่วนสูง (ซม.)" name="height_cm" className="mb-0!">
+              <Form.Item label="ส่วนสูง (ซม.)" name="height_cm" className="mb-0!" rules={[{ required: bodyReady, message: 'กรอกส่วนสูง' }]}>
                 <InputNumber min={20} max={250} step={0.5} className="w-full!" placeholder="ซม." disabled={!bodyReady}
                   onChange={() => setBodySource(s => (s === 'reported' ? s : 'measured'))} />
               </Form.Item>
@@ -409,16 +489,6 @@ export default function AdmissionDrawer({
                 <div className="mb-2 text-sm">BMI</div>
                 <div className="flex h-8 items-center rounded-md border border-gray-200 bg-white px-3 font-semibold tabular-nums">{bmi ?? '–'}</div>
               </div>
-            </div>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-gray-600">ที่มา</span>
-              <Segmented<BodySource> size="small" value={bodySource} onChange={setBodySource} aria-label="ที่มาของน้ำหนัก/ส่วนสูง"
-                options={[
-                  { value: 'measured', label: 'ชั่ง/วัดจริง' },
-                  { value: 'reported', label: 'ผู้ป่วย/ญาติบอก' },
-                  ...(bodySource === 'his' ? [{ value: 'his' as const, label: 'จาก HIS' }] : []),
-                  ...(bodySource === 'carried' ? [{ value: 'carried' as const, label: 'จากหอก่อนหน้า' }] : []),
-                ]} />
             </div>
             <div className="mt-1.5 text-[11px] text-gray-500">
               {hasBody(bodyFound?.row)
@@ -580,7 +650,7 @@ export default function AdmissionDrawer({
   );
 
   return (
-    <Drawer
+    <Drawer focusable={{ trap: false }}
       title={title}
       extra={extra}
       placement="right"
@@ -588,7 +658,7 @@ export default function AdmissionDrawer({
       open={open}
       onClose={onClose}
       maskClosable={false}
-      className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-header]:py-2.5! [&_.ant-drawer-close]:text-white"
+      className="[&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-header]:py-2.5! [&_.ant-drawer-close]:text-white! [&_.ant-drawer-close:hover]:bg-white/15!"
       styles={{ body: { padding: 0, display: 'flex', overflow: 'hidden' } }}
       footer={footer}
     >

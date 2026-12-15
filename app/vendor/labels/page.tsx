@@ -120,7 +120,7 @@ export default function VendorLabelsPage() {
                     type="warning"
                     showIcon
                     className="mb-4"
-                    title="ฉลากนี้มีชื่อผู้ป่วยและเตียง · ออกได้เฉพาะรายการที่อนุมัติแล้ว"
+                    title="ฉลากนี้มีชื่อผู้ป่วยและเตียง · ออกตามยอดที่หอผู้ป่วยสั่ง ณ ตอนนี้ (ไม่รวมที่ยกเลิก)"
                     description="เป็นข้อมูลของผู้ป่วยในโรงพยาบาล ใช้เพื่อจัดถาดและส่งให้ถูกเตียงเท่านั้น ห้ามนำไปใช้หรือเผยแพร่นอกเหนือจากนี้ — ใบที่พิมพ์แล้วควรทำลายเมื่อเก็บถาดกลับ"
                 />
 
@@ -153,7 +153,7 @@ export default function VendorLabelsPage() {
                     {...tableLoading(loading, rows, (
                         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
                             description={searched
-                                ? `ไม่มีรายการที่อนุมัติแล้ว มื้อ${mealLabel} วันที่ ${date.format('DD/MM/BBBB')} — งานโภชนาการอาจยังไม่ได้กดอนุมัติส่งบริษัท`
+                                ? `ไม่มีรายการสั่งอาหาร มื้อ${mealLabel} วันที่ ${date.format('DD/MM/BBBB')}`
                                 : 'เลือกวันที่กับมื้อแล้วกดดึงรายการ'} />
                     ))}
                     size="small"

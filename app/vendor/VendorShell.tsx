@@ -241,7 +241,7 @@ export default function VendorShell({ children }: { children: React.ReactNode })
                 <main className="flex-1 p-4 w-full max-w-7xl mx-auto">{children}</main>
             </div>
 
-            <Drawer
+            <Drawer focusable={{ trap: false }}
                 open={drawer}
                 onClose={() => setDrawer(false)}
                 placement="left"

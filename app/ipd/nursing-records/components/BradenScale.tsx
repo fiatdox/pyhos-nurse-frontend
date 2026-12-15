@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, Form, DatePicker, Button, Tag, Table, Popconfirm, Alert } from 'antd';
+import { Card, Form, DatePicker, Button, Tag, Table, Popconfirm, Alert, Select, Tooltip } from 'antd';
+import dynamic from 'next/dynamic';
+import type { PatientRow } from '@/app/lib/pdfFormHeader';
 import { FormSkeleton } from '@/app/components/Skeletons';
 import SectionHead from '@/app/components/SectionHead';
 import ScoreTrendCharts from './ScoreTrendCharts';
@@ -9,6 +11,7 @@ import type { ColumnsType } from 'antd/es/table';
 import Input from 'antd/es/input';
 import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
+import buddhistEra from 'dayjs/plugin/buddhistEra';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
@@ -16,9 +19,18 @@ import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type S
 import { VscSave, VscTrash } from 'react-icons/vsc';
 import {
   PiShieldWarningBold, PiListBulletsBold, PiChartLineUpBold, PiPencilSimpleBold, PiListChecksBold,
-  PiShieldCheckBold, PiCaretDownFill, PiCheckBold, PiPlusBold, PiClockBold,
+  PiShieldCheckBold, PiCaretDownFill, PiCheckBold, PiPlusBold, PiClockBold, PiPrinterBold, PiBandaidsBold, PiWarningBold, PiUserBold,
 } from 'react-icons/pi';
+import {
+  BRADEN_KEYS, bradenItems, MIN_SCORE, MAX_SCORE, getRiskLevel, RISK_LABEL, RISK_RANGE, PI_STAGES, piStageLabel,
+  PATIENT_TYPES, patientTypeLabel, bradenAlert, thDate, thShort, ALERTS, RISK_FACTORS, isRiskFactor, carePlanItems, ivLine,
+  type BradenKey, type BradenOption, type Risk, type AlertLevel,
+} from './bradenData';
 
+/* @react-pdf ทำงานเฉพาะเบราว์เซอร์ — โหลดตอนกดพิมพ์ */
+const BradenPrintModal = dynamic(() => import('./BradenPrintModal'), { ssr: false });
+
+dayjs.extend(buddhistEra);
 const { TextArea } = Input;
 
 interface PatientInfo {
@@ -52,86 +64,22 @@ interface BradenRecord extends SignatureMeta {
   risk_level: string;
   interventions?: string;
   nurse_name?: string;
+  patient_type?: string | null;
+  pi_found?: boolean;
+  pi_stage?: string | null;
+  pi_location?: string | null;
+  risk_other?: string | null;
+  alert_level?: AlertLevel | null;
 }
 
-const BRADEN_KEYS = ['sensory_perception', 'moisture', 'activity', 'mobility', 'nutrition', 'friction_shear'] as const;
-type BradenKey = typeof BRADEN_KEYS[number];
-type BradenOption = { value: number; title: string; desc: string };
-
-/** Braden Scale · label = หัวข้อ · short = ชื่อย่อในประวัติ/ตาราง · ตัวเลือก: คะแนน · ชื่อระดับ · คำอธิบาย */
-const bradenItems: Record<BradenKey, { label: string; short: string; options: BradenOption[] }> = {
-  sensory_perception: {
-    label: 'การรับรู้ความรู้สึก (Sensory Perception)', short: 'รับรู้',
-    options: [
-      { value: 1, title: 'จำกัดทั้งหมด', desc: 'ไม่ตอบสนองต่อความเจ็บปวด' },
-      { value: 2, title: 'จำกัดมาก', desc: 'ตอบสนองต่อความเจ็บปวดเท่านั้น' },
-      { value: 3, title: 'จำกัดเล็กน้อย', desc: 'ตอบสนองต่อคำพูดแต่สื่อสารไม่ได้เสมอ' },
-      { value: 4, title: 'ไม่จำกัด', desc: 'ตอบสนองต่อคำพูดได้ดี' },
-    ],
-  },
-  moisture: {
-    label: 'ความชื้น (Moisture)', short: 'ความชื้น',
-    options: [
-      { value: 1, title: 'ชื้นตลอดเวลา', desc: 'ผิวหนังเปียกชื้นตลอด' },
-      { value: 2, title: 'ชื้นมาก', desc: 'ต้องเปลี่ยนผ้าปูทุก 8 ชม.' },
-      { value: 3, title: 'ชื้นบางครั้ง', desc: 'ต้องเปลี่ยนผ้าปูทุก 12 ชม.' },
-      { value: 4, title: 'ไม่ค่อยชื้น', desc: 'ผิวหนังแห้ง เปลี่ยนตามปกติ' },
-    ],
-  },
-  activity: {
-    label: 'กิจกรรม (Activity)', short: 'กิจกรรม',
-    options: [
-      { value: 1, title: 'นอนบนเตียงตลอด', desc: 'Bedfast' },
-      { value: 2, title: 'นั่งบนเก้าอี้', desc: 'Chairfast' },
-      { value: 3, title: 'เดินได้บางครั้ง', desc: 'Walks occasionally' },
-      { value: 4, title: 'เดินได้บ่อย', desc: 'Walks frequently' },
-    ],
-  },
-  mobility: {
-    label: 'การเคลื่อนไหว (Mobility)', short: 'เคลื่อนไหว',
-    options: [
-      { value: 1, title: 'ไม่เคลื่อนไหวเลย', desc: 'Completely immobile' },
-      { value: 2, title: 'จำกัดมาก', desc: 'Very limited' },
-      { value: 3, title: 'จำกัดเล็กน้อย', desc: 'Slightly limited' },
-      { value: 4, title: 'ไม่จำกัด', desc: 'No limitations' },
-    ],
-  },
-  nutrition: {
-    label: 'โภชนาการ (Nutrition)', short: 'โภชนาการ',
-    options: [
-      { value: 1, title: 'แย่มาก', desc: 'รับประทานได้น้อยกว่า 1/3 ของอาหาร' },
-      { value: 2, title: 'ไม่เพียงพอ', desc: 'รับประทานได้น้อยกว่า 1/2' },
-      { value: 3, title: 'เพียงพอ', desc: 'รับประทานได้มากกว่า 1/2' },
-      { value: 4, title: 'ดีมาก', desc: 'รับประทานได้ทุกมื้อ' },
-    ],
-  },
-  friction_shear: {
-    label: 'แรงเสียดทาน (Friction & Shear)', short: 'เสียดทาน',
-    options: [
-      { value: 1, title: 'มีปัญหา', desc: 'ต้องช่วยเหลือมาก เลื่อนไถลบ่อย' },
-      { value: 2, title: 'มีปัญหาเล็กน้อย', desc: 'เคลื่อนตัวได้บ้าง ต้องช่วยบ้าง' },
-      { value: 3, title: 'ไม่มีปัญหา', desc: 'เคลื่อนตัวได้เอง' },
-    ],
-  },
-};
-const MIN_SCORE = 6;
-const MAX_SCORE = 23;
-
-type Risk = 'very_high' | 'high' | 'moderate' | 'mild' | 'no_risk';
-const getRiskLevel = (score: number): Risk => {
-  if (score <= 9) return 'very_high';
-  if (score <= 12) return 'high';
-  if (score <= 14) return 'moderate';
-  if (score <= 18) return 'mild';
-  return 'no_risk';
-};
-
-const riskConfig: Record<string, { label: string; color: string; textColor: string }> = {
-  very_high: { label: 'Very High Risk (≤9)', color: 'red', textColor: 'text-red-700' },
-  high: { label: 'High Risk (10-12)', color: 'volcano', textColor: 'text-orange-700' },
-  moderate: { label: 'Moderate Risk (13-14)', color: 'orange', textColor: 'text-amber-700' },
-  mild: { label: 'Mild Risk (15-18)', color: 'gold', textColor: 'text-yellow-700' },
-  no_risk: { label: 'No Risk (19-23)', color: 'green', textColor: 'text-green-700' },
+const riskConfig: Record<string, { label: string; color: string }> = Object.fromEntries(
+  (['very_high', 'high', 'moderate', 'mild', 'no_risk'] as Risk[]).map((r, i) => [r, {
+    label: `${RISK_LABEL[r]} (${RISK_RANGE[r]})`, color: ['red', 'volcano', 'orange', 'gold', 'green'][i],
+  }]));
+/** ป้ายระดับ Alert (สีตามแบบฟอร์ม PI) · เขียน class เต็มให้ Tailwind หาเจอ */
+const ALERT_CHIP: Record<AlertLevel, string> = {
+  RED: 'bg-red-600 text-white', ORANGE: 'bg-orange-500 text-white', YELLOW: 'bg-yellow-400 text-yellow-950',
+  BLUE: 'bg-blue-600 text-white', GREEN: 'bg-emerald-600 text-white',
 };
 /** สีกล่องผลการประเมินตามระดับ (none = ยังตอบไม่ครบ) · เขียน class เต็มให้ Tailwind หาเจอ · ไม่ใส่ dark: (globals.css สลับสีให้แล้ว) */
 const RISK_TONE: Record<Risk | 'none', { sec: string; head: string; num: string; cell: string }> = {
@@ -147,27 +95,16 @@ const riskColorMap: Record<string, string> = {
 };
 /** โซนความเสี่ยงบนกราฟเส้น (คะแนนต่ำ = เสี่ยงสูง) */
 const BRADEN_ZONES = [
-  { from: 6, to: 9, label: 'Very high', color: riskColorMap.very_high },
-  { from: 10, to: 12, label: 'High', color: riskColorMap.high },
-  { from: 13, to: 14, label: 'Moderate', color: riskColorMap.moderate },
-  { from: 15, to: 18, label: 'Mild', color: riskColorMap.mild },
-  { from: 19, to: 23, label: 'No risk', color: riskColorMap.no_risk },
+  { from: 6, to: 9, label: RISK_LABEL.very_high, color: riskColorMap.very_high },
+  { from: 10, to: 12, label: RISK_LABEL.high, color: riskColorMap.high },
+  { from: 13, to: 14, label: RISK_LABEL.moderate, color: riskColorMap.moderate },
+  { from: 15, to: 18, label: RISK_LABEL.mild, color: riskColorMap.mild },
+  { from: 19, to: 23, label: RISK_LABEL.no_risk, color: riskColorMap.no_risk },
 ];
 /** สีป้ายคะแนนรายข้อ: 1 แดง · 2 ส้ม · 3 เหลืองอำพัน · 4 เขียว (คะแนนต่ำ = เสี่ยง) */
 const ITEM_CHIP: Record<number, string> = {
   1: 'bg-red-100 text-red-700', 2: 'bg-orange-100 text-orange-700', 3: 'bg-amber-100 text-amber-700', 4: 'bg-emerald-100 text-emerald-700',
 };
-
-/* มาตรการมาตรฐานตามระดับ — กดเลือกแล้วเติมลงช่องมาตรการ (เก็บเป็นข้อความเหมือนเดิม แก้/พิมพ์เพิ่มเองได้) */
-const IV: Record<Risk, string[]> = {
-  very_high: ['พลิกตัวทุก 1-2 ชม.', 'ใช้ที่นอนลม/ที่นอนลดแรงกด', 'ดูแลผิวหนังให้สะอาดแห้ง', 'ประเมินโภชนาการและเสริมอาหาร', 'ปรึกษา Wound Care Nurse', 'ประเมินซ้ำทุกเวร'],
-  high: ['พลิกตัวทุก 2 ชม.', 'ใช้ที่นอนลดแรงกด', 'ทาครีมบำรุงผิวหนัง', 'ดูแลโภชนาการ', 'ประเมินซ้ำทุกเวร'],
-  moderate: ['พลิกตัวทุก 2-3 ชม.', 'ใช้หมอนรองจุดกดทับ', 'ดูแลผิวหนังให้ชุ่มชื้น', 'ส่งเสริมโภชนาการ', 'ประเมินซ้ำทุกวัน'],
-  mild: ['พลิกตัวทุก 3-4 ชม.', 'ดูแลผิวหนังทั่วไป', 'ประเมินซ้ำทุกวัน'],
-  no_risk: ['มาตรฐานการดูแลผิวหนังทั่วไป', 'ประเมินซ้ำทุกสัปดาห์หรือเมื่อสภาพเปลี่ยน'],
-};
-/** บรรทัดในช่องมาตรการ → ข้อความล้วน (ตัด • - * หน้าบรรทัด) */
-const ivLine = (l: string) => l.replace(/^\s*[•\-*]\s*/, '').trim();
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
 const SHIFT_TIME: Record<string, string> = { 'ดึก': '00–08', 'เช้า': '08–16', 'บ่าย': '16–24' };
@@ -180,6 +117,11 @@ const toFormValues = (r: BradenRecord | null, at: Dayjs) => ({
   ...Object.fromEntries(BRADEN_KEYS.map(k => [k, r ? r[k] : undefined])),
   interventions: r?.interventions ?? undefined,
   nurse_name: r?.nurse_name || defaultNurse(),
+  patient_type: r?.patient_type ?? undefined,
+  pi_found: r ? (r.pi_found ? 'yes' : 'no') : 'no',
+  pi_stage: r?.pi_stage ?? undefined,
+  pi_location: r?.pi_location ?? undefined,
+  risk_other: r?.risk_other ?? undefined,
 });
 const sameSlot = (r: BradenRecord, at: Dayjs) => {
   const d = dayjs(r.record_datetime);
@@ -188,10 +130,36 @@ const sameSlot = (r: BradenRecord, at: Dayjs) => {
 const latestInSlot = (rows: BradenRecord[], at: Dayjs) =>
   rows.filter(r => sameSlot(r, at)).sort((a, b) => dayjs(a.record_datetime).unix() - dayjs(b.record_datetime).unix()).pop();
 
+/** ปุ่มเลือกค่าเดียว (ใช้เป็นลูกของ Form.Item) · cols = วาง 2 คอลัมน์พร้อมคำอธิบาย */
+function ChoiceRow({ value, onChange, options, cols = false, ariaLabel, id }: {
+  value?: string; onChange?: (v: string) => void; options: { value: string; label: string; desc?: string }[];
+  cols?: boolean; ariaLabel: string; id?: string;
+}) {
+  return (
+    <div id={id} role="radiogroup" aria-label={ariaLabel} className={cols ? 'grid grid-cols-1 gap-1.5 @md:grid-cols-2' : 'flex flex-wrap gap-1.5'}>
+      {options.map(o => {
+        const on = value === o.value;
+        return (
+          <button key={o.value} type="button" role="radio" aria-checked={on} onClick={() => onChange?.(o.value)}
+            className={`flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-sm transition-colors ${on
+              ? 'border-pink-600 bg-pink-600 text-white shadow-sm'
+              : 'border-gray-200 bg-white hover:border-pink-300 hover:bg-pink-50'}`}>
+            <span className="min-w-0 flex-1 leading-tight">
+              <span className="block font-semibold">{o.label}</span>
+              {o.desc && <span className={`block text-xs ${on ? 'text-white/85' : 'text-gray-500'}`}>{o.desc}</span>}
+            </span>
+            {on && <PiCheckBold className="shrink-0" aria-hidden />}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** ปุ่มคำตอบขนาดใหญ่ (แทน radio เล็ก) วาง 2 คอลัมน์ให้ฟอร์มสั้นลง: คะแนนอยู่หน้า สีตามความเสี่ยงของคะแนนนั้น · ใช้เป็นลูกของ Form.Item */
 function ScoreOptions({ value, onChange, options, id }: { value?: number; onChange?: (v: number) => void; options: BradenOption[]; id?: string }) {
   return (
-    <div id={id} role="radiogroup" className="grid grid-cols-2 gap-1.5">
+    <div id={id} role="radiogroup" className="grid grid-cols-2 gap-1.5 @3xl:grid-cols-4">
       {options.map(o => {
         const on = value === o.value;
         return (
@@ -203,8 +171,8 @@ function ScoreOptions({ value, onChange, options, id }: { value?: number; onChan
               {o.value}
             </span>
             <span className="min-w-0 flex-1 leading-tight">
-              <span className="block text-sm font-semibold">{o.title}</span>
-              <span className={`block text-xs ${on ? 'text-white/85' : 'text-gray-500'}`}>{o.desc}</span>
+              <span className="block text-sm font-semibold">{o.desc}</span>
+              <span className={`block text-xs ${on ? 'text-white/85' : 'text-gray-500'}`}>{o.title}</span>
             </span>
             {on && <PiCheckBold className="shrink-0" aria-hidden />}
           </button>
@@ -233,12 +201,19 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
 
   /* คะแนน/ความครบ/มาตรการ คิดจากค่าที่กำลังกรอก (ไม่เก็บ state ซ้ำ)
      ข้อที่ยังไม่ตอบไม่นับ — เดิมนับเป็นค่าสูงสุด (= ไม่เสี่ยง) จึงบันทึกได้ 23 คะแนนทั้งที่ยังไม่ได้ประเมิน */
-  const watched = (Form.useWatch([], { form, preserve: true }) ?? {}) as Partial<Record<BradenKey, number>> & { record_datetime?: Dayjs; interventions?: string };
+  const watched = (Form.useWatch([], { form, preserve: true }) ?? {}) as Partial<Record<BradenKey, number>> & {
+    record_datetime?: Dayjs; interventions?: string; pi_found?: 'yes' | 'no'; pi_stage?: string;
+  };
   const answered = BRADEN_KEYS.filter(k => !!watched[k]).length;
   const complete = answered === BRADEN_KEYS.length;
   const liveScore = BRADEN_KEYS.reduce((sum, k) => sum + (Number(watched[k]) || 0), 0);
   const ivPicked = new Set((watched.interventions ?? '').split('\n').map(ivLine).filter(Boolean));
   const shiftNow = watched.record_datetime ? shiftOfTime(dayjs(watched.record_datetime)) : undefined;
+  const piFound = watched.pi_found === 'yes';
+  const liveAlert = bradenAlert(liveScore, piFound ? watched.pi_stage : null);
+  /** แผนการพยาบาลตามคะแนน/แผล + บรรทัดที่พิมพ์เอง */
+  const plan = carePlanItems(liveScore, piFound);
+  const [printing, setPrinting] = useState<BradenRecord | null>(null);
 
   const getHeaders = useCallback(() => {
     const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
@@ -314,7 +289,10 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
     if (add.length) form.setFieldValue('interventions', [...(cur ? [cur] : []), ...add].join('\n'));
   };
 
-  const onFinish = async (values: { record_datetime?: Dayjs; interventions?: string; nurse_name?: string } & Partial<Record<BradenKey, number>>) => {
+  const onFinish = async (values: {
+    record_datetime?: Dayjs; interventions?: string; nurse_name?: string;
+    patient_type?: string; pi_found?: 'yes' | 'no'; pi_stage?: string; pi_location?: string; risk_other?: string;
+  } & Partial<Record<BradenKey, number>>) => {
     // ฟอร์มบังคับตอบครบทุกข้อ (rules) — มาถึงตรงนี้ทุกข้อมีค่าแล้ว
     const totalScore = BRADEN_KEYS.reduce((sum, k) => sum + Number(values[k] ?? 0), 0);
     const riskLevel = getRiskLevel(totalScore);
@@ -334,6 +312,11 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
         risk_level: riskLevel,
         interventions: values.interventions || null,
         nurse_name: values.nurse_name || null,
+        patient_type: values.patient_type || null,
+        pi_found: values.pi_found === 'yes',
+        pi_stage: values.pi_found === 'yes' ? values.pi_stage || null : null,
+        pi_location: values.pi_found === 'yes' ? values.pi_location || null : null,
+        risk_other: values.risk_other || null,
       };
       if (editing) {
         // บันทึกที่ล็อกแล้ว (ผู้อื่นลงนาม/พ้น 24 ชม.) ต้องระบุเหตุผล — ยกเลิกแล้วไม่บันทึก
@@ -383,21 +366,43 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
   }));
 
   const columns: ColumnsType<BradenRecord> = [
-    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? <span className="whitespace-nowrap tabular-nums">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
-    { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 60, align: 'center', render: (v) => v ? <Tag color={shiftColor[v] || 'default'} className="m-0 text-xs">{v}</Tag> : '-' },
+    /* ลำดับแถวตามที่แสดง (ใหม่สุด = 1) นับต่อเนื่องข้ามหน้า */
+    { title: <span className="whitespace-nowrap">ลำดับ</span>, key: 'no', width: 52, align: 'center', render: (_v, r) => <span className="tabular-nums text-gray-500">{sortedRecords.indexOf(r) + 1}</span> },
+    /* เวรรวมไว้ใต้วันที่ — ตารางอยู่ฝั่งขวาที่แคบ ไม่ต้องเลื่อนแนวนอน */
     {
-      title: 'คะแนน', dataIndex: 'total_score', key: 'total_score', width: 70, align: 'center',
+      title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 104,
+      render: (v, r) => (
+        <div className="leading-tight">
+          <div className="whitespace-nowrap tabular-nums">{v ? thShort(v) : '-'}</div>
+          {r.shift && <Tag color={shiftColor[r.shift] || 'default'} className="m-0! mt-0.5! text-[11px]! leading-4!">เวร{r.shift}</Tag>}
+        </div>
+      ),
+    },
+    {
+      title: 'คะแนน', dataIndex: 'total_score', key: 'total_score', width: 60, align: 'center',
       render: (v) => <span className="font-bold text-lg">{v}</span>,
     },
     {
-      title: 'ระดับ', dataIndex: 'risk_level', key: 'risk_level', width: 130, align: 'center',
-      render: (v) => <Tag color={riskConfig[v]?.color} className="m-0 font-bold text-xs">{riskConfig[v]?.label?.split('(')[0]}</Tag>,
+      title: 'ระดับ / Alert', dataIndex: 'risk_level', key: 'risk_level',
+      render: (v, r) => {
+        const a = (r.alert_level ?? bradenAlert(r.total_score, r.pi_stage)) as AlertLevel;
+        return (
+          <span className="flex flex-wrap items-center gap-1">
+            <Tooltip title={`Alert ${ALERTS[a].name}: ${ALERTS[a].criteria} · ประเมินซ้ำ${ALERTS[a].reassess}`}>
+              <span className={`rounded px-1.5 text-xs font-bold leading-5 ${ALERT_CHIP[a]}`}>{ALERTS[a].name}</span>
+            </Tooltip>
+            <span className="text-xs text-gray-600">{RISK_LABEL[v as Risk] ?? v}</span>
+            {r.pi_found && <Tag color="magenta" className="m-0 text-[11px]">แผล {piStageLabel(r.pi_stage)}</Tag>}
+          </span>
+        );
+      },
     },
-    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 120, ellipsis: true },
+    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 90, ellipsis: { showTitle: true } },
     {
-      title: '', key: 'action', width: 80, align: 'center',
+      title: '', key: 'action', width: 96, align: 'center', fixed: 'right',
       render: (_, r) => (
         <span className="inline-flex">
+          <Tooltip title="พิมพ์ใบประเมิน"><Button type="text" size="small" icon={<PiPrinterBold />} aria-label="พิมพ์ใบประเมิน" onClick={() => setPrinting(r)} /></Tooltip>
           <Button type="text" size="small" icon={<PiPencilSimpleBold />} aria-label="แก้ไข" onClick={() => startEdit(r)} />
           <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(r.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
             <Button type="text" danger size="small" icon={<VscTrash />} aria-label="ลบ" />
@@ -409,14 +414,14 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
 
   const patientName = patient?.ptname || patient?.name || patient?.patient_name || '-';
   const admitDate = patient?.admitDateTimeIso || patient?.reg_datetime || patient?.regdate;
-  const formattedAdmitDate = admitDate ? dayjs(admitDate).format('DD/MM/YYYY HH:mm') : '-';
+  const formattedAdmitDate = admitDate ? thDate(admitDate, true) : '-';
   /** คะแนนทุกค่า 6–23 สำหรับแถบระดับ */
   const scale = Array.from({ length: MAX_SCORE - MIN_SCORE + 1 }, (_, i) => MIN_SCORE + i);
 
   return (
     <div className={embedded ? 'font-sans @container' : 'bg-slate-50 min-h-screen font-sans'}>
       {!embedded && <Navbar />}
-      <div className={embedded ? '' : 'p-4 max-w-7xl mx-auto'}>
+      <div className={embedded ? '' : 'p-3 sm:p-4'}>
         {/* Header (ในลิ้นชักใช้หัวของลิ้นชักแทน) */}
         <div hidden={embedded} className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4 min-w-0">
@@ -448,12 +453,12 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
           <FormSkeleton />
         ) : (
           <div className={embedded ? 'grid grid-cols-1 @3xl:grid-cols-5 gap-4' : 'grid grid-cols-1 lg:grid-cols-5 gap-4'}>
-            {/* Form - Left 2 cols */}
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}
+            {/* Form - ซ้าย 3/5 (ฟอร์ม Braden ยาว — กว้างพอวางคำถามและส่วนท้ายเป็น 2 คอลัมน์) */}
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
               title={<span ref={formTop} className={`font-bold text-sm ${editing ? 'text-blue-700' : 'text-violet-700'}`}>{editing ? 'แก้ไขการประเมิน Braden Scale' : 'ประเมิน Braden Scale'}</span>}>
               {editing && (
                 <Alert type="info" showIcon className="mb-2!"
-                  title={<span className="text-sm">กำลังแก้การประเมิน <b>{dayjs(editing.record_datetime).format('DD/MM/YYYY HH:mm')}</b> (เวร{editing.shift || shiftOfTime(dayjs(editing.record_datetime))}) · บันทึกจะทับรายการเดิม</span>}
+                  title={<span className="text-sm">กำลังแก้การประเมิน <b>{thDate(editing.record_datetime, true)}</b> (เวร{editing.shift || shiftOfTime(dayjs(editing.record_datetime))}) · บันทึกจะทับรายการเดิม</span>}
                   description={<span className="text-xs text-gray-600">ประเมินโดย {editing.nurse_name || '-'}</span>}
                   action={<Button size="small" onClick={startNew}>ลงครั้งใหม่</Button>} />
               )}
@@ -465,10 +470,16 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
                 <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่ประเมิน">
                   <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่ประเมิน"
                     right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
-                  <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}
+                  <div className="grid grid-cols-1 gap-x-3 gap-y-2 @xl:grid-cols-2">
+                  <Form.Item name="record_datetime" label="วันที่/เวลา" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}
                     extra={<span className="text-xs">เวรตั้งให้ตามเวลาที่เลือก · ประเมินได้หลายครั้งต่อวัน (ฟอร์มปรอทแสดงครั้งล่าสุดของแต่ละเวร)</span>}>
-                    <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ประเมิน" />
+                    <DatePicker showTime={{ format: 'HH:mm' }} format="DD/MM/BBBB HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ประเมิน" />
                   </Form.Item>
+                  <Form.Item name="patient_type" label={<span className="inline-flex items-center gap-1"><PiUserBold aria-hidden />ประเภทผู้ป่วย</span>}>
+                    <Select allowClear placeholder="เลือกประเภทผู้ป่วย (พิมพ์ลงใบประเมิน)" aria-label="ประเภทผู้ป่วย"
+                      options={PATIENT_TYPES.map(v => ({ value: v, label: patientTypeLabel(v) }))} />
+                  </Form.Item>
+                  </div>
                 </section>
 
                 {/* ── คำถาม 6 ข้อ ── */}
@@ -486,7 +497,10 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
                             <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${v ? 'bg-violet-600 text-white' : 'bg-violet-100 text-violet-700'}`}>
                               {v ? <PiCheckBold aria-hidden /> : i + 1}
                             </span>
-                            <span className="text-sm font-semibold leading-6">{item.label}</span>
+                            <span className="min-w-0 leading-tight">
+                              <span className="block text-sm font-semibold leading-6">{item.label} <span className="font-normal text-gray-500">({item.en})</span></span>
+                              <span className="block text-xs text-gray-500">{item.hint}</span>
+                            </span>
                             <span className={`ml-auto shrink-0 rounded-md px-1.5 text-sm font-bold tabular-nums leading-6 ${v ? ITEM_CHIP[v] : 'text-gray-400'}`}>
                               {v ?? '–'}
                             </span>
@@ -498,6 +512,27 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
                       );
                     })}
                   </div>
+                </section>
+
+                <div className="mb-3 grid grid-cols-1 items-start gap-3 @2xl:grid-cols-2 [&>section]:mb-0!">
+                {/* ── แผลกดทับ: พบแผลยกระดับ Alert ── */}
+                <section className="mb-3 rounded-xl border border-pink-200 bg-pink-50/50 p-3" aria-label="แผลกดทับ">
+                  <SectionHead className="border-pink-200 bg-pink-100 text-pink-800" icon={<PiBandaidsBold />} title="แผลกดทับ"
+                    right={piFound ? (watched.pi_stage ? `พบ · ${piStageLabel(watched.pi_stage)}` : 'พบ · เลือก Stage') : 'ไม่พบ'} />
+                  <Form.Item name="pi_found">
+                    <ChoiceRow options={[{ value: 'no', label: 'ไม่พบแผลกดทับ' }, { value: 'yes', label: 'พบแผลกดทับ' }]} ariaLabel="พบแผลกดทับหรือไม่" />
+                  </Form.Item>
+                  {piFound && (
+                    <div className="mt-2 space-y-2">
+                      <Form.Item name="pi_stage" label="Stage" rules={[{ required: true, message: 'เลือก Stage ของแผล' }]}>
+                        <ChoiceRow cols options={PI_STAGES.map(st => ({ value: st.value, label: st.label, desc: st.desc }))} ariaLabel="Stage ของแผลกดทับ" />
+                      </Form.Item>
+                      <Form.Item name="pi_location" label="ตำแหน่งแผล">
+                        <Input maxLength={200} placeholder="เช่น ก้นกบ ส้นเท้าขวา" />
+                      </Form.Item>
+                      <div className="text-xs text-pink-800">รายละเอียดแผล (ขนาด ลักษณะ การทำแผล) บันทึกต่อในบันทึกการดูแลแผล</div>
+                    </div>
+                  )}
                 </section>
 
                 {/* ── ผลการประเมิน (สีตามระดับ) ── */}
@@ -525,30 +560,66 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
                       {!complete && <div className="text-xs text-gray-500">ตอบให้ครบทั้ง 6 ข้อก่อน จึงจะคิดคะแนน</div>}
                     </div>
                   </div>
+                  {complete && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-white/80 px-3 py-2 text-sm">
+                      <span className={`rounded-md px-2 py-0.5 font-bold ${ALERT_CHIP[liveAlert]}`}>Alert {ALERTS[liveAlert].name}</span>
+                      <span className="text-gray-700">{ALERTS[liveAlert].meaning}</span>
+                      <span className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-gray-700"><PiClockBold aria-hidden />ประเมินซ้ำ {ALERTS[liveAlert].reassess}</span>
+                      {piFound && liveAlert !== bradenAlert(liveScore, null) && (
+                        <div className="w-full text-xs text-pink-700">ยกระดับจากคะแนน ({RISK_LABEL[liveRisk]}) เพราะพบแผล {piStageLabel(watched.pi_stage)}</div>
+                      )}
+                    </div>
+                  )}
+                </section>
+                </div>
+
+                {/* ── ปัจจัยเสี่ยงที่พบ: ด้านที่ได้ต่ำกว่าคะแนนเต็ม (ระบบติ๊กให้) + อื่นๆ ── */}
+                <section className="mb-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3" aria-label="ปัจจัยเสี่ยงที่พบ">
+                  <SectionHead className="border-amber-200 bg-amber-100 text-amber-800" icon={<PiWarningBold />} title="ปัจจัยเสี่ยงที่พบ"
+                    right={answered ? `${RISK_FACTORS.filter(f => isRiskFactor(f.key, watched[f.key])).length} ข้อ` : undefined} />
+                  <ul className="m-0 mb-2 grid list-none grid-cols-1 gap-1 p-0 @md:grid-cols-2 @2xl:grid-cols-3">
+                    {RISK_FACTORS.map(f => {
+                      const on = isRiskFactor(f.key, watched[f.key]);
+                      return (
+                        <li key={f.key} className={`flex items-start gap-1.5 rounded-md px-2 py-1 text-xs ${on ? 'bg-amber-100 font-semibold text-amber-900' : 'text-gray-400'}`}>
+                          <span className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border ${on ? 'border-amber-600 bg-amber-600 text-white' : 'border-gray-300 bg-white'}`} aria-hidden>
+                            {on && <PiCheckBold className="text-[9px]" />}
+                          </span>
+                          {f.label}
+                          <span className="sr-only">{on ? '(พบ)' : '(ไม่พบ)'}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <Form.Item name="risk_other" label="อื่นๆ (จากการประเมินทางการพยาบาล)">
+                    <Input maxLength={500} placeholder="เช่น ใส่อุปกรณ์ทางการแพทย์ บวมน้ำ" />
+                  </Form.Item>
                 </section>
 
-                {/* ── มาตรการ: กดเลือกตามระดับ + พิมพ์เพิ่มเอง ── */}
-                <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="มาตรการที่ดำเนินการ">
-                  <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiShieldCheckBold />} title="มาตรการที่ดำเนินการ"
-                    right={ivPicked.size ? `${ivPicked.size} รายการ` : undefined} />
+                {/* ── แผนการพยาบาล: กดเลือกข้อที่ปฏิบัติ + พิมพ์เพิ่มเอง ── */}
+                <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="แผนการพยาบาล">
+                  <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiShieldCheckBold />} title="แผนการพยาบาลเฝ้าระวังและป้องกัน"
+                    right={ivPicked.size ? `ปฏิบัติ ${ivPicked.size} ข้อ` : undefined} />
                   {complete ? (
                     <div className="mb-2.5">
-                      <div className="mb-1.5 flex items-center gap-2 text-xs font-semibold text-teal-800">
-                        มาตรการ {liveRiskCfg.label}
-                        <button type="button" onClick={() => pickAllIv(IV[liveRisk])}
+                      <div className="mb-1.5 flex items-center gap-2 text-xs text-teal-800">
+                        กดข้อที่ปฏิบัติ{liveScore <= 12 ? ' · คะแนน ≤12 เพิ่มข้อที่นอนลดแรงกด' : ''}{piFound ? ' · พบแผล เพิ่มการดูแลแผล' : ''}
+                        <button type="button" onClick={() => pickAllIv(plan)}
                           className="ml-auto cursor-pointer rounded px-1.5 py-0.5 text-xs font-semibold text-teal-700 hover:bg-teal-100">
                           เลือกทั้งหมด
                         </button>
                       </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {IV[liveRisk].map(item => {
+                      <div className="grid grid-cols-1 gap-1 @2xl:grid-cols-2">
+                        {plan.map(item => {
                           const on = ivPicked.has(item);
                           return (
                             <button key={item} type="button" aria-pressed={on} onClick={() => toggleIv(item)}
-                              className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border px-3 py-1 text-left text-xs font-medium transition-colors ${on
+                              className={`flex min-h-9 cursor-pointer items-start gap-2 rounded-lg border px-2.5 py-1.5 text-left text-xs transition-colors ${on
                                 ? 'border-teal-600 bg-teal-600 text-white shadow-sm'
-                                : 'border-teal-200 bg-white text-teal-800 hover:bg-teal-50'}`}>
-                              {on ? <PiCheckBold aria-hidden /> : <PiPlusBold aria-hidden />}
+                                : 'border-teal-200 bg-white text-gray-700 hover:bg-teal-50'}`}>
+                              <span className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? 'border-white bg-white/25' : 'border-teal-300'}`} aria-hidden>
+                                {on ? <PiCheckBold /> : <PiPlusBold className="text-teal-400" />}
+                              </span>
                               {item}
                             </button>
                           );
@@ -556,10 +627,10 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
                       </div>
                     </div>
                   ) : (
-                    <div className="mb-2 text-xs text-gray-500">ตอบครบ 6 ข้อแล้ว จะมีมาตรการตามระดับความเสี่ยงให้กดเลือก</div>
+                    <div className="mb-2 text-xs text-gray-500">ตอบครบ 6 ข้อแล้ว จะมีแผนการพยาบาลให้กดเลือก</div>
                   )}
-                  <Form.Item name="interventions" label="บันทึกมาตรการ (แก้ไข/พิมพ์เพิ่มได้)">
-                    <TextArea autoSize={{ minRows: 3, maxRows: 10 }} placeholder="กดเลือกจากรายการด้านบน หรือพิมพ์มาตรการที่ทำจริง..." />
+                  <Form.Item name="interventions" label="บันทึกแผนการพยาบาล (แก้ไข/พิมพ์เพิ่มได้)">
+                    <TextArea autoSize={{ minRows: 3, maxRows: 10 }} placeholder="กดเลือกจากรายการด้านบน หรือพิมพ์สิ่งที่ทำจริง..." />
                   </Form.Item>
                 </section>
 
@@ -569,7 +640,7 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
 
                 {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
                 <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
-                  <div className="text-xs text-center mb-1.5 font-semibold text-gray-600">{complete ? `${liveScore} คะแนน · ${liveRiskCfg.label}` : `ตอบแล้ว ${answered}/6 ข้อ — คะแนนจะขึ้นเมื่อตอบครบทุกข้อ`}</div>
+                  <div className="text-xs text-center mb-1.5 font-semibold text-gray-600">{complete ? `${liveScore} คะแนน · ${liveRiskCfg.label} · Alert ${ALERTS[liveAlert].name}` : `ตอบแล้ว ${answered}/6 ข้อ — คะแนนจะขึ้นเมื่อตอบครบทุกข้อ`}</div>
                   <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving} className="w-full shadow-md" size="large">
                     {editing ? 'บันทึกการแก้ไข' : 'บันทึกการประเมิน'}
                   </Button>
@@ -578,7 +649,7 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
             </Card>
 
             {/* ขวา: แนวโน้ม (กราฟเส้นคะแนนรวม + กราฟรายข้อ) และประวัติ (ตาราง แก้/ลบ/ดูลงนาม) */}
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 self-start ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2 lg:sticky lg:top-20'}`}
               title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiChartLineUpBold aria-hidden /> แนวโน้ม Braden Scale <span className="font-normal text-gray-500">({records.length} ครั้ง)</span></span>}>
               <ScoreTrendCharts points={trendPoints} zones={BRADEN_ZONES} min={MIN_SCORE} max={MAX_SCORE} totalTitle="คะแนนรวม" note="คะแนนต่ำ = เสี่ยงสูง"
                 items={BRADEN_KEYS.map(k => ({ key: k, label: bradenItems[k].short, min: 1, max: bradenItems[k].options.length }))}
@@ -586,7 +657,7 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
 
               <div className="mb-2 mt-4 flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการประเมิน</div>
               <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
-                pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 560 }} locale={{ emptyText: 'ยังไม่มีการประเมิน' }}
+                pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 500 }} locale={{ emptyText: 'ยังไม่มีการประเมิน' }}
                 rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
                 /* กดเครื่องหมาย + หน้าแถว: คะแนนรายข้อ · มาตรการ · ผู้ลงนาม */
                 expandable={{
@@ -601,7 +672,10 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
                         ))}
                       </div>
                       <div className="min-w-0 whitespace-pre-line text-gray-700">
-                        <span className="font-bold text-teal-800">มาตรการ: </span>{r.interventions || '-'}
+                        {r.pi_found && <div className="mb-1"><span className="font-bold text-pink-700">แผลกดทับ: </span>{piStageLabel(r.pi_stage)}{r.pi_location ? ` · ${r.pi_location}` : ''}</div>}
+                        {r.patient_type && <div className="mb-1"><span className="font-bold text-gray-700">ประเภทผู้ป่วย: </span>{patientTypeLabel(r.patient_type)}</div>}
+                        {r.risk_other && <div className="mb-1"><span className="font-bold text-amber-800">ปัจจัยเสี่ยงอื่น: </span>{r.risk_other}</div>}
+                        <span className="font-bold text-teal-800">แผนการพยาบาล: </span>{r.interventions || '-'}
                       </div>
                       <SignatureLine rec={r} table="assessments" id={r.id} label="ประเมินโดย" />
                     </div>
@@ -612,6 +686,13 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
           </div>
         )}
       </div>
+      {printing && (
+        <BradenPrintModal open onClose={() => setPrinting(null)} rec={printing}
+          printedBy={defaultNurse() || '-'}
+          an={an} patient={patient as unknown as PatientRow | null}
+          followUps={[...records].filter(x => dayjs(x.record_datetime).isAfter(dayjs(printing.record_datetime)))
+            .sort((a, b) => dayjs(a.record_datetime).unix() - dayjs(b.record_datetime).unix())} />
+      )}
     </div>
   );
 }

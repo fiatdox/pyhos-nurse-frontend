@@ -238,7 +238,7 @@ export default function CaseWorkspace({ open, caseId, onClose, onChanged }: {
     const NAV: NavKey[] = ['overview', ...STEP_CODES];
 
     return (
-        <Drawer
+        <Drawer focusable={{ trap: false }}
             title={title}
             extra={extra}
             placement="right"
@@ -246,7 +246,7 @@ export default function CaseWorkspace({ open, caseId, onClose, onChanged }: {
             open={open}
             onClose={onClose}
             destroyOnHidden
-            className="[&_.ant-drawer-header]:bg-[#7c2d12] [&_.ant-drawer-header]:py-2.5! [&_.ant-drawer-close]:text-white"
+            className="[&_.ant-drawer-header]:bg-[#7c2d12]! [&_.ant-drawer-header]:py-2.5! [&_.ant-drawer-close]:text-white! [&_.ant-drawer-close:hover]:bg-white/15!"
             styles={{ body: { padding: 0, display: 'flex', overflow: 'hidden' } }}
         >
             {!d ? (

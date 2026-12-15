@@ -6,7 +6,7 @@ import React from 'react';
  * className = สีพื้น/ขอบ/ตัวอักษรของหัว เช่น 'border-sky-200 bg-sky-100 text-sky-800'
  */
 export default function SectionHead({ className, icon, title, right }: {
-  className: string; icon: React.ReactNode; title: string; right?: React.ReactNode;
+  className: string; icon: React.ReactNode; title: React.ReactNode; right?: React.ReactNode;
 }) {
   return (
     <div className={`-mx-3 -mt-3 mb-3 flex items-center gap-2 rounded-t-xl border-b px-3 py-2 ${className}`}>

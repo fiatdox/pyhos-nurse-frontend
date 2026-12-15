@@ -14,6 +14,7 @@ import {
   Flex,
   Input,
   InputNumber,
+  Select,
   Modal,
   Popconfirm,
   Progress,
@@ -48,6 +49,8 @@ import {
   PiProhibitBold,
   PiTableBold,
   PiClockCounterClockwiseBold,
+  PiHouseBold,
+  PiBuildingsBold,
 } from 'react-icons/pi';
 import { VscSave } from 'react-icons/vsc';
 
@@ -579,6 +582,8 @@ function FocusInner({ an }: { an: string }) {
   /* เลือกได้หลายหัวข้อ เปิดพร้อมกันในครั้งเดียว (ผู้ป่วยหนึ่งรายมักมีหลายปัญหา) */
   const [pickTemplates, setPickTemplates] = useState<number[]>([]);
   const [pickQ, setPickQ] = useState('');
+  /** กรองแม่แบบตามหอเจ้าของ (ว่าง = ทุกหอ) */
+  const [pickWard, setPickWard] = useState<string | undefined>();
   // เวลาที่เหตุการณ์เกิดจริง ไม่ใช่เวลาที่นั่งพิมพ์ — ตั้งต้นเป็นตอนนี้ แต่ย้อนหลังได้
   const [pickAt, setPickAt] = useState<Dayjs>(dayjs());
   const [pickLateReason, setPickLateReason] = useState('');
@@ -670,6 +675,7 @@ function FocusInner({ an }: { an: string }) {
     setPickLateReason('');
     setPickTemplates([]);
     setPickQ('');
+    setPickWard(undefined);
     setPickOpen(true);
   };
 
@@ -951,7 +957,14 @@ function FocusInner({ an }: { an: string }) {
   const publishedTemplates = templates.filter(t => t.status === 'published');
   /* รายการหัวข้อในหน้าต่างเปิดใบใหม่: ค้นได้ · หอของผู้ป่วยขึ้นก่อน · บอกว่าหัวข้อไหนมีใบร่างค้างอยู่ */
   const pickKey = pickQ.trim().toLowerCase();
-  const pickList = publishedTemplates.filter(t => !pickKey || `${t.title} ${t.code} ${t.objective ?? ''}`.toLowerCase().includes(pickKey));
+  /* หอที่มีแม่แบบ (ไว้เลือกกรอง) — หอของผู้ป่วยขึ้นก่อน ที่เหลือเรียงตามชื่อ */
+  const pickWardOptions = [...new Map(publishedTemplates.map(t => [String(t.owner_ward_code), t.owner_ward_name || `หอ ${t.owner_ward_code}`])).entries()]
+    .map(([value, label]) => ({ value, label, own: value === String(patient?.ward ?? '') }))
+    .sort((a, b) => Number(b.own) - Number(a.own) || a.label.localeCompare(b.label, 'th'))
+    .map(o => ({ value: o.value, label: o.own ? `${o.label} (หอนี้)` : o.label }));
+  const pickList = publishedTemplates.filter(t =>
+    (!pickWard || String(t.owner_ward_code) === pickWard)
+    && (!pickKey || `${t.title} ${t.code} ${t.objective ?? ''}`.toLowerCase().includes(pickKey)));
   const isOwnWard = (t: TemplateSummary) => String(t.owner_ward_code) === String(patient?.ward ?? '');
   const pickGroups = [
     { key: 'own', title: `แม่แบบของ${patient?.ward_name || 'หอนี้'}`, items: pickList.filter(isOwnWard) },
@@ -1289,7 +1302,7 @@ function FocusInner({ an }: { an: string }) {
 
       {/* ---------- เลือกแม่แบบ ---------- */}
       {/* หน้าต่างด้านข้าง สูงเต็มจอ — รายการหัวข้อยาวได้โดยไม่ต้องเลื่อนในกล่องเล็ก และยังเห็นรายการใบเดิมด้านซ้าย */}
-      <Drawer
+      <Drawer focusable={{ trap: false }}
         open={pickOpen}
         title="เปิดใบบันทึกใหม่"
         placement="right"
@@ -1367,16 +1380,25 @@ function FocusInner({ an }: { an: string }) {
           ) : (
             <Flex vertical gap={8}>
               <Flex gap={8} align="center" wrap>
-                <Input.Search allowClear placeholder="ค้นหา Focus / รหัส / วัตถุประสงค์" value={pickQ} onChange={e => setPickQ(e.target.value)} style={{ flex: 1, minWidth: 240 }} />
+                <Select allowClear showSearch optionFilterProp="label" placeholder="ทุกหอผู้ป่วย" aria-label="กรองแม่แบบตามหอผู้ป่วย"
+                  value={pickWard} onChange={(v?: string) => setPickWard(v)} options={pickWardOptions} style={{ width: 220 }} />
+                <Input.Search allowClear placeholder="ค้นหา Focus / รหัส / วัตถุประสงค์" value={pickQ} onChange={e => setPickQ(e.target.value)} style={{ flex: 1, minWidth: 200 }} />
                 {pickTemplates.length > 0 && <Button size="small" type="link" onClick={() => setPickTemplates([])}>ล้าง</Button>}
               </Flex>
               <div>
                 {pickGroups.length === 0 ? (
                   <Empty description="ไม่พบหัวข้อตามคำค้น" style={{ padding: '16px 0' }} />
                 ) : pickGroups.map(g => (
-                  <div key={g.key} style={{ marginBottom: 10 }}>
-                    <Text type="secondary" style={{ fontSize: 12, fontWeight: 600 }}>{g.title} ({g.items.length})</Text>
-                    <Flex vertical gap={6} style={{ marginTop: 6 }}>
+                  <div key={g.key} style={{ marginBottom: 14 }}>
+                    {/* หัวกลุ่มเด่น: แยกให้เห็นทันทีว่าแม่แบบมาจากหอตัวเองหรือหออื่น */}
+                    <div className={`flex items-center gap-2 rounded-lg border-l-4 px-3 py-1.5 text-sm font-bold ${g.key === 'own'
+                      ? 'border-teal-600 bg-teal-50 text-teal-900'
+                      : 'border-amber-500 bg-amber-50 text-amber-900'}`}>
+                      {g.key === 'own' ? <PiHouseBold aria-hidden /> : <PiBuildingsBold aria-hidden />}
+                      <span>{g.title}</span>
+                      <span className={`ml-auto rounded-full px-2 text-xs tabular-nums ${g.key === 'own' ? 'bg-teal-600 text-white' : 'bg-amber-500 text-white'}`}>{g.items.length}</span>
+                    </div>
+                    <Flex vertical gap={6} style={{ marginTop: 8 }}>
                       {g.items.map(t => {
                         const on = pickTemplates.includes(t.id);
                         const drafts = openDraftOf(t.id);
@@ -1401,10 +1423,17 @@ function FocusInner({ an }: { an: string }) {
                                 )}
                                 {blocked && <Tag color="red" style={{ margin: 0, fontSize: 11 }}>{blocked}</Tag>}
                               </Flex>
-                              <Text type="secondary" style={{ fontSize: 12 }}>
-                                {t.code} · รุ่นที่ {t.version} · {t.section_count ?? '-'} ระยะ
-                                {!isOwnWard(t) && <> · {t.owner_ward_name ?? t.owner_ward_code}</>}
-                              </Text>
+                              <Flex gap={6} wrap align="center">
+                                {/* แม่แบบหออื่น: ชื่อหอเจ้าของเป็นป้ายสีเด่น ไม่ต้องอ่านบรรทัดเล็กหา */}
+                                {!isOwnWard(t) && (
+                                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 text-xs font-bold text-amber-900">
+                                    <PiBuildingsBold aria-hidden />จาก {t.owner_ward_name ?? t.owner_ward_code}
+                                  </span>
+                                )}
+                                <Text type="secondary" style={{ fontSize: 12 }}>
+                                  {t.code} · รุ่นที่ {t.version} · {t.section_count ?? '-'} ระยะ
+                                </Text>
+                              </Flex>
                               {t.objective && <Text type="secondary" style={{ fontSize: 12 }}>วัตถุประสงค์: {t.objective}</Text>}
                             </Flex>
                           </label>

@@ -32,6 +32,7 @@ import dayjs from 'dayjs';
 import { getUserProfile } from '../../../lib/auth';
 import { VscSave } from 'react-icons/vsc';
 import {
+  PiCheckBold,
   PiClipboardTextBold,
   PiHeartbeatBold,
   PiUserBold,
@@ -600,6 +601,121 @@ export const sectionDomId = (key: string) => `admit-sec-${key}`;
  */
 function Seg(props: SegmentedProps<string>) {
   return <Segmented {...props} value={props.value ?? (null as unknown as string)} />;
+}
+
+/** กล่องย่อยในหมวดแรกรับผู้คลอด — หัวเลขลำดับ ไอคอน และชื่อบรรทัดเดียว */
+function MatPanel({ n, icon, title, hint, children }: { n: number; icon: React.ReactNode; title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-lg border border-rose-200 bg-rose-50/40 px-3 pb-3 pt-2.5" aria-label={title}>
+      <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-b border-rose-200 pb-2">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-600 text-xs font-bold text-white" aria-hidden>{n}</span>
+        <span className="flex items-center gap-1.5 text-sm font-bold text-rose-700"><span className="text-base" aria-hidden>{icon}</span>{title}</span>
+        {hint && <span className="text-xs text-gray-500">{hint}</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** ป้ายช่องที่เกณฑ์บังคับระบุ พร้อมปุ่มลัด "ไม่มี" */
+function NoneLabel({ text, onNone }: { text: string; onNone: () => void }) {
+  return (
+    <Space size={6}>
+      {text}
+      <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 11 }} onClick={onNone}>ไม่มี</Button>
+    </Space>
+  );
+}
+
+const PREVIOUS_DELIVERY_OPTIONS = [
+  { value: 'ไม่เคยคลอด', label: 'ไม่เคยคลอด' },
+  { value: 'คลอดปกติ', label: 'คลอดปกติ (Normal labour)' },
+  { value: 'ใช้คีม/เครื่องดูดสุญญากาศ', label: 'ใช้คีม / เครื่องดูดสุญญากาศ' },
+  { value: 'ผ่าตัดคลอด', label: 'ผ่าตัดคลอด (C/S)' },
+  { value: 'แท้ง', label: 'แท้ง' },
+  { value: 'ทารกเสียชีวิตในครรภ์', label: 'ทารกเสียชีวิตในครรภ์' },
+];
+const MATERNAL_RISK_OPTIONS = [
+  { value: 'อายุน้อยกว่า 17 ปี', label: 'อายุน้อยกว่า 17 ปี' },
+  { value: 'อายุตั้งแต่ 35 ปี', label: 'อายุตั้งแต่ 35 ปี' },
+  { value: 'ครรภ์แรก', label: 'ครรภ์แรก (Primigravida)' },
+  { value: 'ครรภ์หลังตั้งแต่ 5', label: 'ครรภ์หลังตั้งแต่ 5 (Grand multipara)' },
+  { value: 'ครรภ์แฝด', label: 'ครรภ์แฝด' },
+  { value: 'เคยผ่าตัดคลอด', label: 'เคยผ่าตัดคลอด (Previous C/S)' },
+  { value: 'ความดันโลหิตสูง/ครรภ์เป็นพิษ', label: 'ความดันโลหิตสูง / ครรภ์เป็นพิษ' },
+  { value: 'เบาหวานขณะตั้งครรภ์', label: 'เบาหวานขณะตั้งครรภ์ (GDM)' },
+  { value: 'ภาวะซีด', label: 'ภาวะซีด (Anemia)' },
+  { value: 'รกเกาะต่ำ', label: 'รกเกาะต่ำ (Placenta previa)' },
+  { value: 'ทารกท่าผิดปกติ', label: 'ทารกท่าผิดปกติ' },
+  { value: 'น้ำเดินก่อนเจ็บครรภ์', label: 'น้ำเดินก่อนเจ็บครรภ์ (PROM)' },
+  { value: 'เจ็บครรภ์ก่อนกำหนด', label: 'เจ็บครรภ์ก่อนกำหนด (Preterm)' },
+  { value: 'ครรภ์เกินกำหนด', label: 'ครรภ์เกินกำหนด (Post-term)' },
+  { value: 'ติดเชื้อ HIV/ซิฟิลิส/ไวรัสตับอักเสบบี', label: 'ติดเชื้อ HIV / ซิฟิลิส / ไวรัสตับอักเสบบี' },
+];
+
+/** ภาวะแทรกซ้อนระยะรอคลอด — "ไม่มี" เลือกคู่กับข้ออื่นไม่ได้ */
+const LABOUR_COMPLICATION_OPTIONS = [
+  { value: 'ไม่มี', label: 'ไม่มี' },
+  { value: 'เจ็บครรภ์คลอดก่อนกำหนด', label: 'เจ็บครรภ์คลอดก่อนกำหนด (Preterm labour)' },
+  { value: 'ถุงน้ำคร่ำแตกก่อนเจ็บครรภ์', label: 'ถุงน้ำคร่ำแตกก่อนเจ็บครรภ์ (PROM)' },
+  { value: 'น้ำคร่ำมีขี้เทา', label: 'น้ำคร่ำมีขี้เทา (Meconium)' },
+  { value: 'เสียงหัวใจทารกผิดปกติ', label: 'เสียงหัวใจทารกผิดปกติ (Fetal distress)' },
+  { value: 'การคลอดไม่ก้าวหน้า', label: 'การคลอดไม่ก้าวหน้า (Prolonged labour)' },
+  { value: 'ผิดสัดส่วนศีรษะกับเชิงกราน', label: 'ผิดสัดส่วนศีรษะกับเชิงกราน (CPD)' },
+  { value: 'ความดันโลหิตสูง/ครรภ์เป็นพิษ', label: 'ความดันโลหิตสูง / ครรภ์เป็นพิษ' },
+  { value: 'ชัก', label: 'ชัก (Eclampsia)' },
+  { value: 'เลือดออกทางช่องคลอด', label: 'เลือดออกทางช่องคลอด / รกลอกตัวก่อนกำหนด' },
+  { value: 'สายสะดือย้อย', label: 'สายสะดือย้อย (Prolapsed cord)' },
+  { value: 'มดลูกแตก/เสี่ยงมดลูกแตก', label: 'มดลูกแตก / เสี่ยงมดลูกแตก' },
+  { value: 'ติดเชื้อ/มีไข้ระหว่างคลอด', label: 'ติดเชื้อ / มีไข้ระหว่างคลอด (Chorioamnionitis)' },
+];
+
+/**
+ * เลือกได้หลายข้อแบบชิป (แทน Select แบบ tags) — กดชิปเพื่อเลือก/เอาออก
+ * ค่าที่พิมพ์เพิ่มเองยังเก็บในอาร์เรย์เดียวกันเหมือนเดิม และแสดงเป็นชิปท้ายรายการ
+ */
+function ChipMulti({ value, onChange, options, tone = 'rose', exclusive }: {
+  value?: string[] | null; onChange?: (v: string[]) => void; options: { value: string; label: string }[]; tone?: 'rose' | 'orange';
+  /** ตัวเลือกที่เลือกได้ลำพัง เช่น "ไม่มี" — เลือกแล้วล้างข้ออื่น เลือกข้ออื่นแล้วเอาตัวนี้ออก */
+  exclusive?: string;
+}) {
+  const [draft, setDraft] = useState('');
+  const list = Array.isArray(value) ? value : [];
+  const custom = list.filter(v => !options.some(o => o.value === v));
+  const on = tone === 'orange' ? 'border-orange-500 bg-orange-500 text-white' : 'border-rose-600 bg-rose-600 text-white';
+  const toggle = (v: string) => {
+    if (list.includes(v)) return onChange?.(list.filter(x => x !== v));
+    if (exclusive && v === exclusive) return onChange?.([v]);
+    onChange?.([...list.filter(x => x !== exclusive), v]);
+  };
+  const add = () => {
+    const t = draft.trim();
+    if (t && !list.includes(t)) onChange?.([...list.filter(x => x !== exclusive), t]);
+    setDraft('');
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {[...options, ...custom.map(c => ({ value: c, label: c }))].map(o => {
+        const sel = list.includes(o.value);
+        return (
+          <button key={o.value} type="button" aria-pressed={sel} onClick={() => toggle(o.value)}
+            className={`inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-full border px-3 text-xs transition-colors ${sel ? `${on} font-semibold` : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'}`}>
+            {sel && <PiCheckBold aria-hidden />}{o.label}
+          </button>
+        );
+      })}
+      <Input size="small" value={draft} onChange={e => setDraft(e.target.value)} onPressEnter={e => { e.preventDefault(); add(); }} onBlur={add}
+        placeholder="+ พิมพ์เพิ่ม" className="w-36! rounded-full!" aria-label="เพิ่มรายการเอง" />
+    </div>
+  );
+}
+
+/** ChipMulti สำหรับช่องที่เก็บเป็นข้อความ — ต่อรายการด้วย ", " (ข้อความเดิมที่พิมพ์ไว้แสดงเป็นชิปได้) */
+function ChipText({ value, onChange, ...rest }: Omit<React.ComponentProps<typeof ChipMulti>, 'value' | 'onChange'> & {
+  value?: string | null; onChange?: (v: string) => void;
+}) {
+  const list = (value ?? '').split(/\s*,\s*/).map(x => x.trim()).filter(Boolean);
+  return <ChipMulti {...rest} value={list} onChange={v => onChange?.(v.join(', '))} />;
 }
 
 /** การ์ดหัวข้อของแต่ละส่วนในแบบบันทึก */
@@ -1840,337 +1956,181 @@ export function AdmitRecordForm({
                   เพื่อบันทึกประวัติทางสูติกรรมและการประเมินระยะรอคลอด
                 </Text>
               ) : (
-                <>
-                  <Divider style={{ margin: '0 0 12px' }} titlePlacement="start" plain>
-                    <Text strong style={{ fontSize: 12, color: '#e11d48' }}>
-                      <PiGenderFemaleBold style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                      ประวัติทางสูติกรรม — G ตั้งครรภ์ / P คลอด / A แท้ง / L บุตรมีชีวิต
-                    </Text>
-                  </Divider>
+                <div className="flex flex-col gap-3">
+                  {/* ── 1. ประวัติทางสูติกรรม ── */}
+                  <MatPanel n={1} icon={<PiGenderFemaleBold />} title="ประวัติทางสูติกรรม" hint="G ตั้งครรภ์ · P คลอด · A แท้ง · L บุตรมีชีวิต">
+                    <div className="grid grid-cols-1 gap-x-3 lg:grid-cols-12">
+                      <div className="lg:col-span-4">
+                        <div className="mb-2 text-sm">G P A L</div>
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {([['gravida', 'G'], ['parity', 'P'], ['abortion', 'A'], ['living_children', 'L']] as const).map(([name, l]) => (
+                            <Form.Item key={name} name={name} className="mb-3!">
+                              <InputNumber min={0} max={20} prefix={<span className="font-bold text-rose-600">{l}</span>} className="w-full!" aria-label={l} />
+                            </Form.Item>
+                          ))}
+                        </div>
+                      </div>
+                      <Form.Item label="LMP (ประจำเดือนครั้งสุดท้าย)" name="lmp" className="lg:col-span-3">
+                        <DatePicker format="DD/MM/YYYY" className="w-full" placeholder="เลือกวันที่" onChange={calculateGA} />
+                      </Form.Item>
+                      <Form.Item label="EDC (กำหนดคลอด)" name="edc" className="lg:col-span-3">
+                        <DatePicker format="DD/MM/YYYY" className="w-full" placeholder="เลือกวันที่" />
+                      </Form.Item>
+                      <div className="lg:col-span-2">
+                        <div className="mb-2 text-sm">GA</div>
+                        <Space.Compact className="w-full">
+                          <Form.Item name="ga_weeks" noStyle>
+                            <InputNumber min={0} max={45} className="w-full!" suffix="wk" aria-label="GA สัปดาห์" />
+                          </Form.Item>
+                          <Form.Item name="ga_days" noStyle>
+                            <InputNumber min={0} max={6} className="w-full!" suffix="d" aria-label="GA วัน" />
+                          </Form.Item>
+                        </Space.Compact>
+                      </div>
+                    </div>
 
-                  <Row gutter={12}>
-                    <Col xs={6} sm={4} xl={2}>
-                      <Form.Item label="G" name="gravida">
-                        <InputNumber min={0} max={20} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={6} sm={4} xl={2}>
-                      <Form.Item label="P" name="parity">
-                        <InputNumber min={0} max={20} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={6} sm={4} xl={2}>
-                      <Form.Item label="A" name="abortion">
-                        <InputNumber min={0} max={20} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={6} sm={4} xl={2}>
-                      <Form.Item label="L" name="living_children">
-                        <InputNumber min={0} max={20} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} sm={12} xl={5}>
-                      <Form.Item label="LMP (ประจำเดือนครั้งสุดท้าย)" name="lmp">
-                        <DatePicker
-                          format="DD/MM/YYYY"
-                          style={{ width: '100%' }}
-                          onChange={calculateGA}
-                        />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} sm={12} xl={5}>
-                      <Form.Item label="EDC (กำหนดคลอด)" name="edc">
-                        <DatePicker format="DD/MM/YYYY" style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={12} sm={6} xl={3}>
-                      <Form.Item label="GA (สัปดาห์)" name="ga_weeks">
-                        <InputNumber min={0} max={45} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={12} sm={6} xl={3}>
-                      <Form.Item label="GA (วัน)" name="ga_days">
-                        <InputNumber min={0} max={6} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-
-                  <Row gutter={12}>
-                    <Col xs={24} sm={14} xl={8}>
-                      <Form.Item label="ฝากครรภ์ที่ (ANC)" name="anc_place">
+                    <div className="grid grid-cols-1 gap-x-3 lg:grid-cols-12">
+                      <Form.Item label="ฝากครรภ์ที่ (ANC)" name="anc_place" className="lg:col-span-8">
                         <Input placeholder="ระบุสถานพยาบาล หรือ 'ไม่ได้ฝากครรภ์'" />
                       </Form.Item>
-                    </Col>
-                    <Col xs={24} sm={10} xl={4}>
-                      <Form.Item label="จำนวนครั้งที่ฝากครรภ์" name="anc_visits">
-                        <InputNumber min={0} max={40} style={{ width: '100%' }} />
+                      <Form.Item label="จำนวนครั้งที่ฝากครรภ์" name="anc_visits" className="lg:col-span-4">
+                        <InputNumber min={0} max={40} className="w-full!" suffix="ครั้ง" />
                       </Form.Item>
-                    </Col>
-                    <Col xs={24} xl={12}>
-                      <Form.Item label="ประวัติการคลอดครั้งก่อน" name="previous_delivery">
-                        <Select mode="tags" placeholder="เลือกหรือพิมพ์เพิ่ม" allowClear>
-                          <Option value="ไม่เคยคลอด">ไม่เคยคลอด</Option>
-                          <Option value="คลอดปกติ">คลอดปกติ (Normal labour)</Option>
-                          <Option value="ใช้คีม/เครื่องดูดสุญญากาศ">ใช้คีม / เครื่องดูดสุญญากาศ</Option>
-                          <Option value="ผ่าตัดคลอด">ผ่าตัดคลอด (C/S)</Option>
-                          <Option value="แท้ง">แท้ง</Option>
-                          <Option value="ทารกเสียชีวิตในครรภ์">ทารกเสียชีวิตในครรภ์</Option>
-                        </Select>
+                    </div>
+
+                    <Form.Item label="ประวัติการคลอดครั้งก่อน" name="previous_delivery">
+                      <ChipMulti options={PREVIOUS_DELIVERY_OPTIONS} />
+                    </Form.Item>
+                    <Form.Item label="ความเสี่ยงที่ต้องเฝ้าระวัง (Risk monitoring)" name="risk_factors">
+                      <ChipMulti options={MATERNAL_RISK_OPTIONS} tone="orange" />
+                    </Form.Item>
+                    <Form.Item
+                      label={<NoneLabel text="ภาวะแทรกซ้อนขณะตั้งครรภ์ (Complication)" onNone={() => setField('pregnancy_complication', 'ไม่มี')} />}
+                      name="pregnancy_complication"
+                      className="mb-0!"
+                    >
+                      <Input placeholder="ระบุ หรือกด 'ไม่มี' — เกณฑ์กำหนดให้ต้องระบุเสมอ" />
+                    </Form.Item>
+                  </MatPanel>
+
+                  {/* ── 2. ตรวจร่างกาย ── */}
+                  <MatPanel n={2} icon={<PiStethoscopeBold />} title="การตรวจร่างกายโดยแพทย์หรือพยาบาล">
+                    <div className="grid grid-cols-1 gap-x-3 lg:grid-cols-12">
+                      <Form.Item label="ยอดมดลูก" name="fundal_height" className="lg:col-span-3">
+                        <InputNumber min={0} max={60} step={0.5} className="w-full!" suffix="ซม." />
                       </Form.Item>
-                    </Col>
-                  </Row>
-
-                  <Form.Item
-                    label="ความเสี่ยงที่ต้องเฝ้าระวัง (Risk monitoring)"
-                    name="risk_factors"
-                  >
-                    <Select mode="tags" placeholder="เลือกได้มากกว่า 1 ข้อ หรือพิมพ์เพิ่ม" allowClear>
-                      <Option value="อายุน้อยกว่า 17 ปี">อายุน้อยกว่า 17 ปี</Option>
-                      <Option value="อายุตั้งแต่ 35 ปี">อายุตั้งแต่ 35 ปี</Option>
-                      <Option value="ครรภ์แรก">ครรภ์แรก (Primigravida)</Option>
-                      <Option value="ครรภ์หลังตั้งแต่ 5">ครรภ์หลังตั้งแต่ 5 (Grand multipara)</Option>
-                      <Option value="ครรภ์แฝด">ครรภ์แฝด</Option>
-                      <Option value="เคยผ่าตัดคลอด">เคยผ่าตัดคลอด (Previous C/S)</Option>
-                      <Option value="ความดันโลหิตสูง/ครรภ์เป็นพิษ">ความดันโลหิตสูง / ครรภ์เป็นพิษ</Option>
-                      <Option value="เบาหวานขณะตั้งครรภ์">เบาหวานขณะตั้งครรภ์ (GDM)</Option>
-                      <Option value="ภาวะซีด">ภาวะซีด (Anemia)</Option>
-                      <Option value="รกเกาะต่ำ">รกเกาะต่ำ (Placenta previa)</Option>
-                      <Option value="ทารกท่าผิดปกติ">ทารกท่าผิดปกติ</Option>
-                      <Option value="น้ำเดินก่อนเจ็บครรภ์">น้ำเดินก่อนเจ็บครรภ์ (PROM)</Option>
-                      <Option value="เจ็บครรภ์ก่อนกำหนด">เจ็บครรภ์ก่อนกำหนด (Preterm)</Option>
-                      <Option value="ครรภ์เกินกำหนด">ครรภ์เกินกำหนด (Post-term)</Option>
-                      <Option value="ติดเชื้อ HIV/ซิฟิลิส/ไวรัสตับอักเสบบี">
-                        ติดเชื้อ HIV / ซิฟิลิส / ไวรัสตับอักเสบบี
-                      </Option>
-                    </Select>
-                  </Form.Item>
-
-                  <Form.Item
-                    label={
-                      <Space size={6}>
-                        ภาวะแทรกซ้อนขณะตั้งครรภ์ (Complication)
-                        <Button
-                          type="link"
-                          size="small"
-                          style={{ padding: 0, height: 'auto', fontSize: 11 }}
-                          onClick={() => setField('pregnancy_complication', 'ไม่มี')}
-                        >
-                          ไม่มี
-                        </Button>
-                      </Space>
-                    }
-                    name="pregnancy_complication"
-                  >
-                    <Input placeholder="ระบุ หรือกด 'ไม่มี' — เกณฑ์กำหนดให้ต้องระบุเสมอ" />
-                  </Form.Item>
-
-                  <Divider style={{ margin: '4px 0 12px' }} titlePlacement="start" plain>
-                    <Text strong style={{ fontSize: 12, color: '#e11d48' }}>
-                      <PiStethoscopeBold style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                      การตรวจร่างกายโดยแพทย์หรือพยาบาล
-                    </Text>
-                  </Divider>
-
-                  <Row gutter={12}>
-                    <Col xs={24} sm={8} xl={4}>
-                      <Form.Item label="ยอดมดลูก (ซม.)" name="fundal_height">
-                        <InputNumber min={0} max={60} step={0.5} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} xl={12}>
-                      <Form.Item label="ท่าของทารก (Presentation)" name="fetal_presentation">
+                      <Form.Item label="ท่าของทารก (Presentation)" name="fetal_presentation" className="lg:col-span-9">
                         <Seg
                           block
                           options={segOptions(PRESENTATION_LEVELS, watched?.fetal_presentation as string)}
                           style={segStyle(PRESENTATION_LEVELS, watched?.fetal_presentation as string)}
                         />
                       </Form.Item>
-                    </Col>
-                    <Col xs={24} sm={16} xl={8}>
+                    </div>
+                    <div className="grid grid-cols-1 gap-x-3 lg:grid-cols-12">
+                      <Form.Item label="ผลการตรวจร่างกาย" name="physical_exam_note" className="lg:col-span-8 lg:mb-0!">
+                        <TextArea placeholder="บันทึกผลการตรวจร่างกายแรกรับ" autoSize={{ minRows: 1, maxRows: 5 }} />
+                      </Form.Item>
                       <Form.Item
                         label={
                           <Space size={6}>
                             ผู้ตรวจร่างกาย
-                            <Button
-                              type="link"
-                              size="small"
-                              style={{ padding: 0, height: 'auto', fontSize: 11 }}
-                              onClick={() => setField('physical_exam_by', (getUserProfile()?.fullname || getUserProfile()?.name) || '')}
-                            >
+                            <Button type="link" size="small" style={{ padding: 0, height: 'auto', fontSize: 11 }}
+                              onClick={() => setField('physical_exam_by', (getUserProfile()?.fullname || getUserProfile()?.name) || '')}>
                               ใช้ชื่อฉัน
                             </Button>
                           </Space>
                         }
                         name="physical_exam_by"
+                        className="mb-0! lg:col-span-4"
                       >
                         <Input placeholder="ชื่อ-สกุล แพทย์ / พยาบาลผู้ตรวจ" />
                       </Form.Item>
-                    </Col>
-                  </Row>
+                    </div>
+                  </MatPanel>
 
-                  <Form.Item label="ผลการตรวจร่างกาย" name="physical_exam_note">
-                    <TextArea
-                      placeholder="บันทึกผลการตรวจร่างกายแรกรับ"
-                      autoSize={{ minRows: 2, maxRows: 5 }}
-                    />
-                  </Form.Item>
+                  {/* ── 3. ระยะรอคลอด ณ แรกรับ ── */}
+                  <MatPanel n={3} icon={<PiWaveTriangleBold />} title="การประเมินระยะรอคลอด ณ แรกรับ" hint="Progress of labour">
+                    <div className="grid grid-cols-1 gap-x-3 lg:grid-cols-12">
+                      <Form.Item label="วันเวลาที่ประเมิน" name="labour_assess_datetime" className="lg:col-span-4">
+                        <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" placeholder="เลือกวันเวลา" />
+                      </Form.Item>
+                      <Form.Item label="หดรัดตัวทุก" name="uc_interval" className="lg:col-span-4">
+                        <Input placeholder="3-4" suffix="นาที" />
+                      </Form.Item>
+                      <Form.Item label="นาน" name="uc_duration" className="lg:col-span-4">
+                        <InputNumber min={0} max={180} className="w-full!" suffix="วินาที" />
+                      </Form.Item>
+                    </div>
+                    <Form.Item label="ความแรงการหดรัดตัว" name="uc_intensity">
+                      <Seg block options={segOptions(UC_INTENSITY_LEVELS, watched?.uc_intensity as string)}
+                        style={segStyle(UC_INTENSITY_LEVELS, watched?.uc_intensity as string)} />
+                    </Form.Item>
 
-                  <Divider style={{ margin: '4px 0 12px' }} titlePlacement="start" plain>
-                    <Text strong style={{ fontSize: 12, color: '#e11d48' }}>
-                      <PiWaveTriangleBold style={{ verticalAlign: '-2px', marginRight: 4 }} />
-                      การประเมินระยะรอคลอด ณ แรกรับ (Progress of labour)
-                    </Text>
-                  </Divider>
-
-                  <Row gutter={12}>
-                    <Col xs={24} sm={12} xl={6}>
-                      <Form.Item label="วันเวลาที่ประเมิน" name="labour_assess_datetime">
-                        <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={12} sm={6} xl={4}>
-                      <Form.Item label="หดรัดตัวทุก (นาที)" name="uc_interval">
-                        <Input placeholder="เช่น 3-4" />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={12} sm={6} xl={4}>
-                      <Form.Item label="นาน (วินาที)" name="uc_duration">
-                        <InputNumber min={0} max={180} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} xl={10}>
-                      <Form.Item label="ความแรงการหดรัดตัว" name="uc_intensity">
-                        <Seg
-                          block
-                          options={segOptions(UC_INTENSITY_LEVELS, watched?.uc_intensity as string)}
-                          style={segStyle(UC_INTENSITY_LEVELS, watched?.uc_intensity as string)}
-                        />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-
-                  <Row gutter={12}>
-                    <Col xs={24} xl={12}>
+                    <div className="grid grid-cols-1 gap-x-6 lg:grid-cols-2">
                       <Form.Item
-                        label={
-                          <Space size={6}>
-                            ปากมดลูกเปิด (Dilatation)
-                            <Tag color="magenta" style={{ margin: 0 }}>
-                              {dilation != null ? `${dilation} ซม.` : 'ยังไม่ประเมิน'}
-                            </Tag>
-                          </Space>
-                        }
+                        label={<Space size={6}>ปากมดลูกเปิด (Dilatation)<Tag color="magenta" style={{ margin: 0 }}>{dilation != null ? `${dilation} ซม.` : 'ยังไม่ประเมิน'}</Tag></Space>}
                         name="cervical_dilation"
                         style={{ paddingInline: 4 }}
                       >
                         <Slider min={0} max={10} step={1} marks={DILATION_MARKS} />
                       </Form.Item>
-                    </Col>
-                    <Col xs={24} sm={8} xl={4}>
-                      <Form.Item label="ความบาง (Effacement %)" name="cervical_effacement">
-                        <InputNumber min={0} max={100} step={10} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} sm={16} xl={8}>
-                      <Form.Item label="ถุงน้ำคร่ำ (Membrane)" name="membrane_status">
-                        <Seg
-                          block
-                          options={segOptions(MEMBRANE_STATES, watched?.membrane_status as string)}
-                          style={segStyle(MEMBRANE_STATES, watched?.membrane_status as string)}
-                        />
-                      </Form.Item>
-                    </Col>
-                  </Row>
-
-                  {/* สีน้ำคร่ำและเวลาน้ำเดินมีความหมายเฉพาะเมื่อถุงน้ำคร่ำแตกแล้ว */}
-                  {membraneRuptured && (
-                    <Row gutter={12}>
-                      <Col xs={24} sm={12} xl={6}>
-                        <Form.Item label="เวลาน้ำเดิน" name="membrane_rupture_datetime">
-                          <DatePicker showTime format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
-                        </Form.Item>
-                      </Col>
-                      <Col xs={24} xl={18}>
-                        <Form.Item label="ลักษณะน้ำคร่ำ" name="amniotic_fluid">
-                          <Seg
-                            block
-                            options={segOptions(AMNIOTIC_STATES, watched?.amniotic_fluid as string)}
-                            style={segStyle(AMNIOTIC_STATES, watched?.amniotic_fluid as string)}
-                          />
-                        </Form.Item>
-                      </Col>
-                    </Row>
-                  )}
-
-                  <Row gutter={12}>
-                    <Col xs={24} sm={10} xl={5}>
                       <Form.Item
-                        label={
-                          <Space size={6}>
-                            FHS (ครั้ง/นาที)
-                            {fhsInfo && (
-                              <Tag color={fhsInfo.color} style={{ margin: 0 }}>
-                                {fhsInfo.text}
-                              </Tag>
-                            )}
-                          </Space>
-                        }
-                        name="fetal_heart_sound"
-                      >
-                        <InputNumber placeholder="140" min={0} max={250} style={{ width: '100%' }} />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} sm={14} xl={7}>
-                      <Form.Item label="จังหวะการเต้น" name="fhs_regularity">
-                        <Seg
-                          block
-                          options={segOptions(FHS_REGULARITY, watched?.fhs_regularity as string)}
-                          style={segStyle(FHS_REGULARITY, watched?.fhs_regularity as string)}
-                        />
-                      </Form.Item>
-                    </Col>
-                    <Col xs={24} xl={12}>
-                      <Form.Item
-                        label={
-                          <Space size={6}>
-                            ระดับส่วนนำ (Station)
-                            <Tag color="magenta" style={{ margin: 0 }}>
-                              {station != null
-                                ? station > 0
-                                  ? `+${station}`
-                                  : String(station)
-                                : 'ยังไม่ประเมิน'}
-                            </Tag>
-                          </Space>
-                        }
+                        label={<Space size={6}>ระดับส่วนนำ (Station)<Tag color="magenta" style={{ margin: 0 }}>{station != null ? (station > 0 ? `+${station}` : String(station)) : 'ยังไม่ประเมิน'}</Tag></Space>}
                         name="fetal_station"
                         style={{ paddingInline: 4 }}
                       >
                         <Slider min={-5} max={5} step={1} marks={STATION_MARKS} />
                       </Form.Item>
-                    </Col>
-                  </Row>
+                    </div>
 
-                  <Form.Item
-                    label={
-                      <Space size={6}>
-                        ภาวะแทรกซ้อนระยะรอคลอด
-                        <Button
-                          type="link"
-                          size="small"
-                          style={{ padding: 0, height: 'auto', fontSize: 11 }}
-                          onClick={() => setField('labour_complication', 'ไม่มี')}
-                        >
-                          ไม่มี
-                        </Button>
-                      </Space>
-                    }
-                    name="labour_complication"
-                    style={{ marginBottom: 0 }}
-                  >
-                    <Input placeholder="ระบุ หรือกด 'ไม่มี' — เกณฑ์กำหนดให้ต้องระบุเสมอ" />
-                  </Form.Item>
-                </>
+                    <div className="grid grid-cols-1 gap-x-3 lg:grid-cols-12">
+                      <Form.Item label="ความบาง (Effacement)" name="cervical_effacement" className="lg:col-span-3">
+                        <InputNumber min={0} max={100} step={10} className="w-full!" suffix="%" />
+                      </Form.Item>
+                      <Form.Item label="ถุงน้ำคร่ำ (Membrane)" name="membrane_status" className="lg:col-span-9">
+                        <Seg block options={segOptions(MEMBRANE_STATES, watched?.membrane_status as string)}
+                          style={segStyle(MEMBRANE_STATES, watched?.membrane_status as string)} />
+                      </Form.Item>
+                    </div>
+
+                    {/* สีน้ำคร่ำและเวลาน้ำเดินมีความหมายเฉพาะเมื่อถุงน้ำคร่ำแตกแล้ว */}
+                    {membraneRuptured && (
+                      <div className="grid grid-cols-1 gap-x-3 lg:grid-cols-12">
+                        <Form.Item label="เวลาน้ำเดิน" name="membrane_rupture_datetime" className="lg:col-span-4">
+                          <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" placeholder="เลือกวันเวลา" />
+                        </Form.Item>
+                        <Form.Item label="ลักษณะน้ำคร่ำ" name="amniotic_fluid" className="lg:col-span-8">
+                          <Seg block options={segOptions(AMNIOTIC_STATES, watched?.amniotic_fluid as string)}
+                            style={segStyle(AMNIOTIC_STATES, watched?.amniotic_fluid as string)} />
+                        </Form.Item>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 gap-x-3 lg:grid-cols-12">
+                      <Form.Item
+                        label={<Space size={6}>FHS{fhsInfo && <Tag color={fhsInfo.color} style={{ margin: 0 }}>{fhsInfo.text}</Tag>}</Space>}
+                        name="fetal_heart_sound"
+                        className="lg:col-span-4"
+                      >
+                        <InputNumber placeholder="140" min={0} max={250} className="w-full!" suffix="ครั้ง/นาที" />
+                      </Form.Item>
+                      <Form.Item label="จังหวะการเต้น" name="fhs_regularity" className="lg:col-span-8">
+                        <Seg block options={segOptions(FHS_REGULARITY, watched?.fhs_regularity as string)}
+                          style={segStyle(FHS_REGULARITY, watched?.fhs_regularity as string)} />
+                      </Form.Item>
+                    </div>
+
+                    <Form.Item
+                      label="ภาวะแทรกซ้อนระยะรอคลอด"
+                      name="labour_complication"
+                      className="mb-0!"
+                      extra={<span className="text-xs">เกณฑ์กำหนดให้ต้องระบุเสมอ — ไม่พบให้เลือก &quot;ไม่มี&quot;</span>}
+                    >
+                      <ChipText options={LABOUR_COMPLICATION_OPTIONS} tone="orange" exclusive="ไม่มี" />
+                    </Form.Item>
+                  </MatPanel>
+                </div>
               )}
             </SectionCard>
           </Col>

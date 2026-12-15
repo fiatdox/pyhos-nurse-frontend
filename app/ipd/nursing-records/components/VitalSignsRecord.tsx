@@ -1230,7 +1230,7 @@ export default function VitalSignsRecord({ an, embedded = false, onSaved, initia
   return (
     <div className={embedded ? 'font-sans' : 'bg-slate-50 min-h-screen font-sans'}>
       {!embedded && <Navbar />}
-      <Drawer open={painOpen} onClose={() => setPainOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+      <Drawer focusable={{ trap: false }} open={painOpen} onClose={() => setPainOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
         title={<span>ประเมินความปวด <span className="font-normal text-gray-500 text-sm">· AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         <PainAssessment an={an} embedded initialAt={(form.getFieldValue('record_datetime') as Dayjs | undefined) ?? initialAt ?? dayjs()}

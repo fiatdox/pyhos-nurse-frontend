@@ -831,7 +831,7 @@ function TemplatesInner() {
       )}
 
       {/* ---------- ตัวแก้แม่แบบ ---------- */}
-      <Drawer
+      <Drawer focusable={{ trap: false }}
         open={Boolean(editing)}
         onClose={() => setEditing(null)}
         title={editing?.id ? `แก้ไขแม่แบบ · ${editing.code}` : 'สร้างแม่แบบใหม่'}

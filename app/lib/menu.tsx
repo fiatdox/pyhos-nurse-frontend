@@ -76,8 +76,8 @@ export const MENU: MenuSection[] = [
             { key: 'ipd.daily-routine', href: '/ipd/daily-routine', label: 'ประเมินระดับการดูแลรายเวร', icon: VscChecklist },
             { key: 'ipd.order-food', href: '/ipd/order-food', label: 'สั่งอาหาร', icon: IoFastFoodOutline },
             { key: 'ipd.rx-order', href: '/ipd/rx-order', label: 'ส่งใบสั่งยาให้ห้องยา', icon: PiPaperPlaneTiltBold },
-            { key: 'ipd.mar-dashboard', href: '/ipd/mar-dashboard', label: 'วิเคราะห์การให้ยา (MAR)', icon: PiChartBarBold },
-            { key: 'ipd.records-dashboard', href: '/ipd/records-dashboard', label: 'วิเคราะห์บันทึกทางการพยาบาล', icon: PiChartLineUpBold },
+            { key: 'ipd.mar-dashboard', href: '/ipd/dashboard?tab=mar', label: 'วิเคราะห์การให้ยา (MAR)', icon: PiChartBarBold },
+            { key: 'ipd.records-dashboard', href: '/ipd/dashboard?tab=quality', label: 'คุณภาพและความครบถ้วนการบันทึก', icon: PiChartLineUpBold },
         ],
     },
     /*
@@ -131,6 +131,7 @@ export const MENU: MenuSection[] = [
         groups: ['nutrition', 'admin'],
         items: [
             { key: 'nutrition.summary', href: '/ipd/nutrition-summary', label: 'สรุปรายการอาหารประจำวัน', icon: IoFastFoodOutline },
+            { key: 'nutrition.audit', href: '/ipd/food-audit', label: 'ตรวจรายการสั่งอาหารนอกเวลา', icon: TbReportSearch },
             { key: 'nutrition.ward-summary', href: '/ipd/nutrition-ward-summary', label: 'สรุปยอดอาหารรายหอผู้ป่วย', icon: TbReportSearch },
             { key: 'nutrition.pivot', href: '/ipd/food-pivot', label: 'ตารางไขว้ยอดสั่งอาหาร (Pivot)', icon: TbReportSearch },
             { key: 'nutrition.payment', href: '/ipd/food-payment', label: 'ยอดเงินที่ต้องจ่ายบริษัท', icon: PiMoneyWavyBold },

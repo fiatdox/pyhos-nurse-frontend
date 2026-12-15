@@ -10,7 +10,11 @@ import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
 import { VscSave, VscTrash, VscCheck } from 'react-icons/vsc';
-import { PiHeartbeatBold, PiPillBold, PiPencilSimpleBold, PiPlusBold, PiChatCircleTextBold, PiEyeBold } from 'react-icons/pi';
+import { PiHeartbeatBold, PiPillBold, PiPencilSimpleBold, PiPlusBold, PiChatCircleTextBold, PiEyeBold, PiClockBold, PiWrenchBold, PiGaugeBold, PiMapPinBold, PiFirstAidKitBold } from 'react-icons/pi';
+import buddhistEra from 'dayjs/plugin/buddhistEra';
+import SectionHead from '@/app/components/SectionHead';
+
+dayjs.extend(buddhistEra);
 
 const { Option } = Select;
 const { TextArea } = Input;
@@ -133,28 +137,6 @@ const painLevelLabel: Record<string, string> = {
   worst: 'ปวดมากที่สุด (10)',
 };
 
-/**
- * ตัวเลือกคะแนน 0–10 ของ Segmented
- * ตัวเลขที่เลือกอยู่จะเปลี่ยนเป็นสีตามระดับความปวด ให้เห็นความรุนแรงทันทีโดยไม่ต้องอ่านป้าย
- */
-const painScoreOptions = (selected: number) =>
-  [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(score => {
-    const cfg = painScaleColors[getPainLevel(score)];
-    const active = selected === score;
-    return {
-      value: score,
-      label: (
-        <span
-          className="font-bold"
-          // ตัวที่ยังไม่เลือกใช้สีจางของระดับตัวเอง ทำให้เห็นการไล่เขียว→แดงตลอดแถบ
-          style={{ color: active ? '#fff' : cfg.border, fontSize: active ? 16 : 13 }}
-        >
-          {score}
-        </span>
-      ),
-    };
-  });
-
 const painCharacters = [
   'ปวดแหลม (Sharp)', 'ปวดตุบๆ (Throbbing)', 'ปวดแสบร้อน (Burning)',
   'ปวดบีบรัด (Cramping)', 'ปวดตื้อ (Dull/Aching)', 'ปวดเสียดแทง (Stabbing)',
@@ -165,6 +147,33 @@ const painLocations = [
   'ศีรษะ', 'หน้าอก', 'ท้อง', 'หลัง', 'แขนซ้าย', 'แขนขวา',
   'ขาซ้าย', 'ขาขวา', 'ข้อเข่า', 'สะโพก', 'แผลผ่าตัด', 'อื่นๆ',
 ];
+
+/** ข้อความช่วยกรอกการจัดการความปวด — กดแล้วเติมลงช่อง กดซ้ำเอาออก (แก้/พิมพ์เพิ่มในช่องได้ตามปกติ) */
+const INTERVENTION_GROUPS: { title: string; items: string[] }[] = [
+  { title: 'ใช้ยา', items: ['ให้ยาแก้ปวดตามแผนการรักษา', 'ให้ยาแก้ปวดชนิดรับประทาน', 'ให้ยาแก้ปวดทางหลอดเลือดดำ', 'รายงานแพทย์'] },
+  {
+    title: 'ไม่ใช้ยา', items: [
+      'จัดท่าให้สุขสบาย', 'ประคบเย็น', 'ประคบอุ่น', 'ยกส่วนที่ปวดให้สูง', 'ใช้หมอนประคองแผลขณะไอ/เคลื่อนไหว',
+      'สอนหายใจลึกๆ ผ่อนคลาย', 'เบี่ยงเบนความสนใจ', 'จัดสิ่งแวดล้อมให้เงียบสงบ ได้พักผ่อน',
+    ],
+  },
+];
+const IV_SEP = ', ';
+const ivParts = (v?: string) => (v ?? '').split(/\s*,\s*/).map(x => x.trim()).filter(Boolean);
+/** เวลาประเมินซ้ำที่ใช้บ่อย: ยาฉีด 15–30 นาที · ยากิน 30–60 นาที */
+const REASSESS_TIMES = ['15 นาที', '30 นาที', '1 ชม.'];
+
+/** ชิปกดเลือกขนาดเล็ก */
+function QuickChip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick}
+      className={`inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs transition-colors ${on
+        ? 'border-blue-600 bg-blue-600 font-semibold text-white'
+        : 'border-blue-200 bg-white text-gray-700 hover:border-blue-400 hover:bg-blue-50'}`}>
+      {on ? <VscCheck aria-hidden /> : <PiPlusBold className="text-blue-400" aria-hidden />}{children}
+    </button>
+  );
+}
 
 /* เครื่องมือประเมินแยกสองกลุ่ม: ผู้ป่วยบอกคะแนนเองได้ / บอกเองไม่ได้ (สังเกตพฤติกรรม) */
 const SELF_TOOLS = [
@@ -178,14 +187,47 @@ const OBS_TOOLS = [
   { value: 'FLACC', label: 'FLACC', hint: 'FLACC — เด็กเล็กที่ยังบอกความปวดไม่ได้' },
 ];
 
-/** การ์ดหัวข้อ (แบบเดียวกับหน้าบันทึกสัญญาณชีพ) */
-function PainSection({ title, accent, children, extra }: { title: React.ReactNode; accent: string; children: React.ReactNode; extra?: React.ReactNode }) {
+/** สีของกล่องแต่ละหัวข้อ — ชุดเดียวกับแบบประเมินแผลกดทับ (กล่องพื้นจาง + หัว SectionHead) */
+const SECTION_TONE = {
+  slate: { sec: 'border-slate-200 bg-slate-50/60', head: 'border-slate-200 bg-slate-100 text-slate-700' },
+  rose: { sec: 'border-rose-200 bg-rose-50/40', head: 'border-rose-200 bg-rose-100 text-rose-800' },
+  violet: { sec: 'border-violet-200 bg-violet-50/40', head: 'border-violet-200 bg-violet-100 text-violet-800' },
+  blue: { sec: 'border-blue-200 bg-blue-50/40', head: 'border-blue-200 bg-blue-100 text-blue-800' },
+} as const;
+
+/** กล่องหัวข้อของฟอร์ม */
+function PainSection({ title, tone, icon, children, extra, className = '' }: {
+  title: React.ReactNode; tone: keyof typeof SECTION_TONE; icon: React.ReactNode; children: React.ReactNode; extra?: React.ReactNode; className?: string;
+}) {
+  const t = SECTION_TONE[tone];
   return (
-    <Card size="small" className="shadow-sm rounded-xl border mb-3" style={{ borderColor: `${accent}40` }}
-      styles={{ header: { background: `linear-gradient(90deg, ${accent}33, ${accent}14)`, borderBottom: `1px solid ${accent}59`, minHeight: 38 } }}
-      title={<span className="font-bold text-[13px]" style={{ color: accent }}>{title}</span>} extra={extra}>
+    <section className={`rounded-xl border p-3 ${t.sec} ${className}`} aria-label={typeof title === 'string' ? title : undefined}>
+      <SectionHead className={t.head} icon={icon} title={title} right={extra} />
       {children}
-    </Card>
+    </section>
+  );
+}
+
+/**
+ * คะแนน 0–10 เป็นปุ่มใหญ่ 11 ช่อง พื้นสีจางตามระดับ (เขียว→แดง) ช่องที่เลือกเป็นสีเต็ม
+ * ใช้เป็นลูกของ Form.Item (value/onChange) · onPick แจ้งคะแนนให้หัวกล่องแสดงระดับทันที
+ */
+function PainScorePicker({ value, onChange, onPick }: { value?: number; onChange?: (v: number) => void; onPick?: (v: number) => void }) {
+  return (
+    <div role="radiogroup" aria-label="คะแนนความปวด 0-10" className="grid grid-cols-11 gap-1">
+      {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => {
+        const c = painScaleColors[getPainLevel(n)];
+        const on = value === n;
+        return (
+          <button key={n} type="button" role="radio" aria-checked={on} aria-label={`${n} คะแนน`}
+            onClick={() => { onChange?.(n); onPick?.(n); }}
+            className={`flex h-11 cursor-pointer items-center justify-center rounded-lg border text-base font-bold tabular-nums transition-all ${on ? 'scale-105 text-white shadow-md' : 'hover:brightness-95'}`}
+            style={on ? { background: c.border, borderColor: c.border } : { background: `${c.bg}55`, borderColor: `${c.bg}`, color: c.border }}>
+            {n}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -193,7 +235,7 @@ function PainSection({ title, accent, children, extra }: { title: React.ReactNod
 function ToolGroupPicker({ value, onChange }: { value?: string; onChange: (tool: string) => void }) {
   const obs = OBS_TOOLS.some(t => t.value === value);
   const opts = [
-    { key: 'self', sel: !obs, title: 'บอกคะแนนเองได้', sub: 'Self report (เชื่อถือได้มากกว่า)', icon: <PiChatCircleTextBold />, first: 'NRS', on: 'bg-rose-600 border-rose-600 text-white shadow-md', hover: 'hover:border-rose-400' },
+    { key: 'self', sel: !obs, title: 'บอกคะแนนเองได้', sub: 'Self report', icon: <PiChatCircleTextBold />, first: 'NRS', on: 'bg-rose-600 border-rose-600 text-white shadow-md', hover: 'hover:border-rose-400' },
     { key: 'obs', sel: obs, title: 'บอกเองไม่ได้', sub: 'สังเกตพฤติกรรม', icon: <PiEyeBold />, first: 'CPOT', on: 'bg-violet-600 border-violet-600 text-white shadow-md', hover: 'hover:border-violet-400' },
   ];
   return (
@@ -349,7 +391,8 @@ function PainOverview({ records, editingId, onEdit, onDelete, onReassess }: {
   /* ── กราฟ ── */
   const from = range ? now.subtract(range, 'hour') : dayjs(asc[0].record_datetime).subtract(1, 'hour');
   const inRange = asc.filter(r => !dayjs(r.record_datetime).isBefore(from));
-  const W = 640, H = 210, L = 30, R = 10, T = 10, B = 26;
+  /* กว้าง 960 — แผงขวากว้างบนจอใหญ่ กราฟไม่ขยายจนตัวอักษรโต */
+  const W = 960, H = 220, L = 30, R = 10, T = 10, B = 26;
   const span = Math.max(now.diff(from, 'minute'), 60);
   const xOf = (d: Dayjs) => L + (d.diff(from, 'minute') / span) * (W - L - R);
   // คะแนนทุกเครื่องมือแปลงเป็นสัดส่วน 0-10 เพื่อวางบนแกนเดียว (CPOT 8 = 10) แต่ป้ายแสดงคะแนนจริง
@@ -553,6 +596,16 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
   const wDuration = Form.useWatch('duration', form) as string | undefined;
   const wAggr = Form.useWatch('aggravating', form) as string | undefined;
   const wAllev = Form.useWatch('alleviating', form) as string | undefined;
+  const wIntervention = Form.useWatch('intervention', form) as string | undefined;
+  const wReassessTime = Form.useWatch('reassess_time', form) as string | undefined;
+  const ivPicked = ivParts(wIntervention);
+  /** กดชิปการจัดการ: ยังไม่มีในช่อง → เติมท้าย · มีแล้ว → เอาออก */
+  const toggleIntervention = (item: string) => {
+    const parts = ivParts(form.getFieldValue('intervention'));
+    const next = parts.includes(item) ? parts.filter(x => x !== item) : [...parts, item];
+    form.setFieldValue('intervention', next.join(IV_SEP) || undefined);
+    void form.validateFields(['intervention']).catch(() => undefined);
+  };
   const airwayMode = cpotVals?.airway_mode ?? 'ventilator';
   const cpotFilled = (['facial', 'body', 'muscle', 'airway'] as const).filter(k => typeof cpotVals?.[k] === 'number').length;
   const cpotTotal = (cpotVals?.facial ?? 0) + (cpotVals?.body ?? 0) + (cpotVals?.muscle ?? 0) + (cpotVals?.airway ?? 0);
@@ -713,29 +766,18 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
 
   const patientName = patient?.ptname || patient?.name || patient?.patient_name || '-';
   const admitDate = patient?.admitDateTimeIso || patient?.reg_datetime;
-  const formattedAdmitDate = admitDate ? dayjs(admitDate).format('DD/MM/YYYY HH:mm') : '-';
+  const formattedAdmitDate = admitDate ? dayjs(admitDate).format('DD/MM/BBBB HH:mm') : '-';
 
   return (
     <div className={embedded ? 'font-sans @container' : 'bg-slate-50 min-h-screen font-sans'}>
-      {/*
-        antd ไม่มี token สำหรับสีของแถบที่เลือกใน Segmented แบบรายตัวเลือก
-        จึงกำหนดด้วย CSS โดยรับสีจากตัวแปร --pain-color ที่ตั้งไว้ที่ตัว Segmented
-        จำกัดขอบเขตด้วย .pain-seg ไม่ให้กระทบ Segmented ตัวอื่นในระบบ
-      */}
       <style>{`
-        .pain-seg .ant-segmented-item-selected,
-        .pain-seg .ant-segmented-thumb {
-          background: var(--pain-color);
-        }
-        .pain-seg .ant-segmented-item { padding: 0; }
-        .pain-seg .ant-segmented-item-label { padding-inline: 0; text-overflow: clip; }
         .pain-form .ant-form-item { margin-bottom: 10px; }
         .pain-form .ant-form-item-label { padding-bottom: 2px; }
         .pain-form .ant-form-item-label > label { font-weight: 600; font-size: 13px; }
         .pain-form .pain-detail .ant-collapse-header { padding: 4px 12px !important; align-items: center !important; }
       `}</style>
       {!embedded && <Navbar />}
-      <div className={embedded ? '' : 'p-4 max-w-7xl mx-auto'}>
+      <div className={embedded ? '' : 'p-3 sm:p-4'}>
         {/* Header (ในลิ้นชักใช้หัวของลิ้นชักแทน) */}
         <div hidden={embedded} className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4 min-w-0">
@@ -768,7 +810,7 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
         ) : (
           <div className={embedded ? 'grid grid-cols-1 @3xl:grid-cols-5 gap-4' : 'grid grid-cols-1 lg:grid-cols-5 gap-4'}>
             {/* ฟอร์ม - ซ้าย 2 ส่วน · จัดแบบเดียวกับหน้าบันทึกสัญญาณชีพ: การ์ดแยกหัวข้อ ปุ่มใหญ่ รายละเอียดที่ไม่บังคับพับไว้ */}
-            <div className={embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}>
+            <div className={`@container ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}>
               <div ref={formTop} />
               {/* รายการในช่องเวลาที่คลิกมาจากใบปรอท — กดเพื่อเปิดดู/แก้ */}
               {slotRecords.length > 0 && (
@@ -793,14 +835,14 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
               )}
               <Form form={form} layout="vertical" onFinish={onFinish} size="large"
                 initialValues={toFormValues(editing, startAt, !!initialAt)}
-                className="pain-form"
+                className="pain-form grid grid-cols-1 gap-3 @2xl:grid-cols-2"
               >
                 {/* ---------- เวลา ---------- */}
-                <PainSection title="เวลาที่ประเมิน" accent="#64748b"
-                  extra={<span className="text-[11px] text-slate-500">{editing ? 'แก้ไขรายการเดิม' : 'รายการใหม่'}</span>}>
+                <PainSection title="เวลาที่ประเมิน" tone="slate" icon={<PiClockBold />}
+                  extra={<span className="text-xs font-semibold text-slate-500">{editing ? 'แก้ไขรายการเดิม' : 'รายการใหม่'}</span>}>
                   <div className="grid grid-cols-[1fr_auto] gap-2">
                     <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุเวลาที่ประเมิน' }]} className="mb-2!">
-                      <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false}
+                      <DatePicker showTime={{ format: 'HH:mm' }} format="DD/MM/BBBB HH:mm" className="w-full" allowClear={false}
                         onChange={d => d && form.setFieldValue('shift', d.hour() < 8 ? 'ดึก' : d.hour() < 16 ? 'เช้า' : 'บ่าย')} />
                     </Form.Item>
                     <Form.Item name="shift" className="mb-2!">
@@ -813,7 +855,7 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
                 </PainSection>
 
                 {/* ---------- เครื่องมือ: เลือกกลุ่มก่อน (ปุ่มใหญ่) แล้วเลือกเครื่องมือในกลุ่ม ---------- */}
-                <PainSection title="เครื่องมือประเมิน" accent="#e11d48">
+                <PainSection title="เครื่องมือประเมิน" tone="rose" icon={<PiWrenchBold />}>
                   <ToolGroupPicker value={tool} onChange={t => { form.setFieldValue('assessment_tool', t); }} />
                   <Form.Item name="assessment_tool" rules={[{ required: true }]} className="mt-2 mb-0!">
                     <Segmented block size="middle"
@@ -825,12 +867,12 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
                 </PainSection>
 
                 {/* ---------- คะแนน ---------- */}
-                <PainSection title={isCpot ? 'คะแนน CPOT' : 'ระดับความปวด (0-10)'} accent="#e11d48"
+                <PainSection title={isCpot ? 'คะแนน CPOT' : 'ระดับความปวด (0-10)'} tone="rose" icon={<PiGaugeBold />} className="@2xl:col-span-2"
                   extra={isCpot
                     ? <span className={`text-sm font-bold ${cpotFilled === 4 ? painScaleColors[cpotLv].text : 'text-gray-400'}`}>{cpotFilled === 4 ? `${cpotTotal}/8 · ${CPOT_SHORT[cpotLv]}` : `ให้คะแนนแล้ว ${cpotFilled}/4 ด้าน`}</span>
                     : <span className={`text-sm font-bold ${livePainCfg.text}`}>{liveScore}/10 · {painLevelLabel[livePainLevel]}</span>}>
                   {/* CPOT: ฟิลด์อยู่ในฟอร์มตลอด (hidden) ค่าไม่หายเมื่อสลับเครื่องมือไปมา */}
-                  <div hidden={!isCpot} className="[&_.ant-form-item-label_label]:h-auto! [&_.ant-form-item-label_label]:whitespace-normal! [&_.ant-form-item-label_label]:leading-snug!">
+                  <div hidden={!isCpot} className="grid grid-cols-1 gap-x-3 @2xl:grid-cols-2 [&_.ant-form-item-label_label]:h-auto! [&_.ant-form-item-label_label]:whitespace-normal! [&_.ant-form-item-label_label]:leading-snug!">
                     {CPOT_ITEMS.map(it => (
                       <Form.Item key={it.key} name={['cpot', it.key]} label={it.title} extra={it.hint}
                         rules={isCpot ? [{ required: true, message: 'กรุณาให้คะแนนด้านนี้' }] : []}>
@@ -845,7 +887,7 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
                       <CpotChoice levels={CPOT_AIRWAY[airwayMode].levels} />
                     </Form.Item>
                     {cpotFilled === 4 && (
-                      <div className={`mt-2 rounded-lg px-3 py-2 text-center font-bold text-sm border ${painScaleColors[cpotLv].text}`}
+                      <div className={`mt-2 rounded-lg @2xl:col-span-2 px-3 py-2 text-center font-bold text-sm border ${painScaleColors[cpotLv].text}`}
                         style={{ background: `${painScaleColors[cpotLv].bg}55`, borderColor: painScaleColors[cpotLv].border }}>
                         CPOT {cpotTotal}/8 · {cpotLevelLabel[cpotLv]}
                       </div>
@@ -853,24 +895,16 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
                   </div>
                   <div hidden={isCpot}>
                     <Form.Item name="pain_score" className="mb-0!">
-                      <Segmented
-                        block
-                        size="large"
-                        className="pain-seg"
-                        options={painScoreOptions(liveScore)}
-                        onChange={(v) => setLiveScore(Number(v))}
-                        // ตัวเลื่อนที่เลือกอยู่เปลี่ยนสีตามระดับความปวด ผ่านตัวแปร CSS ด้านล่าง
-                        style={{ '--pain-color': livePainCfg.border } as React.CSSProperties}
-                      />
+                      <PainScorePicker onPick={setLiveScore} />
                     </Form.Item>
-                    <div className="flex justify-between text-[11px] text-gray-400 mt-1 px-1">
+                    <div className="mt-1.5 flex justify-between px-1 text-xs text-gray-500">
                       <span>0 ไม่ปวด</span><span>1-3 เล็กน้อย</span><span>4-6 ปานกลาง</span><span>7-10 มาก</span>
                     </div>
                   </div>
                 </PainSection>
 
                 {/* ---------- รายละเอียดความปวด: ไม่บังคับ พับไว้ แสดงบรรทัดสรุป ---------- */}
-                <PainSection title="ลักษณะความปวด" accent="#7c3aed">
+                <PainSection title="ลักษณะความปวด" tone="violet" icon={<PiMapPinBold />}>
                   <div className="grid grid-cols-2 gap-x-2">
                     <Form.Item label="ตำแหน่ง" name="location">
                       <Select placeholder="เลือกตำแหน่ง" allowClear showSearch>
@@ -903,28 +937,43 @@ export default function PainAssessment({ an, embedded = false, onSaved, initialA
                 </PainSection>
 
                 {/* ---------- การจัดการ ---------- */}
-                <PainSection title="การจัดการความปวดและประเมินซ้ำ" accent="#2563eb">
+                <PainSection title="การจัดการความปวดและประเมินซ้ำ" tone="blue" icon={<PiFirstAidKitBold />}>
                   {needsManagement && (
                     <Alert type="warning" showIcon className="mb-2!" title="ความปวดระดับ moderate / severe ต้องได้รับการจัดการ แล้วประเมินซ้ำ" />
                   )}
                   <Form.Item label="การจัดการ/การพยาบาล" name="intervention"
                     rules={needsManagement ? [{ required: true, message: 'CPOT ตั้งแต่ 3 ต้องระบุการจัดการความปวด' }] : []}>
-                    <TextArea autoSize={{ minRows: 1, maxRows: 4 }} placeholder="เช่น ให้ยาแก้ปวด จัดท่า ประคบเย็น" />
+                    <TextArea autoSize={{ minRows: 2, maxRows: 5 }} placeholder="กดเลือกจากรายการด้านล่าง หรือพิมพ์เอง เช่น ชื่อยาและขนาดยา" />
                   </Form.Item>
+                  <div className="-mt-1 mb-3 space-y-1.5" aria-label="ข้อความช่วยกรอกการจัดการความปวด">
+                    {INTERVENTION_GROUPS.map(g => (
+                      <div key={g.title} className="flex flex-wrap items-center gap-1">
+                        <span className="w-14 shrink-0 text-xs font-semibold text-blue-800">{g.title}</span>
+                        {g.items.map(it => <QuickChip key={it} on={ivPicked.includes(it)} onClick={() => toggleIntervention(it)}>{it}</QuickChip>)}
+                      </div>
+                    ))}
+                  </div>
                   <div className="grid grid-cols-2 gap-x-2">
                     <Form.Item label="คะแนนหลัง Reassess" name="reassess_score" className="mb-0!">
                       <Select placeholder="คะแนน" allowClear>
                         {Array.from({ length: maxOf(tool) + 1 }, (_, s) => <Option key={s} value={s}>{s}</Option>)}
                       </Select>
                     </Form.Item>
-                    <Form.Item label="Reassess เวลา" name="reassess_time" className="mb-0!">
-                      <Input placeholder="เช่น 30 นาที" />
-                    </Form.Item>
+                    <div>
+                      <Form.Item label="Reassess เวลา" name="reassess_time" className="mb-1!">
+                        <Input placeholder="เช่น 30 นาที" />
+                      </Form.Item>
+                      <div className="flex flex-wrap gap-1" aria-label="เวลาประเมินซ้ำที่ใช้บ่อย">
+                        {REASSESS_TIMES.map(t => (
+                          <QuickChip key={t} on={wReassessTime === t} onClick={() => form.setFieldValue('reassess_time', wReassessTime === t ? undefined : t)}>{t}</QuickChip>
+                        ))}
+                      </div>
+                    </div>
                   </div>
                 </PainSection>
 
                 {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว */}
-                <div className="sticky bottom-0 z-10 -mx-1 px-1 pt-2 pb-2 bg-linear-to-t from-slate-50 via-slate-50 to-transparent">
+                <div className="sticky bottom-0 z-10 -mx-1 px-1 pt-2 pb-2 @2xl:col-span-2 bg-linear-to-t from-slate-50 via-slate-50 to-transparent">
                   <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving}
                     className="bg-rose-500 hover:bg-rose-600! w-full shadow-md" size="large">
                     {editing ? 'บันทึกการแก้ไข' : 'บันทึกการประเมินความปวด'}

@@ -1523,55 +1523,56 @@ export default function GraphicSheet({ an }: { an: string }) {
         </div>
       </div>
 
-      <Drawer open={painOpen} onClose={() => setPainOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+      <Drawer focusable={{ trap: false }} open={painOpen} onClose={() => setPainOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
         title={<span>ประเมินความปวด <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         <PainAssessment key={painAt?.valueOf() ?? 'now'} an={an} embedded initialAt={painAt ?? undefined} onSaved={() => void load()} />
       </Drawer>
 
-      <Drawer open={vitalOpen} onClose={() => setVitalOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+      <Drawer focusable={{ trap: false }} open={vitalOpen} onClose={() => setVitalOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
         title={<span>สัญญาณชีพ · บันทึก / แก้ไขย้อนหลัง <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         <VitalSignsRecord key={vitalAt?.valueOf() ?? 'now'} an={an} embedded initialAt={vitalAt ?? undefined} onSaved={() => void load()} />
       </Drawer>
 
-      <Drawer open={medOpen} onClose={() => setMedOpen(false)} size="min(1200px, 100vw)" destroyOnHidden
+      <Drawer focusable={{ trap: false }} open={medOpen} onClose={() => setMedOpen(false)} size="min(1200px, 100vw)" destroyOnHidden
         title={<span>บันทึกการให้ยา (MAR){medDay ? ` · ${beShort(medDay)}` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: 12 } }}>
         {medDay && <MedicationRecord key={medDay.valueOf()} an={an} embedded initialDate={medDay} onSaved={() => void load()} />}
       </Drawer>
 
-      <Drawer open={rrtOpen} onClose={() => setRrtOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+      <Drawer focusable={{ trap: false }} open={rrtOpen} onClose={() => setRrtOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
         title={<span>การตาม RRT (NEWS2 ≥ {RRT_NEWS2}) และคัดกรอง sepsis <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         <RrtRecord an={an} wardCode={patient?.ward ?? null} wardName={patient?.wardName ?? patient?.ward_name ?? null} onSaved={() => void load()} />
       </Drawer>
 
-      <Drawer open={fallOpen} onClose={() => setFallOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+      <Drawer focusable={{ trap: false }} open={fallOpen} onClose={() => setFallOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
         title={<span>ประเมินความเสี่ยงพลัดตกหกล้ม (Morse){fallAt ? ` · ${beShort(fallAt)}` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         {fallAt && <FallRiskAssessment key={fallAt.valueOf()} an={an} embedded initialAt={fallAt} onSaved={() => void load()} />}
       </Drawer>
 
-      <Drawer open={bradenOpen} onClose={() => setBradenOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+      {/* Braden: กว้าง 80% ของจอ (จอเล็กกว่า 720px ใช้เต็มจอ) — ฟอร์มกับผลประเมินวางคู่กันได้ไม่ต้องเลื่อนยาว */}
+      <Drawer focusable={{ trap: false }} open={bradenOpen} onClose={() => setBradenOpen(false)} size="max(80vw, min(100vw, 720px))" destroyOnHidden
         title={<span>ประเมินความเสี่ยงแผลกดทับ (Braden){bradenAt ? ` · เวร${shiftOfHour(bradenAt.hour())} ${beShort(bradenAt)}` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         {bradenAt && <BradenScale key={bradenAt.valueOf()} an={an} embedded initialAt={bradenAt} onSaved={() => void load()} />}
       </Drawer>
 
-      <Drawer open={gcsOpen} onClose={() => setGcsOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+      <Drawer focusable={{ trap: false }} open={gcsOpen} onClose={() => setGcsOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
         title={<span>ระดับความรู้สึกตัว (GCS){gcsAt ? ` · ${beShort(gcsAt)} ${gcsAt.format('HH:mm')} น.` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         {gcsAt && <GCSAssessment key={gcsAt.valueOf()} an={an} embedded initialAt={gcsAt} onSaved={() => void load()} />}
       </Drawer>
 
-      <Drawer open={restraintOpen} onClose={() => setRestraintOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+      <Drawer focusable={{ trap: false }} open={restraintOpen} onClose={() => setRestraintOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
         title={<span>การผูกยึด (Restraint){restraintAt ? ` · เวร${shiftOfHour(restraintAt.hour())} ${beShort(restraintAt)}` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         {restraintAt && <RestraintRecord key={restraintAt.valueOf()} an={an} embedded initialAt={restraintAt} onSaved={() => void load()} />}
       </Drawer>
 
-      <Drawer open={woundOpen} onClose={() => setWoundOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
+      <Drawer focusable={{ trap: false }} open={woundOpen} onClose={() => setWoundOpen(false)} size="min(1100px, 100vw)" destroyOnHidden
         title={<span>การทำแผล (Wound care){woundAt ? ` · ${beShort(woundAt)}` : ''} <span className="font-normal text-gray-500 text-sm">· {name} · HN {patient?.hn ?? '-'} · AN {an}</span></span>}
         styles={{ body: { background: '#f8fafc', padding: '12px 12px 0' } }}>
         {woundAt && <WoundCareRecord key={woundAt.valueOf()} an={an} embedded initialAt={woundAt} onSaved={() => void load()} />}
@@ -1909,7 +1910,7 @@ function EditDrawer({ open, onClose, an, sheet, patient, pos, onPos, onSaved }: 
   const fteBlocked = tab === 'fte' && (!sheet.fte || !stayOk(key));
 
   return (
-    <Drawer open={open} onClose={onClose} title={title} size="min(640px, 100vw)" forceRender
+    <Drawer focusable={{ trap: false }} open={open} onClose={onClose} title={title} size="min(640px, 100vw)" forceRender
       footer={tab === 'fte'
         ? <Button type="primary" block loading={saving} disabled={fteBlocked || fteLevel === null || !fteDirty} onClick={save}>
           {fteLevel === null ? 'เลือก Level ก่อนบันทึก' : !fteDirty ? 'บันทึกไว้แล้ว' : curFte ? 'บันทึกการแก้ไข' : 'บันทึก'}
