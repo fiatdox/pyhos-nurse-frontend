@@ -22,6 +22,10 @@ import dayjs, { type Dayjs } from 'dayjs';
 import type { Sheet as GraphicSheetData } from '../../nursing-records/components/GraphicSheet';
 import { renderGraphicSheetPng } from '../../nursing-records/components/graphicSheetImage';
 import { renderDrawingPng, isDrawingAnswer, type DrawingAnswer } from '../../../components/DrawingPad';
+// แบบประเมินที่มีใบพิมพ์ของตัวเอง — ใช้หน้าเดียวกับปุ่มพิมพ์ในหน้าบันทึก ใบใน Summary จะได้หน้าตาเดียวกับใบที่พิมพ์แยก
+import { BradenPage, type BradenPrintRecord } from '../../nursing-records/components/BradenPDF';
+import { GCSPage, type GCSPrintRecord } from '../../nursing-records/components/GCSPDF';
+import { RestraintPage, type RestraintPrintRecord } from '../../nursing-records/components/RestraintPDF';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import {
@@ -1426,8 +1430,41 @@ const DischargePage = ({ patientData, discharge: d }: { patientData: PatientData
   );
 };
 
+// ===================== แบบประเมิน (หัวข้อ 11 เป็นต้นไป) =====================
+/** แบบประเมินที่ดึงมาใส่ Summary — เรียงเก่าไปใหม่ */
+interface Assessments {
+  braden: BradenPrintRecord[];
+  gcs: GCSPrintRecord[];
+  restraint: RestraintPrintRecord[];
+}
+const NO_ASSESSMENTS: Assessments = { braden: [], gcs: [], restraint: [] };
+
+/** แบ่งบันทึกเป็นใบ: ใบละ size ครั้ง — ครั้งแรกของใบแสดงละเอียด ครั้งถัดไปลงตารางติดตามของใบนั้น (แบบเดียวกับการเขียนต่อบนกระดาษ) */
+const sheetsOf = <T,>(rows: T[], size: number) =>
+  Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => rows.slice(i * size, (i + 1) * size));
+
+/**
+ * ใบแบบประเมินต่อท้ายรายงาน — ใส่เฉพาะแบบที่มีบันทึก (ไม่พิมพ์หน้าเปล่า) เลขหัวข้อนับต่อจากบันทึกการจำหน่าย
+ * จำนวนครั้งต่อใบเท่ากับแถวในตารางติดตามของใบพิมพ์แต่ละแบบ: Braden 1+2 · GCS 8 · การผูกยึด 8
+ */
+const AssessmentPages = ({ patientData, assessments: a }: { patientData: PatientData; assessments: Assessments }) => {
+  const forms = [
+    a.braden.length > 0 && ((n: string) => sheetsOf(a.braden, 3).map(([rec, ...rest]) => (
+      <BradenPage key={`braden${rec.id}`} section={n} rec={rec} followUps={rest} patient={patientData} />
+    ))),
+    a.gcs.length > 0 && ((n: string) => sheetsOf(a.gcs, 8).map(([rec, ...rest]) => (
+      <GCSPage key={`gcs${rec.id}`} section={n} rec={rec} followUps={rest} patient={patientData} />
+    ))),
+    a.restraint.length > 0 && ((n: string) => sheetsOf(a.restraint, 8).map(([rec, ...rest]) => (
+      <RestraintPage key={`restraint${rec.id}`} section={n} rec={rec} followUps={rest} patient={patientData} />
+    ))),
+  ].filter((f): f is (n: string) => React.ReactElement[] => !!f);
+  return <>{forms.map((render, i) => render(String(11 + i)))}</>;
+};
+
 // ===================== Main Document =====================
-const FullMedicalReport = ({ patientData, admit, vitals, vitalMeta, plans, sheets, handovers, discharge }: {
+const FullMedicalReport = ({ patientData, admit, vitals, vitalMeta, plans, sheets, handovers, discharge, assessments }: {
+  assessments: Assessments;
   handovers: HandoverRow[];
   discharge: DischargeRow | null;
   patientData: PatientData;
@@ -1448,6 +1485,7 @@ const FullMedicalReport = ({ patientData, admit, vitals, vitalMeta, plans, sheet
     <EducationPage patientData={patientData} />
     <HandoverPage patientData={patientData} handovers={handovers} />
     <DischargePage patientData={patientData} discharge={discharge} />
+    <AssessmentPages patientData={patientData} assessments={assessments} />
   </Document>
 );
 
@@ -1459,6 +1497,7 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
   const [plans, setPlans] = useState<FocusRecord[]>([]);
   const [handovers, setHandovers] = useState<HandoverRow[]>([]);
   const [discharge, setDischarge] = useState<DischargeRow | null>(null);
+  const [assessments, setAssessments] = useState<Assessments>(NO_ASSESSMENTS);
   const [sheets, setSheets] = useState<GraphicSheetImage[]>([]);
   const [vitalMeta, setVitalMeta] = useState<VitalMeta>({
     age_group: null, age_known: true, news2_applicable: true,
@@ -1546,6 +1585,24 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
         setDischarge(null);
       }
 
+      /* แบบประเมิน — แบบไหนโหลดไม่ได้ก็ข้ามเฉพาะแบบนั้น รายงานส่วนอื่นยังพิมพ์ได้ */
+      {
+        const load = async <T extends { record_datetime: string }>(path: string): Promise<T[]> => {
+          try {
+            const res = await axios.get(`/api/v1/nursing-records/${path}/${an}`, { headers });
+            const rows: T[] = res.data?.success ? (res.data.data ?? []) : [];
+            return [...rows].sort((x, y) => dayjs(x.record_datetime).unix() - dayjs(y.record_datetime).unix());
+          } catch (error) {
+            console.error(`Error fetching ${path} records:`, error);
+            return [];
+          }
+        };
+        const [braden, gcs, restraint] = await Promise.all([
+          load<BradenPrintRecord>('braden'), load<GCSPrintRecord>('gcs'), load<RestraintPrintRecord>('restraint'),
+        ]);
+        setAssessments({ braden, gcs, restraint });
+      }
+
       /*
         ฟอร์มปรอท: ใบละ 7 วันนับจากวันรับไว้ (เหมือนกระดาษ) จนถึงวันนี้ ไม่เกิน 12 ใบ
         ใบแรกใส่เสมอ ใบถัดไปใส่เฉพาะที่มีข้อมูล — โหลดไม่ได้ก็ข้ามไป รายงานส่วนอื่นยังพิมพ์ได้
@@ -1602,6 +1659,7 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
         <FullMedicalReport
           patientData={patientData} admit={admit}
           vitals={vitals} vitalMeta={vitalMeta} plans={plans} sheets={sheets} handovers={handovers} discharge={discharge}
+          assessments={assessments}
         />
       </PDFViewer>
     </div>

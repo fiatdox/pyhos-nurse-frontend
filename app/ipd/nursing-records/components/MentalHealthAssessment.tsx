@@ -15,7 +15,7 @@ import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type S
 import { VscSave, VscTrash } from 'react-icons/vsc';
 import {
   PiSmileySadBold, PiListBulletsBold, PiChartLineUpBold, PiPencilSimpleBold, PiClockBold, PiCaretDownFill, PiNotePencilBold,
-  PiClipboardTextBold, PiChatCircleDotsBold, PiFirstAidKitBold, PiWarningOctagonBold, PiArrowRightBold,
+  PiClipboardTextBold, PiChatCircleDotsBold, PiFirstAidKitBold, PiWarningOctagonBold, PiArrowRightBold, PiLightbulbBold,
 } from 'react-icons/pi';
 import ScoreTrendCharts from './ScoreTrendCharts';
 import { ChoiceButtons, type Choice } from './formKit';
@@ -158,6 +158,17 @@ type FormValues = Partial<Record<QKey, number>> & {
   record_datetime?: Dayjs; assessment_tool?: Tool; mood?: string; sleep_pattern?: string; appetite?: string;
   social_interaction?: string; interventions?: string; referral?: string; nurse_name?: string;
 };
+/**
+ * ขั้นต่อไปที่แนะนำจากผลครั้งล่าสุด (แนะนำเท่านั้น ไม่บังคับ):
+ * 2Q ผลบวก → 9Q · 9Q ตั้งแต่ 7 คะแนน → ST-5 ประเมินความเสี่ยงฆ่าตัวตาย
+ */
+const nextStep = (last?: MentalHealthRecord | null): { tool: Tool; why: string } | null => {
+  if (!last) return null;
+  if (last.assessment_tool === '2Q' && last.risk_level === 'positive') return { tool: '9Q', why: '2Q ครั้งล่าสุดผลบวก' };
+  if (last.assessment_tool === '9Q' && last.total_score >= 7) return { tool: 'ST-5', why: `9Q ครั้งล่าสุด ${last.total_score} คะแนน` };
+  return null;
+};
+
 const toFormValues = (r: MentalHealthRecord | null, tool: Tool): FormValues => {
   const t = r && isTool(r.assessment_tool) ? r.assessment_tool : tool;
   return {
@@ -191,6 +202,8 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
   const [records, setRecords] = useState<MentalHealthRecord[]>([]);
   /** รายการที่กำลังแก้ (null = ประเมินครั้งใหม่) */
   const [editing, setEditing] = useState<MentalHealthRecord | null>(null);
+  /** เครื่องมือเริ่มต้นตอนเปิดหน้า: ตามขั้นที่แนะนำ ไม่มีก็ตามครั้งล่าสุด */
+  const [initialTool, setInitialTool] = useState<Tool>('ST-5');
   const formTop = useRef<HTMLSpanElement>(null);
 
   const watched = (Form.useWatch([], { form, preserve: true }) ?? {}) as FormValues;
@@ -231,7 +244,10 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
           const p = Array.isArray(patientRes.data.data) ? patientRes.data.data[0] : patientRes.data.data;
           setPatient(p);
         }
-        await fetchRecords();
+        const rows = await fetchRecords();
+        const last = [...rows].sort((a, b) => dayjs(b.record_datetime).unix() - dayjs(a.record_datetime).unix())[0];
+        const t = nextStep(last)?.tool ?? (last && isTool(last.assessment_tool) ? last.assessment_tool : undefined);
+        if (t) setInitialTool(t);
       } catch (error) {
         console.error('Error fetching data:', error);
       } finally {
@@ -287,15 +303,15 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
           axios.put(`/api/v1/nursing-records/mental-health/${editing.id}`, { ...payload, amend_reason: reason }, { headers }));
         if (!res) return;
       } else await axios.post('/api/v1/nursing-records/mental-health', payload, { headers });
-      /* 2Q ผลบวก → เตรียมฟอร์ม 9Q ให้ประเมินต่อ */
-      const next2Q = !editing && t === '2Q' && riskLevel === 'positive';
+      /* 2Q ผลบวก → เตรียม 9Q · 9Q ≥ 7 → เตรียม ST-5 (เปลี่ยนเครื่องมือเองได้) */
+      const next = editing ? null : nextStep({ assessment_tool: t, risk_level: riskLevel, total_score: totalScore } as MentalHealthRecord);
       Swal.fire({
         icon: 'success', title: 'สำเร็จ',
-        text: editing ? 'แก้ไขการประเมินสำเร็จ' : next2Q ? 'บันทึก 2Q แล้ว (ผลบวก) — เปิดแบบ 9Q ให้ประเมินต่อ' : 'บันทึกการประเมินสำเร็จ',
+        text: editing ? 'แก้ไขการประเมินสำเร็จ' : next ? `บันทึก ${t} แล้ว (${levelLabel(riskLevel, t)}) — เปิดแบบ ${next.tool} ให้ประเมินต่อ` : 'บันทึกการประเมินสำเร็จ',
         confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง',
       });
       await fetchRecords();
-      startNew(next2Q ? '9Q' : t);
+      startNew(next?.tool ?? t);
       onSaved?.();
     } catch (error: unknown) {
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
@@ -320,6 +336,11 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
 
   const sortedRecords = [...records].sort((a, b) => dayjs(b.record_datetime).unix() - dayjs(a.record_datetime).unix());
   const latestRecord = sortedRecords[0];
+  const latestBy = (t: Tool) => sortedRecords.find(r => r.assessment_tool === t);
+  const countBy = (t: Tool) => records.filter(r => r.assessment_tool === t).length;
+  /** ขั้นต่อไปจากผลครั้งล่าสุด · liveNext = ขั้นต่อไปถ้าบันทึกผลที่กำลังกรอก */
+  const suggest = nextStep(latestRecord);
+  const liveNext = complete ? nextStep({ assessment_tool: tool, risk_level: liveLevel, total_score: liveScore } as MentalHealthRecord) : null;
   /* กราฟแนวโน้มแยกตามเครื่องมือ (คะแนนเต็มต่างกัน รวมกราฟเดียวอ่านผิด) */
   const toolRecords = records.filter(r => r.assessment_tool === tool);
   const trendPoints = toolRecords.map(r => ({
@@ -329,20 +350,26 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
   const scale = Array.from({ length: def.max + 1 }, (_, i) => i);
 
   const columns: ColumnsType<MentalHealthRecord> = [
-    /* ลำดับแถวตามที่แสดง (ใหม่สุด = 1) นับต่อเนื่องข้ามหน้า */
-    { title: <span className="whitespace-nowrap">ลำดับ</span>, key: 'no', width: 52, align: 'center', render: (_v, r) => <span className="tabular-nums text-gray-500">{sortedRecords.indexOf(r) + 1}</span> },
-    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? <span className="whitespace-nowrap tabular-nums">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
-    { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 60, align: 'center', render: (v) => v ? <Tag color={shiftColor[v] || 'default'} className="m-0 text-xs">{v}</Tag> : '-' },
-    { title: 'เครื่องมือ', dataIndex: 'assessment_tool', key: 'assessment_tool', width: 70, align: 'center' },
-    { title: 'คะแนน', dataIndex: 'total_score', key: 'total_score', width: 64, align: 'center', render: (v) => <b className="text-base tabular-nums">{v}</b> },
+    /* คอลัมน์ขวากว้าง 2/5 ของหน้า: เวรรวมไว้ใต้วันที่ · อารมณ์/พยาบาลแสดงเฉพาะจอกว้างมาก (ดูได้ในแถวที่กางออก) */
     {
-      title: 'ผล', key: 'risk_level', width: 140,
-      render: (_, r) => <Tag color={riskConfig[r.risk_level]?.color || 'default'} className="m-0 text-xs font-bold">{levelLabel(r.risk_level, r.assessment_tool)}</Tag>,
+      title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 108,
+      render: (v, r) => v ? (
+        <span className="text-xs leading-tight">
+          <span className="block whitespace-nowrap tabular-nums text-sm">{dayjs(v).format('DD/MM/YY HH:mm')}</span>
+          {r.shift && <span className="text-gray-500">เวร{r.shift}</span>}
+        </span>
+      ) : '-',
     },
-    { title: 'อารมณ์', dataIndex: 'mood', key: 'mood', width: 110, ellipsis: true },
-    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 120, ellipsis: true },
+    { title: 'เครื่องมือ', dataIndex: 'assessment_tool', key: 'assessment_tool', width: 62, align: 'center' },
+    { title: 'คะแนน', dataIndex: 'total_score', key: 'total_score', width: 56, align: 'center', render: (v) => <b className="text-base tabular-nums">{v}</b> },
     {
-      title: '', key: 'action', width: 80, align: 'center',
+      title: 'ผล', key: 'risk_level', width: 124,
+      render: (_, r) => <Tag color={riskConfig[r.risk_level]?.color || 'default'} className="m-0 whitespace-normal text-xs font-bold">{levelLabel(r.risk_level, r.assessment_tool)}</Tag>,
+    },
+    { title: 'อารมณ์', dataIndex: 'mood', key: 'mood', width: 100, ellipsis: true, responsive: ['xxl'] },
+    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 110, ellipsis: true, responsive: ['xxl'] },
+    {
+      title: '', key: 'action', width: 64, align: 'center',
       render: (_, r) => (
         <span className="inline-flex">
           <Button type="text" size="small" icon={<PiPencilSimpleBold />} aria-label="แก้ไข" onClick={() => startEdit(r)} />
@@ -390,9 +417,9 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
         {loading ? (
           <FormSkeleton />
         ) : (
-          <div className={embedded ? 'grid grid-cols-1 @3xl:grid-cols-5 gap-4' : 'grid grid-cols-1 lg:grid-cols-5 gap-4'}>
-            {/* ── ฟอร์ม ── */}
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}
+          <div className={embedded ? 'grid grid-cols-1 items-start gap-4 @3xl:grid-cols-5' : 'grid grid-cols-1 items-start gap-4 lg:grid-cols-5'}>
+            {/* ── ฟอร์ม (กว้าง 3/5 แบบหน้า Braden) ── */}
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
               title={<span ref={formTop} className={`font-bold text-sm ${editing ? 'text-blue-700' : 'text-teal-700'}`}>{editing ? `แก้ไขการประเมิน ${editing.assessment_tool}` : 'ประเมินสุขภาพจิต'}</span>}>
               {editing && (
                 <Alert type="info" showIcon className="mb-2!"
@@ -401,33 +428,41 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
                   action={<Button size="small" onClick={() => startNew()}>ประเมินครั้งใหม่</Button>} />
               )}
               <Form form={form} layout="vertical" onFinish={onFinish}
-                initialValues={toFormValues(null, 'ST-5')}
+                initialValues={toFormValues(null, initialTool)}
                 /* เปลี่ยนเครื่องมือ = ชุดคำถามใหม่ ล้างคำตอบเดิม (คะแนนคนละเกณฑ์) */
                 onValuesChange={(changed: FormValues) => {
                   if (changed.assessment_tool) form.resetFields([...Q_KEYS]);
                 }}
                 className="[&_.ant-form-item]:mb-0! [&_.ant-form-item-label]:pb-0.5 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600">
 
-                {/* เวลา */}
-                <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่ประเมิน">
-                  <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่ประเมิน"
-                    right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
-                  <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}
-                    extra={<span className="text-xs">เวรตั้งให้ตามเวลาที่เลือก</span>}>
-                    <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ประเมิน" />
-                  </Form.Item>
-                </section>
+                {/* เวลา + เครื่องมือ: เคียงกันเมื่อกว้างพอ */}
+                <div className="mb-3 grid grid-cols-1 items-stretch gap-3 @2xl:grid-cols-5 [&>section]:mb-0!">
+                  <section className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 @2xl:col-span-2" aria-label="เวลาที่ประเมิน">
+                    <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่ประเมิน"
+                      right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
+                    <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}
+                      extra={<span className="text-xs">เวรตั้งให้ตามเวลาที่เลือก</span>}>
+                      <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ประเมิน" />
+                    </Form.Item>
+                  </section>
 
-                {/* เครื่องมือ */}
-                <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="เครื่องมือประเมิน">
-                  <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiClipboardTextBold />} title="เครื่องมือประเมิน" />
-                  <Form.Item name="assessment_tool" rules={[{ required: true, message: 'เลือกเครื่องมือ' }]}>
-                    <ChoiceButtons<Tool> options={TOOL_CHOICES} cols={3} size="sm" onTone="border-teal-600 bg-teal-600 text-white" />
-                  </Form.Item>
-                </section>
+                  <section className="rounded-xl border border-teal-200 bg-teal-50/50 p-3 @2xl:col-span-3" aria-label="เครื่องมือประเมิน">
+                    <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiClipboardTextBold />} title="เครื่องมือประเมิน" />
+                    <Form.Item name="assessment_tool" rules={[{ required: true, message: 'เลือกเครื่องมือ' }]}>
+                      <ChoiceButtons<Tool> options={TOOL_CHOICES} cols={3} size="sm" onTone="border-teal-600 bg-teal-600 text-white" />
+                    </Form.Item>
+                    {suggest && !editing && suggest.tool !== tool && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900">
+                        <PiLightbulbBold className="shrink-0 text-sm" aria-hidden />
+                        <span className="min-w-0 flex-1">แนะนำประเมิน <b>{suggest.tool}</b> ต่อ เพราะ{suggest.why}</span>
+                        <Button size="small" onClick={() => startNew(suggest.tool)}>ใช้ {suggest.tool}</Button>
+                      </div>
+                    )}
+                  </section>
+                </div>
 
-                {/* คำถาม */}
-                <section className="mb-3 rounded-xl border border-violet-200 bg-violet-50/50 p-3" aria-label={`คำถาม ${def.title}`}>
+                {/* คำถาม: ข้อความกับปุ่มตอบอยู่แถวเดียวกันเมื่อกว้างพอ (ใช่/ไม่ใช่) */}
+                <section className="mb-3 rounded-xl border border-violet-200 bg-violet-50/50 p-3 @container/q" aria-label={`คำถาม ${def.title}`}>
                   <SectionHead className="border-violet-200 bg-violet-100 text-violet-800" icon={<PiChatCircleDotsBold />} title={`${def.title} · ${def.sub}`}
                     right={`ตอบแล้ว ${answered}/${def.questions.length}`} />
                   {tool === '9Q' && <div className="mb-2 text-xs text-gray-600">ในช่วง 2 สัปดาห์ที่ผ่านมา รวมทั้งวันนี้ ท่านมีอาการเหล่านี้บ่อยแค่ไหน</div>}
@@ -436,17 +471,19 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
                       const v = watched[q.key];
                       const done = v !== undefined && v !== null;
                       const danger = q.selfHarm && Number(v) > 0;
+                      const yesNo = def.options.length === 2;
                       return (
-                        <div key={`${tool}-${q.key}`} className={`rounded-lg border bg-white p-2.5 ${danger ? 'border-red-300 ring-1 ring-red-200' : q.selfHarm ? 'border-red-100' : 'border-violet-100'}`}>
-                          <div className="mb-2 flex items-start gap-2">
+                        <div key={`${tool}-${q.key}`}
+                          className={`rounded-lg border bg-white p-2.5 ${yesNo ? '@xl/q:flex @xl/q:items-center @xl/q:gap-3' : ''} ${danger ? 'border-red-300 ring-1 ring-red-200' : q.selfHarm ? 'border-red-100' : 'border-violet-100'}`}>
+                          <div className={`flex items-start gap-2 ${yesNo ? 'mb-2 @xl/q:mb-0 @xl/q:flex-1' : 'mb-2'}`}>
                             <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${done ? 'bg-violet-600 text-white' : 'bg-violet-100 text-violet-700'}`}>{i + 1}</span>
                             <span className="min-w-0 flex-1 text-sm font-semibold leading-relaxed">
                               {q.label}
                               {q.selfHarm && <Tag color="red" className="ml-1.5! align-middle text-[10px]!">ทำร้ายตนเอง</Tag>}
                             </span>
                           </div>
-                          <Form.Item name={q.key} rules={[{ required: true, message: 'กรุณาเลือกข้อนี้' }]}>
-                            <ChoiceButtons<number> options={def.options} cols={2} size={tool === '9Q' ? 'sm' : 'md'} onTone="border-violet-600 bg-violet-600 text-white" />
+                          <Form.Item name={q.key} rules={[{ required: true, message: 'กรุณาเลือกข้อนี้' }]} className={yesNo ? '@xl/q:w-56 @xl/q:shrink-0' : ''}>
+                            <ChoiceButtons<number> options={def.options} cols={yesNo ? 2 : 24} size="sm" onTone="border-violet-600 bg-violet-600 text-white" />
                           </Form.Item>
                         </div>
                       );
@@ -477,9 +514,9 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
                     </div>
                   </div>
                   {/* ขั้นต่อไปตามผล */}
-                  {complete && tool === '2Q' && liveLevel === 'positive' && !editing && (
+                  {complete && !editing && liveNext && (
                     <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-white/70 px-2.5 py-1.5 text-xs font-semibold text-red-800">
-                      <PiArrowRightBold aria-hidden /> ผลบวก — บันทึกแล้วระบบจะเปิดแบบ 9Q ให้ประเมินต่อ
+                      <PiArrowRightBold aria-hidden /> {levelLabel(liveLevel, tool)} — บันทึกแล้วระบบจะเปิดแบบ {liveNext.tool} ให้ประเมินต่อ
                     </div>
                   )}
                   {selfHarmYes && (
@@ -490,39 +527,39 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
                   )}
                 </section>
 
-                {/* ข้อมูลเพิ่มเติม */}
-                <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="ข้อมูลเพิ่มเติม">
-                  <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiNotePencilBold />} title="ข้อมูลเพิ่มเติม" />
-                  <Form.Item label="อารมณ์ (Mood)" name="mood" className="mb-2!">
-                    <ChoiceButtons<string> options={MOOD_CHOICES} cols={4} size="sm" allowClear onTone="border-sky-600 bg-sky-600 text-white" />
-                  </Form.Item>
-                  <div className="grid grid-cols-1 gap-2 @md:grid-cols-3">
-                    <Form.Item label="การนอนหลับ" name="sleep_pattern">
-                      <Input placeholder="เช่น นอนหลับได้ 6-7 ชม." />
+                {/* ข้อมูลเพิ่มเติม + การดูแล: เคียงกันเมื่อกว้างพอ */}
+                <div className="mb-3 grid grid-cols-1 items-start gap-3 @2xl:grid-cols-2 [&>section]:mb-0!">
+                  <section className="rounded-xl border border-sky-200 bg-sky-50/50 p-3 @container" aria-label="ข้อมูลเพิ่มเติม">
+                    <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiNotePencilBold />} title="ข้อมูลเพิ่มเติม" />
+                    <Form.Item label="อารมณ์ (Mood)" name="mood" className="mb-2!">
+                      <ChoiceButtons<string> options={MOOD_CHOICES} cols={24} size="sm" allowClear onTone="border-sky-600 bg-sky-600 text-white" />
                     </Form.Item>
-                    <Form.Item label="ความอยากอาหาร" name="appetite">
-                      <Input placeholder="เช่น รับประทานได้ปกติ" />
-                    </Form.Item>
-                    <Form.Item label="ปฏิสัมพันธ์สังคม" name="social_interaction">
-                      <Input placeholder="เช่น คุยกับญาติได้" />
-                    </Form.Item>
-                  </div>
-                </section>
+                    <div className="grid grid-cols-1 gap-2">
+                      <Form.Item label="การนอนหลับ" name="sleep_pattern">
+                        <Input placeholder="เช่น นอนหลับได้ 6-7 ชม." />
+                      </Form.Item>
+                      <Form.Item label="ความอยากอาหาร" name="appetite">
+                        <Input placeholder="เช่น รับประทานได้ปกติ" />
+                      </Form.Item>
+                      <Form.Item label="ปฏิสัมพันธ์สังคม" name="social_interaction">
+                        <Input placeholder="เช่น คุยกับญาติได้" />
+                      </Form.Item>
+                    </div>
+                  </section>
 
-                {/* การดูแล */}
-                <section className="mb-3 rounded-xl border border-gray-200 bg-gray-50/60 p-3" aria-label="การพยาบาลและการส่งต่อ">
-                  <SectionHead className="border-gray-200 bg-gray-100 text-gray-700" icon={<PiFirstAidKitBold />} title="การพยาบาลและการส่งต่อ" />
-                  <Form.Item label="การจัดการ/การพยาบาล" name="interventions" className="mb-2!">
-                    <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="เช่น รับฟัง ให้กำลังใจ ดูแลความปลอดภัย" />
-                  </Form.Item>
-                  <Form.Item label="การส่งต่อ (Referral)" name="referral">
-                    <Input placeholder="เช่น ส่งต่อจิตแพทย์ นักจิตวิทยา" />
-                  </Form.Item>
-                </section>
-
-                <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ" className="mb-2!">
-                  <Input disabled />
-                </Form.Item>
+                  <section className="rounded-xl border border-gray-200 bg-gray-50/60 p-3" aria-label="การพยาบาลและการส่งต่อ">
+                    <SectionHead className="border-gray-200 bg-gray-100 text-gray-700" icon={<PiFirstAidKitBold />} title="การพยาบาลและการส่งต่อ" />
+                    <Form.Item label="การจัดการ/การพยาบาล" name="interventions" className="mb-2!">
+                      <TextArea autoSize={{ minRows: 4, maxRows: 8 }} placeholder="เช่น รับฟัง ให้กำลังใจ ดูแลความปลอดภัย" />
+                    </Form.Item>
+                    <Form.Item label="การส่งต่อ (Referral)" name="referral" className="mb-2!">
+                      <Input placeholder="เช่น ส่งต่อจิตแพทย์ นักจิตวิทยา" />
+                    </Form.Item>
+                    <Form.Item label="พยาบาลผู้ประเมิน" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+                      <Input disabled />
+                    </Form.Item>
+                  </section>
+                </div>
 
                 {/* ปุ่มบันทึกติดล่างจอ ไม่ต้องเลื่อนหาท้ายฟอร์มยาว (สำคัญบนมือถือ) */}
                 <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
@@ -536,40 +573,73 @@ export default function MentalHealthAssessment({ an, embedded = false, onSaved }
               </Form>
             </Card>
 
-            {/* ── แนวโน้ม + ประวัติ ── */}
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
-              title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiChartLineUpBold aria-hidden /> แนวโน้ม {def.title} <span className="font-normal text-gray-500">({toolRecords.length} ครั้ง)</span></span>}>
-              {toolRecords.length > 0 ? (
-                <ScoreTrendCharts points={trendPoints} zones={ZONES[tool]} min={0} max={def.max} totalTitle={`${def.title} รวม`}
-                  items={def.questions.map((q, i) => ({ key: q.key, label: `ข้อ ${i + 1}`, min: 0, max: tool === '9Q' ? 3 : 1 }))}
-                  onPick={id => { const r = records.find(x => x.id === id); if (r) startEdit(r); }} selectedId={editing?.id ?? null} />
-              ) : (
-                <div className="py-8 text-center text-sm text-gray-500">
-                  ยังไม่มีการประเมินด้วย {def.title}
-                  <div className="mt-1 text-xs text-gray-400">กราฟแยกตามเครื่องมือที่เลือกด้านซ้าย เพราะคะแนนเต็มต่างกัน</div>
+            {/* ── ผลล่าสุดแต่ละเครื่องมือ + แนวโน้ม + ประวัติ ── */}
+            <div className={`min-w-0 space-y-4 ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}>
+              <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+                title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiChartLineUpBold aria-hidden /> ผลล่าสุดและแนวโน้ม</span>}>
+                {/* กดการ์ด = เปลี่ยนเครื่องมือในฟอร์มและกราฟ */}
+                <div className="grid grid-cols-3 gap-2" role="group" aria-label="ผลล่าสุดแต่ละเครื่องมือ">
+                  {(Object.keys(TOOLS) as Tool[]).map(t => {
+                    const last = latestBy(t);
+                    const cfg = last ? riskConfig[last.risk_level] : undefined;
+                    const tn = TONE[cfg?.tone ?? 'none'];
+                    const on = t === tool;
+                    const rec = suggest?.tool === t && !editing;
+                    return (
+                      <button key={t} type="button" aria-pressed={on} onClick={() => { if (!on) startNew(t); }}
+                        className={`relative cursor-pointer rounded-xl border p-2 text-left transition-shadow hover:shadow-md ${on ? 'border-teal-500 ring-2 ring-teal-200' : 'border-gray-200'} ${last ? tn.sec : 'bg-white'}`}>
+                        {rec && <span className="absolute -top-2 right-1.5 rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">แนะนำ</span>}
+                        <div className="text-xs font-bold text-gray-700">{t}</div>
+                        {last ? (
+                          <>
+                            <div className={`text-2xl font-bold leading-tight tabular-nums ${tn.num}`}>{last.total_score}<span className="text-xs font-normal text-gray-500">/{TOOLS[t].max}</span></div>
+                            <div className="truncate text-[11px] font-semibold text-gray-700">{levelLabel(last.risk_level, t)}</div>
+                            <div className="text-[11px] text-gray-500 tabular-nums">{dayjs(last.record_datetime).format('DD/MM HH:mm')} · {countBy(t)} ครั้ง</div>
+                          </>
+                        ) : (
+                          <div className="mt-1 text-[11px] text-gray-400">ยังไม่เคยประเมิน</div>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
 
-              <div className="mb-2 mt-4 flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการประเมินทั้งหมด</div>
-              <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
-                pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 760 }} locale={{ emptyText: 'ยังไม่มีการประเมิน' }}
-                rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
-                expandable={{
-                  expandedRowRender: r => (
-                    <div className="flex flex-wrap items-start justify-between gap-3 text-xs">
-                      <div className="min-w-0 space-y-0.5 text-gray-700">
+                <div className="mt-4">
+                  {toolRecords.length > 0 ? (
+                    <ScoreTrendCharts points={trendPoints} zones={ZONES[tool]} min={0} max={def.max} totalTitle={`แนวโน้ม ${def.title} (${toolRecords.length} ครั้ง)`}
+                      /* กราฟรายข้อมีประโยชน์เมื่อมีอย่างน้อย 2 ครั้ง */
+                      items={toolRecords.length >= 2 ? def.questions.map((q, i) => ({ key: q.key, label: `ข้อ ${i + 1}`, min: 0, max: tool === '9Q' ? 3 : 1 })) : []}
+                      onPick={id => { const r = records.find(x => x.id === id); if (r) startEdit(r); }} selectedId={editing?.id ?? null} />
+                  ) : (
+                    <div className="py-6 text-center text-sm text-gray-500">
+                      ยังไม่มีการประเมินด้วย {def.title}
+                      <div className="mt-1 text-xs text-gray-400">กราฟแยกตามเครื่องมือ เพราะคะแนนเต็มต่างกัน</div>
+                    </div>
+                  )}
+                </div>
+              </Card>
+
+              <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+                title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการประเมินทั้งหมด <span className="font-normal text-gray-500">({records.length} ครั้ง)</span></span>}>
+                <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
+                  pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 420 }} locale={{ emptyText: 'ยังไม่มีการประเมิน' }}
+                  rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
+                  expandable={{
+                    expandedRowRender: r => (
+                      <div className="space-y-0.5 text-xs text-gray-700">
+                        {r.mood && <div><b>อารมณ์:</b> {r.mood}</div>}
                         {r.sleep_pattern && <div><b>นอน:</b> {r.sleep_pattern}</div>}
                         {r.appetite && <div><b>อาหาร:</b> {r.appetite}</div>}
                         {r.social_interaction && <div><b>ปฏิสัมพันธ์:</b> {r.social_interaction}</div>}
                         <div className="whitespace-pre-line"><b>การจัดการ:</b> {r.interventions || '-'}</div>
                         {r.referral && <div><b>ส่งต่อ:</b> {r.referral}</div>}
+                        <div className="flex justify-end pt-1"><SignatureLine rec={r} table="assessments" id={r.id} label="ประเมินโดย" /></div>
                       </div>
-                      <SignatureLine rec={r} table="assessments" id={r.id} label="ประเมินโดย" />
-                    </div>
-                  ),
-                }}
-                className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-50! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
-            </Card>
+                    ),
+                  }}
+                  className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-50! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
+              </Card>
+            </div>
           </div>
         )}
       </div>

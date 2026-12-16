@@ -126,11 +126,12 @@ const info = (label: string, value: string) => (
   <Text style={{ marginRight: 14, fontSize: 8 }}><Text style={{ color: C.muted }}>{label}: </Text><Text style={{ fontWeight: 'bold' }}>{value || '-'}</Text></Text>
 );
 
-export default function BradenPDF({ rec, patient, followUps, printedBy }: {
+/** หน้าใบพิมพ์ 1 หน้า — ใช้ทั้งในใบพิมพ์เดี่ยว (BradenPDF) และในสรุปเวชระเบียน (section = เลขหัวข้อหน้าชื่อฟอร์ม · หัวกระดาษใช้ชื่อสรุปเวชระเบียนเหมือนหน้าอื่นในเล่ม) */
+export function BradenPage({ rec, patient, followUps, section }: {
   rec: BradenPrintRecord; patient: PatientData;
   /** การประเมินครั้งถัดไปของ AN เดียวกัน (เติมในตารางติดตาม 2 แถว) */
   followUps: BradenPrintRecord[];
-  printedBy: string;
+  section?: string;
 }) {
   Font.registerHyphenationCallback(thaiBreaks);
   const total = rec.total_score;
@@ -144,11 +145,11 @@ export default function BradenPDF({ rec, patient, followUps, printedBy }: {
   const rows = [followUps[0] ?? null, followUps[1] ?? null];
 
   return (
-    <Document title={`แบบประเมินความเสี่ยงแผลกดทับ HN ${patient.hn}`} author={printedBy}>
+    <>
       {/* wrap={false} = หน้าเดียวเสมอ ไม่ล้นไปหน้าใหม่ */}
       <Page size="A4" style={s.page} wrap={false}>
-        <FormHeader patient={patient} title="แบบประเมินความเสี่ยงแผลกดทับและแผนการพยาบาลเฝ้าระวัง (Braden Scale)"
-          docTitle="บันทึกทางการพยาบาล" docTitleEn="IPD NURSING RECORD" />
+        <FormHeader patient={patient} title={`${section ? `${section}. ` : ''}แบบประเมินความเสี่ยงแผลกดทับและแผนการพยาบาลเฝ้าระวัง (Braden Scale)`}
+          {...(section ? {} : { docTitle: "บันทึกทางการพยาบาล", docTitleEn: "IPD NURSING RECORD" })} />
         <FormFooter />
         <View style={s.info}>
           {info('วันเวลาที่ประเมิน', `${thDate(rec.record_datetime, true)}${rec.shift ? ` (เวร${rec.shift})` : ''}`)}
@@ -305,6 +306,16 @@ export default function BradenPDF({ rec, patient, followUps, printedBy }: {
         </View>
 
       </Page>
+    </>
+  );
+}
+
+export default function BradenPDF({ printedBy, ...props }: {
+  rec: BradenPrintRecord; patient: PatientData; followUps: BradenPrintRecord[]; printedBy: string;
+}) {
+  return (
+    <Document title={`แบบประเมินความเสี่ยงแผลกดทับ HN ${props.patient.hn}`} author={printedBy}>
+      <BradenPage {...props} />
     </Document>
   );
 }

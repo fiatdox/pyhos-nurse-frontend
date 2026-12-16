@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, Form, DatePicker, Button, Tag, Table, Popconfirm, Alert, Switch } from 'antd';
+import dynamic from 'next/dynamic';
+import { Card, Form, DatePicker, Button, Tag, Table, Popconfirm, Alert, Switch, Tooltip } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
 import SectionHead from '@/app/components/SectionHead';
 import type { ColumnsType } from 'antd/es/table';
@@ -13,10 +14,14 @@ import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
 import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash } from 'react-icons/vsc';
-import { PiHandGrabbingBold, PiListBulletsBold, PiPencilSimpleBold, PiClockBold, PiHeartbeatBold, PiNotePencilBold, PiWarningBold, PiCheckCircleBold } from 'react-icons/pi';
+import { PiHandGrabbingBold, PiListBulletsBold, PiPencilSimpleBold, PiClockBold, PiHeartbeatBold, PiNotePencilBold, PiWarningBold, PiCheckCircleBold, PiPrinterBold } from 'react-icons/pi';
 import { ChoiceButtons, ChipSelect, asText, type Choice } from './formKit';
+import type { PatientRow } from '@/app/lib/pdfFormHeader';
+import { restraintTypes, restraintSites, indications, MONITOR } from './restraintData';
 
 const { TextArea } = Input;
+/* @react-pdf ทำงานเฉพาะเบราว์เซอร์ และโหลดเมื่อกดพิมพ์เท่านั้น */
+const RestraintPrintModal = dynamic(() => import('./RestraintPrintModal'), { ssr: false });
 
 interface PatientInfo {
   admission_list_id: number;
@@ -58,15 +63,6 @@ interface RestraintRec extends SignatureMeta {
   nurse_name?: string;
 }
 
-const restraintTypes = [
-  'สายรัดข้อมือ (Wrist restraint)', 'สายรัดข้อเท้า (Ankle restraint)', 'เสื้อผูกยึด (Vest/Jacket restraint)',
-  'ถุงมือป้องกัน (Mitt restraint)', 'ที่กั้นเตียง (Side rails)', 'อื่นๆ',
-];
-const restraintSites = ['ข้อมือซ้าย', 'ข้อมือขวา', 'ข้อเท้าซ้าย', 'ข้อเท้าขวา', 'ลำตัว', 'มือซ้าย', 'มือขวา', 'ทั้ง 4 extremities'];
-const indications = [
-  'ป้องกันดึงท่อช่วยหายใจ (ETT)', 'ป้องกันดึงสาย IV / สายต่างๆ', 'ป้องกันทำร้ายตนเอง', 'ป้องกันทำร้ายผู้อื่น',
-  'สับสน กระสับกระส่าย (Agitation/Delirium)', 'ป้องกันพลัดตกจากเตียง', 'อื่นๆ',
-];
 /** สถานะ: สีแยกชัด (ผูกอยู่ = แดง · ปลดชั่วคราว = ส้ม · หยุดผูกยึด = เขียว) */
 const STATUS: Choice<RestraintRec['status']>[] = [
   { value: 'active', label: 'กำลังผูกยึด', sub: 'Active', onTone: 'border-red-600 bg-red-600 text-white' },
@@ -78,15 +74,6 @@ const statusConfig: Record<string, { label: string; color: string }> = {
   released: { label: 'ปลดชั่วคราว', color: 'orange' },
   discontinued: { label: 'หยุดผูกยึด', color: 'green' },
 };
-/** การเฝ้าระวัง: คีย์ในฟอร์ม → ฟิลด์ที่บันทึก · 2 ข้อแรกจำเป็นทุกเวร (ฟอร์มปรอทเตือน ! ถ้าไม่ได้ตรวจ) */
-const MONITOR: { key: keyof RestraintRec; label: string; must?: boolean }[] = [
-  { key: 'circulation_check', label: 'ตรวจการไหลเวียนเลือด', must: true },
-  { key: 'skin_check', label: 'ตรวจผิวหนัง', must: true },
-  { key: 'repositioning', label: 'จัดท่า' },
-  { key: 'rom_exercise', label: 'ROM exercise' },
-  { key: 'nutrition_hydration', label: 'อาหาร/น้ำ' },
-  { key: 'toileting', label: 'ขับถ่าย' },
-];
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
 const SHIFT_TIME: Record<string, string> = { 'ดึก': '00–08', 'เช้า': '08–16', 'บ่าย': '16–24' };
@@ -138,6 +125,8 @@ export default function RestraintRecord({ an, embedded = false, onSaved, initial
   const [patient, setPatient] = useState<PatientInfo | null>(null);
   const [records, setRecords] = useState<RestraintRec[]>([]);
   const [editing, setEditing] = useState<RestraintRec | null>(null);
+  /** บันทึกที่กำลังเปิดดูใบพิมพ์ */
+  const [printing, setPrinting] = useState<RestraintRec | null>(null);
   /** บันทึกล่าสุดที่ยังผูกยึดอยู่ — ใช้เติมข้อมูลการผูกยึดให้ตอนลงเวรใหม่ */
   const [carry, setCarry] = useState<RestraintRec | null>(null);
   const formTop = useRef<HTMLSpanElement>(null);
@@ -281,10 +270,20 @@ export default function RestraintRecord({ an, embedded = false, onSaved, initial
     return dayjs(first.record_datetime);
   })();
   const checksOf = (r: RestraintRec) => MONITOR.filter(m => r[m.key]).length;
+  /** 6 บันทึกล่าสุด (ใหม่ → เก่า) สำหรับตารางเช็กการเฝ้าระวัง */
+  const recentChecks = sortedRecords.slice(0, 6);
 
   const columns: ColumnsType<RestraintRec> = [
-    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? <span className="whitespace-nowrap tabular-nums">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
-    { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 60, align: 'center', render: (v) => v ? <Tag color={shiftColor[v] || 'default'} className="m-0 text-xs">{v}</Tag> : '-' },
+    /* คอลัมน์ขวากว้าง 2/5: เวรรวมใต้วันที่ · ชื่อพยาบาลแสดงเฉพาะจอกว้างมาก (ดูได้ในแถวที่กางออก) */
+    {
+      title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 108,
+      render: (v, r) => v ? (
+        <span className="text-xs leading-tight">
+          <span className="block whitespace-nowrap tabular-nums text-sm">{dayjs(v).format('DD/MM/YY HH:mm')}</span>
+          <span className="text-gray-500">เวร{r.shift || shiftOfTime(dayjs(v))}</span>
+        </span>
+      ) : '-',
+    },
     { title: 'สถานะ', dataIndex: 'status', key: 'status', width: 110, align: 'center', render: (v) => <Tag color={statusConfig[v]?.color} className="m-0 font-bold text-xs">{statusConfig[v]?.label ?? v}</Tag> },
     {
       title: 'เฝ้าระวัง', key: 'checks', width: 110, align: 'center',
@@ -293,11 +292,12 @@ export default function RestraintRecord({ an, embedded = false, onSaved, initial
         return <span className={`whitespace-nowrap text-xs font-semibold ${r.status === 'active' && !ok ? 'text-red-700' : 'text-gray-700'}`}>{checksOf(r)}/{MONITOR.length}{r.status === 'active' && !ok ? ' · ยังไม่ตรวจ' : ''}</span>;
       },
     },
-    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 120, ellipsis: true },
+    { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 110, ellipsis: true, responsive: ['xxl'] },
     {
-      title: '', key: 'action', width: 80, align: 'center',
+      title: '', key: 'action', width: 92, align: 'center',
       render: (_, r) => (
         <span className="inline-flex">
+          <Tooltip title="พิมพ์ใบบันทึก"><Button type="text" size="small" icon={<PiPrinterBold />} aria-label="พิมพ์ใบบันทึก" onClick={() => setPrinting(r)} /></Tooltip>
           <Button type="text" size="small" icon={<PiPencilSimpleBold />} aria-label="แก้ไข" onClick={() => startEdit(r)} />
           <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(r.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
             <Button type="text" danger size="small" icon={<VscTrash />} aria-label="ลบ" />
@@ -336,8 +336,9 @@ export default function RestraintRecord({ an, embedded = false, onSaved, initial
         {loading ? (
           <FormSkeleton />
         ) : (
-          <div className={embedded ? 'grid grid-cols-1 @3xl:grid-cols-5 gap-4' : 'grid grid-cols-1 lg:grid-cols-5 gap-4'}>
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}
+          <div className={embedded ? 'grid grid-cols-1 items-start gap-4 @3xl:grid-cols-5' : 'grid grid-cols-1 items-start gap-4 lg:grid-cols-5'}>
+            {/* ── ฟอร์ม (กว้าง 3/5 แบบหน้า Braden) ── */}
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
               title={<span ref={formTop} className={`font-bold text-sm ${editing ? 'text-blue-700' : 'text-rose-700'}`}>{editing ? 'แก้ไขบันทึกการผูกยึด' : 'บันทึกการผูกยึด'}</span>}>
               {editing ? (
                 <Alert type="info" showIcon className="mb-2!"
@@ -351,80 +352,102 @@ export default function RestraintRecord({ an, embedded = false, onSaved, initial
               <Form form={form} layout="vertical" onFinish={onFinish}
                 initialValues={toFormValues(editing, initialAt ?? dayjs(), editing ? null : carry)}
                 className="[&_.ant-form-item]:mb-0! [&_.ant-form-item-label]:pb-0.5 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600">
-                <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่บันทึก">
-                  <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่บันทึก"
-                    right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
-                  <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}>
-                    <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่บันทึก" />
-                  </Form.Item>
-                </section>
 
+                {/* เวลา + สถานะ */}
+                <div className="mb-3 grid grid-cols-1 items-stretch gap-3 @2xl:grid-cols-5 [&>section]:mb-0!">
+                  <section className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 @2xl:col-span-2" aria-label="เวลาที่บันทึก">
+                    <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่บันทึก"
+                      right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
+                    <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}>
+                      <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่บันทึก" />
+                    </Form.Item>
+                  </section>
+                  <section className="rounded-xl border border-red-200 bg-red-50/50 p-3 @2xl:col-span-3" aria-label="สถานะ">
+                    <SectionHead className="border-red-200 bg-red-100 text-red-800" icon={<PiHandGrabbingBold />} title={<><span className="text-red-500">* </span>สถานะ</>} />
+                    <Form.Item name="status" rules={[{ required: true, message: 'เลือกสถานะ' }]}>
+                      <ChoiceButtons<RestraintRec['status']> options={STATUS} cols={3} size="sm" />
+                    </Form.Item>
+                  </section>
+                </div>
+
+                {/* การผูกยึด: อุปกรณ์/ตำแหน่ง | ข้อบ่งชี้/คำสั่งแพทย์ */}
                 <section className="mb-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3" aria-label="การผูกยึด">
                   <SectionHead className="border-rose-200 bg-rose-100 text-rose-800" icon={<PiHandGrabbingBold />} title="การผูกยึด" />
-                  <div className="mb-1 text-xs font-semibold text-gray-600"><span className="text-red-500">* </span>สถานะ</div>
-                  <Form.Item name="status" rules={[{ required: true, message: 'เลือกสถานะ' }]}>
-                    <ChoiceButtons<RestraintRec['status']> options={STATUS} cols={3} />
-                  </Form.Item>
-                  <div className="mb-1 mt-3 text-xs font-semibold text-gray-600"><span className="text-red-500">* </span>ชนิดอุปกรณ์</div>
-                  <Form.Item name="restraint_type" rules={[{ required: true, message: 'เลือกชนิดอุปกรณ์' }]}>
-                    <ChipSelect single options={restraintTypes} onTone="border-rose-600 bg-rose-600 text-white" />
-                  </Form.Item>
-                  <div className="mb-1 mt-3 text-xs font-semibold text-gray-600">ตำแหน่งที่ผูกยึด (เลือกได้หลายตำแหน่ง)</div>
-                  <Form.Item name="restraint_site">
-                    <ChipSelect options={restraintSites} onTone="border-rose-600 bg-rose-600 text-white" />
-                  </Form.Item>
-                  <div className="mb-1 mt-3 text-xs font-semibold text-gray-600"><span className="text-red-500">* </span>ข้อบ่งชี้</div>
-                  <Form.Item name="indication" rules={[{ required: true, message: 'เลือกข้อบ่งชี้' }]}>
-                    <ChipSelect single options={indications} onTone="border-rose-600 bg-rose-600 text-white" />
-                  </Form.Item>
-                  <div className="mt-3 flex items-center gap-2 rounded-lg border border-rose-100 bg-white px-3 py-2">
-                    <Form.Item name="physician_order" valuePropName="checked"><Switch /></Form.Item>
-                    <span className="text-sm font-semibold">มีคำสั่งแพทย์ (Physician order)</span>
-                  </div>
-                </section>
-
-                <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="เวลาผูกยึด">
-                  <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiClockBold />} title="เวลาผูก / ปลด"
-                    right={watched.start_time ? <span className="text-xs">{watched.release_time ? 'ผูกรวม' : 'ถึงเวลาบันทึก ผูกมาแล้ว'} {span(dayjs(watched.start_time), dayjs(watched.release_time ?? watched.record_datetime ?? dayjs()))}</span> : undefined} />
-                  <div className="grid grid-cols-2 gap-2">
-                    <Form.Item label="เวลาเริ่มผูก" name="start_time">
-                      <DatePicker showTime format="DD/MM/YY HH:mm" className="w-full" />
-                    </Form.Item>
-                    <Form.Item label="เวลาปลด" name="release_time">
-                      <DatePicker showTime format="DD/MM/YY HH:mm" className="w-full" />
-                    </Form.Item>
-                  </div>
-                  <Form.Item label="ระยะเวลาที่ปลด (เช่น ปลดทุก 2 ชม. ครั้งละ 15 นาที)" name="duration" className="mt-2!">
-                    <Input placeholder="เช่น 15 นาที" />
-                  </Form.Item>
-                </section>
-
-                <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="การเฝ้าระวัง">
-                  <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiHeartbeatBold />} title="การเฝ้าระวังในเวรนี้"
-                    right={`${monitored.size}/${MONITOR.length}`} />
-                  <Form.Item name="monitoring">
-                    <ChipSelect options={MONITOR.map(m => ({ value: String(m.key), label: <>{m.label}{m.must && <span className="ml-0.5 text-red-500">*</span>}</> }))} />
-                  </Form.Item>
-                  {watched.status === 'active' && mustMissing.length > 0 && (
-                    <div className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-red-700">
-                      <PiWarningBold aria-hidden /> ยังผูกยึดอยู่ ควรตรวจ: {mustMissing.map(m => m.label).join(' · ')} (ฟอร์มปรอทจะขึ้น ! ในเวรนี้)
+                  <div className="grid grid-cols-1 gap-x-4 @2xl:grid-cols-2">
+                    <div>
+                      <div className="mb-1 text-xs font-semibold text-gray-600"><span className="text-red-500">* </span>ชนิดอุปกรณ์</div>
+                      <Form.Item name="restraint_type" rules={[{ required: true, message: 'เลือกชนิดอุปกรณ์' }]}>
+                        <ChipSelect single options={restraintTypes} onTone="border-rose-600 bg-rose-600 text-white" />
+                      </Form.Item>
+                      <div className="mb-1 mt-3 text-xs font-semibold text-gray-600">ตำแหน่งที่ผูกยึด (เลือกได้หลายตำแหน่ง)</div>
+                      <Form.Item name="restraint_site">
+                        <ChipSelect options={restraintSites} onTone="border-rose-600 bg-rose-600 text-white" />
+                      </Form.Item>
                     </div>
-                  )}
+                    <div className="mt-3 @2xl:mt-0">
+                      <div className="mb-1 text-xs font-semibold text-gray-600"><span className="text-red-500">* </span>ข้อบ่งชี้</div>
+                      <Form.Item name="indication" rules={[{ required: true, message: 'เลือกข้อบ่งชี้' }]}>
+                        <ChipSelect single options={indications} onTone="border-rose-600 bg-rose-600 text-white" />
+                      </Form.Item>
+                      <div className="mt-3 flex items-center gap-2 rounded-lg border border-rose-100 bg-white px-3 py-2">
+                        <Form.Item name="physician_order" valuePropName="checked"><Switch /></Form.Item>
+                        <span className="text-sm font-semibold">มีคำสั่งแพทย์ (Physician order)</span>
+                      </div>
+                    </div>
+                  </div>
                 </section>
+
+                {/* เวลาผูก/ปลด + การเฝ้าระวัง */}
+                <div className="mb-3 grid grid-cols-1 items-stretch gap-3 @2xl:grid-cols-2 [&>section]:mb-0!">
+                  <section className="rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="เวลาผูกยึด">
+                    <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiClockBold />} title="เวลาผูก / ปลด" />
+                    {watched.start_time && (
+                      <div className="mb-2 text-xs font-semibold text-sky-900">
+                        {watched.release_time ? 'ผูกรวม' : 'ถึงเวลาบันทึก ผูกมาแล้ว'} {span(dayjs(watched.start_time), dayjs(watched.release_time ?? watched.record_datetime ?? dayjs()))}
+                      </div>
+                    )}
+                    <div className="grid grid-cols-2 gap-2">
+                      <Form.Item label="เวลาเริ่มผูก" name="start_time">
+                        <DatePicker showTime format="DD/MM/YY HH:mm" className="w-full" />
+                      </Form.Item>
+                      <Form.Item label="เวลาปลด" name="release_time">
+                        <DatePicker showTime format="DD/MM/YY HH:mm" className="w-full" />
+                      </Form.Item>
+                    </div>
+                    <Form.Item label="ระยะเวลาที่ปลด (เช่น ปลดทุก 2 ชม. ครั้งละ 15 นาที)" name="duration" className="mt-2!">
+                      <Input placeholder="เช่น 15 นาที" />
+                    </Form.Item>
+                  </section>
+
+                  <section className="rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="การเฝ้าระวัง">
+                    <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiHeartbeatBold />} title="การเฝ้าระวังในเวรนี้"
+                      right={`${monitored.size}/${MONITOR.length}`} />
+                    <Form.Item name="monitoring">
+                      <ChipSelect options={MONITOR.map(m => ({ value: String(m.key), label: <>{m.label}{m.must && <span className="ml-0.5 text-red-500">*</span>}</> }))} />
+                    </Form.Item>
+                    <Button size="small" className="mt-2" onClick={() => form.setFieldValue('monitoring', MONITOR.map(m => String(m.key)))}>ทำครบทุกข้อ</Button>
+                    {watched.status === 'active' && mustMissing.length > 0 && (
+                      <div className="mt-2 flex items-start gap-1.5 text-xs font-semibold text-red-700">
+                        <PiWarningBold className="mt-0.5 shrink-0" aria-hidden /> ยังผูกยึดอยู่ ควรตรวจ: {mustMissing.map(m => m.label).join(' · ')} (ฟอร์มปรอทจะขึ้น ! ในเวรนี้)
+                      </div>
+                    )}
+                  </section>
+                </div>
 
                 <section className="mb-3 rounded-xl border border-gray-200 bg-gray-50/60 p-3" aria-label="การตอบสนอง">
                   <SectionHead className="border-gray-200 bg-gray-100 text-gray-700" icon={<PiNotePencilBold />} title="การตอบสนองและภาวะแทรกซ้อน" />
-                  <Form.Item label="การตอบสนองของผู้ป่วย" name="patient_response" className="mb-2!">
-                    <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="เช่น สงบลง ไม่ดึงสาย..." />
-                  </Form.Item>
-                  <Form.Item label="ภาวะแทรกซ้อน" name="complications">
-                    <TextArea autoSize={{ minRows: 1, maxRows: 6 }} placeholder="เช่น ผิวหนังถลอก บวม ปลายมือเย็น (ไม่มีเว้นว่าง)" />
+                  <div className="grid grid-cols-1 gap-2 @2xl:grid-cols-2">
+                    <Form.Item label="การตอบสนองของผู้ป่วย" name="patient_response">
+                      <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="เช่น สงบลง ไม่ดึงสาย..." />
+                    </Form.Item>
+                    <Form.Item label="ภาวะแทรกซ้อน" name="complications">
+                      <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="เช่น ผิวหนังถลอก บวม ปลายมือเย็น (ไม่มีเว้นว่าง)" />
+                    </Form.Item>
+                  </div>
+                  <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ" className="mt-2!">
+                    <Input disabled />
                   </Form.Item>
                 </section>
-
-                <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ" className="mb-2!">
-                  <Input disabled />
-                </Form.Item>
 
                 <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
                   <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving} className="w-full shadow-md" size="large">
@@ -434,48 +457,108 @@ export default function RestraintRecord({ an, embedded = false, onSaved, initial
               </Form>
             </Card>
 
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
-              title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการผูกยึด <span className="font-normal text-gray-500">({records.length} ครั้ง)</span></span>}>
-              {/* สรุปสถานะตอนนี้ */}
-              {ongoing && episodeStart ? (
-                <div className="mb-3 flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-600 text-xl text-white"><PiHandGrabbingBold aria-hidden /></span>
-                  <div className="min-w-0 text-sm">
-                    <div className="font-bold text-red-800">กำลังผูกยึด · ผูกมาแล้ว {span(episodeStart, dayjs())}</div>
-                    <div className="text-xs text-gray-600">{asText(ongoing.restraint_type)}{ongoing.restraint_site?.length ? ` · ${ongoing.restraint_site.join(', ')}` : ''} · บันทึกล่าสุด {dayjs(ongoing.record_datetime).format('DD/MM HH:mm')} ({span(dayjs(ongoing.record_datetime), dayjs())} ที่แล้ว)</div>
+            {/* ── สถานะตอนนี้ + การเฝ้าระวังล่าสุด + ประวัติ ── */}
+            <div className={`min-w-0 space-y-4 ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}>
+              <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+                title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiHandGrabbingBold aria-hidden /> สถานะการผูกยึด</span>}>
+                {ongoing && episodeStart ? (
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-3">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-600 text-xl text-white"><PiHandGrabbingBold aria-hidden /></span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-red-800">กำลังผูกยึด</div>
+                        <div className="text-2xl font-bold leading-tight text-red-700">{span(episodeStart, dayjs())}</div>
+                      </div>
+                    </div>
+                    <dl className="mt-2 space-y-0.5 text-xs text-gray-700">
+                      <div className="flex gap-1.5"><dt className="w-16 shrink-0 font-bold text-gray-500">อุปกรณ์</dt><dd className="m-0">{asText(ongoing.restraint_type)}{ongoing.restraint_site?.length ? ` · ${ongoing.restraint_site.join(', ')}` : ''}</dd></div>
+                      <div className="flex gap-1.5"><dt className="w-16 shrink-0 font-bold text-gray-500">ข้อบ่งชี้</dt><dd className="m-0">{asText(ongoing.indication)}</dd></div>
+                      <div className="flex gap-1.5"><dt className="w-16 shrink-0 font-bold text-gray-500">เริ่มผูก</dt><dd className="m-0 tabular-nums">{episodeStart.format('DD/MM/YYYY HH:mm')}</dd></div>
+                      <div className="flex gap-1.5"><dt className="w-16 shrink-0 font-bold text-gray-500">คำสั่งแพทย์</dt><dd className={`m-0 font-semibold ${ongoing.physician_order ? 'text-emerald-700' : 'text-red-700'}`}>{ongoing.physician_order ? 'มี' : 'ยังไม่มี'}</dd></div>
+                      <div className="flex gap-1.5"><dt className="w-16 shrink-0 font-bold text-gray-500">ล่าสุด</dt><dd className="m-0 tabular-nums">{dayjs(ongoing.record_datetime).format('DD/MM HH:mm')} ({span(dayjs(ongoing.record_datetime), dayjs())} ที่แล้ว)</dd></div>
+                    </dl>
                   </div>
-                </div>
-              ) : latest ? (
-                <div className="mb-3 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
-                  <PiCheckCircleBold className="shrink-0 text-2xl text-emerald-600" aria-hidden />
-                  <span>ตอนนี้ไม่ได้ผูกยึด · บันทึกล่าสุด {dayjs(latest.record_datetime).format('DD/MM/YYYY HH:mm')} ({statusConfig[latest.status]?.label})</span>
-                </div>
-              ) : (
-                <div className="py-10 text-center text-sm text-gray-500">ยังไม่มีบันทึกการผูกยึดของผู้ป่วยรายนี้</div>
-              )}
-              {records.length > 0 && (
+                ) : latest ? (
+                  <div className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm">
+                    <PiCheckCircleBold className="shrink-0 text-2xl text-emerald-600" aria-hidden />
+                    <span>ตอนนี้ไม่ได้ผูกยึด · บันทึกล่าสุด {dayjs(latest.record_datetime).format('DD/MM/YYYY HH:mm')} ({statusConfig[latest.status]?.label})</span>
+                  </div>
+                ) : (
+                  <div className="py-8 text-center text-sm text-gray-500">ยังไม่มีบันทึกการผูกยึดของผู้ป่วยรายนี้</div>
+                )}
+
+                {/* ตารางเช็กการเฝ้าระวัง: แถว = บันทึกล่าสุด · คอลัมน์ = ข้อเฝ้าระวัง */}
+                {recentChecks.length > 0 && (
+                  <div className="mt-4">
+                    <div className="mb-1.5 flex items-center gap-1.5 text-sm font-bold"><PiHeartbeatBold aria-hidden /> การเฝ้าระวัง {recentChecks.length} ครั้งล่าสุด</div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full table-fixed border-separate border-spacing-0.5 text-[11px]">
+                        <thead>
+                          <tr>
+                            <th className="w-16 text-left font-semibold text-gray-500">เวร</th>
+                            {MONITOR.map(m => (
+                              <th key={String(m.key)} className="break-words px-0.5 text-center align-bottom font-semibold leading-tight text-gray-500">{m.label}{m.must && <span className="text-red-500">*</span>}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {recentChecks.map(r => (
+                            <tr key={r.id}>
+                              <td className="whitespace-nowrap pr-1 tabular-nums text-gray-700">
+                                {dayjs(r.record_datetime).format('DD/MM')} <span className="text-gray-500">{r.shift || shiftOfTime(dayjs(r.record_datetime))}</span>
+                              </td>
+                              {MONITOR.map(m => {
+                                const ok = !!r[m.key];
+                                const miss = !ok && m.must && r.status === 'active';
+                                return (
+                                  <td key={String(m.key)} className={`h-6 rounded text-center font-bold ${ok ? 'bg-teal-500 text-white' : miss ? 'bg-red-100 text-red-600' : 'bg-gray-100 text-gray-300'}`}
+                                    aria-label={`${m.label}: ${ok ? 'ทำแล้ว' : 'ไม่ได้ทำ'}`}>
+                                    {ok ? '✓' : miss ? '!' : '–'}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </Card>
+
+              <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+                title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการผูกยึด <span className="font-normal text-gray-500">({records.length} ครั้ง)</span></span>}>
                 <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
-                  pagination={{ pageSize: 15, size: 'small', hideOnSinglePage: true }} scroll={{ x: 560 }}
+                  pagination={{ pageSize: 15, size: 'small', hideOnSinglePage: true }} scroll={{ x: 400 }} locale={{ emptyText: 'ยังไม่มีบันทึก' }}
                   rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
                   expandable={{
                     expandedRowRender: r => (
                       <div className="space-y-1.5 text-xs text-gray-700">
-                        <div><b>ชนิด:</b> {asText(r.restraint_type)}{r.restraint_site?.length ? ` · ${r.restraint_site.join(', ')}` : ''} · <b>ข้อบ่งชี้:</b> {asText(r.indication)}{r.physician_order ? ' · มีคำสั่งแพทย์' : ''}</div>
+                        <div><b>ชนิด:</b> {asText(r.restraint_type)}{r.restraint_site?.length ? ` · ${r.restraint_site.join(', ')}` : ''}</div>
+                        <div><b>ข้อบ่งชี้:</b> {asText(r.indication)}{r.physician_order ? ' · มีคำสั่งแพทย์' : ''}</div>
                         <div><b>เวลา:</b> เริ่ม {r.start_time ? dayjs(r.start_time).format('DD/MM HH:mm') : '-'} · ปลด {r.release_time ? dayjs(r.release_time).format('DD/MM HH:mm') : '-'}{r.duration ? ` · ${r.duration}` : ''}</div>
                         <div className="flex flex-wrap gap-1">{MONITOR.map(m => (
                           <span key={String(m.key)} className={`rounded px-1.5 py-0.5 ${r[m.key] ? 'bg-teal-100 text-teal-800' : 'bg-gray-100 text-gray-400 line-through'}`}>{m.label}</span>
                         ))}</div>
-                        {(r.patient_response || r.complications) && <div className="whitespace-pre-line">{r.patient_response && <><b>การตอบสนอง:</b> {r.patient_response} </>}{r.complications && <><b>ภาวะแทรกซ้อน:</b> {r.complications}</>}</div>}
-                        <div className="flex justify-end"><SignatureLine rec={r} table="forms" id={r.id} label="บันทึกโดย" /></div>
+                        {r.patient_response && <div className="whitespace-pre-line"><b>การตอบสนอง:</b> {r.patient_response}</div>}
+                        {r.complications && <div className="whitespace-pre-line"><b>ภาวะแทรกซ้อน:</b> {r.complications}</div>}
+                        <div className="flex justify-end pt-1"><SignatureLine rec={r} table="forms" id={r.id} label="บันทึกโดย" /></div>
                       </div>
                     ),
                   }}
                   className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-50! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
-              )}
-            </Card>
+              </Card>
+            </div>
           </div>
         )}
       </div>
+      {printing && (
+        <RestraintPrintModal open onClose={() => setPrinting(null)} rec={printing}
+          printedBy={defaultNurse() || '-'}
+          an={an} patient={patient as unknown as PatientRow | null}
+          followUps={[...records].filter(x => dayjs(x.record_datetime).isAfter(dayjs(printing.record_datetime)))
+            .sort((a, b) => dayjs(a.record_datetime).unix() - dayjs(b.record_datetime).unix())} />
+      )}
     </div>
   );
 }

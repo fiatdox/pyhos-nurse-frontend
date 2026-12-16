@@ -22,7 +22,7 @@ export interface Choice<V extends string | number> {
   onTone?: string;
 }
 
-const GRID: Record<number, string> = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5', 6: 'grid-cols-6', 11: 'grid-cols-6 @md:grid-cols-11' };
+const GRID: Record<number, string> = { 1: 'grid-cols-1', 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4', 5: 'grid-cols-5', 6: 'grid-cols-6', 11: 'grid-cols-6 @md:grid-cols-11', /* 24 = 2 คอลัมน์ในกล่องแคบ · 4 คอลัมน์เมื่อกว้างพอ */ 24: 'grid-cols-2 @md:grid-cols-4', /* 12 = 1 คอลัมน์ในกล่องแคบ (แบ่ง 3 คอลัมน์) · 2 คอลัมน์เมื่อกว้างพอ */ 12: 'grid-cols-1 @[18rem]:grid-cols-2' };
 
 /** เลือกได้ข้อเดียว: ปุ่มใหญ่เรียงเป็นตาราง · กดข้อที่เลือกซ้ำ = ล้าง (ถ้า allowClear) */
 export function ChoiceButtons<V extends string | number>({ value, onChange, options, cols = 2, onTone = 'border-indigo-600 bg-indigo-600 text-white', allowClear = false, id, size = 'md' }: {
