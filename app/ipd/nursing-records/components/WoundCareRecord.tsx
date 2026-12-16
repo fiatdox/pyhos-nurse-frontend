@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Card, Form, DatePicker, Button, Tag, Table, Popconfirm, Alert } from 'antd';
+import { Card, Form, DatePicker, Button, Tag, Table, Popconfirm, Alert, Drawer, Empty } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
 import SectionHead from '@/app/components/SectionHead';
 import type { ColumnsType } from 'antd/es/table';
@@ -13,9 +13,9 @@ import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
 import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash } from 'react-icons/vsc';
-import { PiBandaidsBold, PiListBulletsBold, PiPencilSimpleBold, PiClockBold, PiFirstAidKitBold, PiDropBold, PiFlagBold, PiMapPinBold } from 'react-icons/pi';
+import { PiBandaidsBold, PiListBulletsBold, PiPencilSimpleBold, PiClockBold, PiFirstAidKitBold, PiDropBold, PiFlagBold, PiMapPinBold, PiPlusBold, PiArrowClockwiseBold } from 'react-icons/pi';
 import { ChoiceButtons, ChipSelect, asText, type Choice } from './formKit';
-import WoundBodyMap, { WoundMapThumb, type WoundMark } from './WoundBodyMap';
+import WoundBodyMap, { WoundMapThumb, type BodyType, type WoundMark } from './WoundBodyMap';
 
 const { TextArea } = Input;
 
@@ -33,7 +33,20 @@ interface PatientInfo {
   regdate?: string;
   ward?: string;
   wardName?: string;
+  /** HIS: 1 = ชาย 2 = หญิง — ใช้เลือกแบบจำลองแผนผังแผล ไม่แสดงบนจอ */
+  sex?: string | number | null;
+  gender?: string | number | null;
+  birthday?: string | null;
 }
+
+/** แบบจำลองเริ่มต้นของแผนผังแผล: อายุต่ำกว่า 12 ปี = เด็ก · ไม่งั้นตามเพศ (ไม่ทราบ = ให้แผนผังใช้ค่าเดิม) */
+const bodyForPatient = (p: PatientInfo | null): BodyType | undefined => {
+  if (!p) return undefined;
+  const bd = p.birthday ? dayjs(p.birthday) : null;
+  if (bd?.isValid() && dayjs().diff(bd, 'year') < 12) return 'child';
+  const s = String(p.sex ?? p.gender ?? '');
+  return s === '2' ? 'female' : s === '1' ? 'male' : undefined;
+};
 
 /** ฟิลด์ข้อความบางตัว backend รับได้ทั้งข้อความหรือรายการ (บันทึกเก่า) */
 type TL = string | string[];
@@ -198,20 +211,27 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
     fetchData();
   }, [an, getHeaders, fetchRecords, initialAt]);
 
+  /** หน้าเต็ม: ฟอร์มอยู่ในลิ้นชัก · embedded: ฟอร์มแสดงในหน้าเสมอ (อยู่ในลิ้นชักของหน้าอื่นอยู่แล้ว) */
+  const [formOpen, setFormOpen] = useState(false);
+
   const startEdit = (r: WoundRecord) => {
     setEditing(r);
     form.resetFields();
     form.setFieldsValue(toFormValues(r, dayjs()));
-    formTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (embedded) formTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    else setFormOpen(true);
   };
-  const startNew = (rows = records) => {
+  /** ลงครั้งใหม่ · from = แผลที่เลือก (ไม่ระบุ = ครั้งล่าสุด) · show = เปิดลิ้นชัก */
+  const startNew = (rows = records, from?: WoundRecord | null, show = true) => {
     const at = initialAt ?? dayjs();
-    const p = latestBefore(rows, at);
+    const p = from === undefined ? latestBefore(rows, at) : from;
     setEditing(null);
     setPrev(p);
     form.resetFields();
     form.setFieldsValue(toFormValues(null, at, p));
+    if (show && !embedded) setFormOpen(true);
   };
+  const closeForm = () => { if (!saving) setFormOpen(false); };
 
   const onFinish = async (values: Record<string, unknown> & { record_datetime?: Dayjs; pain_score?: number | null }) => {
     setSaving(true);
@@ -242,7 +262,7 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
       Swal.fire({ icon: 'success', title: 'สำเร็จ', text: editing ? 'แก้ไขสำเร็จ' : 'บันทึกสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       const rows = await fetchRecords();
       const same = embedded ? rows.filter(r => dayjs(r.record_datetime).isSame(at, 'day')).sort(byTime).pop() : undefined;
-      if (same) startEdit(same); else startNew(rows);
+      if (same) startEdit(same); else { setFormOpen(false); startNew(rows, undefined, false); }
       onSaved?.();
     } catch (error: unknown) {
       const status = axios.isAxiosError(error) ? error.response?.status : undefined;
@@ -258,7 +278,7 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
       if (!res) return;
       Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       const rows = await fetchRecords();
-      if (editing?.id === id) startNew(rows);
+      if (editing?.id === id) startNew(rows, undefined, false);
       onSaved?.();
     } catch (error) {
       Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
@@ -281,6 +301,8 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
   const columns: ColumnsType<WoundRecord> = [
     { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 120, render: (v) => v ? <span className="whitespace-nowrap tabular-nums">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
     { title: 'ตำแหน่ง / ชนิด', key: 'wound', width: 190, render: (_, r) => <span className="text-xs"><b>{asText(r.wound_location)}</b><br /><span className="text-gray-500">{asText(r.wound_type)}</span></span> },
+    { title: 'ลักษณะแผล', key: 'appear', width: 140, responsive: ['lg'], render: (_, r) => <span className="text-xs">{APPEAR_TH[one(r.wound_appearance) ?? ''] ?? asText(r.wound_appearance)}{r.wound_size ? <span className="text-gray-500"> · {r.wound_size}</span> : null}</span> },
+    { title: 'วัสดุปิดแผล', key: 'dressing', width: 140, ellipsis: true, responsive: ['xxl'], render: (_, r) => <span className="text-xs">{asText(r.dressing_type)}</span> },
     { title: 'สถานะ', dataIndex: 'wound_status', key: 'wound_status', width: 80, align: 'center', render: (v) => <Tag color={statusTag[v]?.color} className="m-0 text-xs">{statusTag[v]?.label ?? v}</Tag> },
     { title: 'ปวด', dataIndex: 'pain_score', key: 'pain_score', width: 55, align: 'center', render: (v) => v == null ? '-' : <span className={`rounded px-1.5 py-0.5 text-xs font-bold ${painTone(Number(v))}`}>{v}</span> },
     { title: 'พยาบาล', dataIndex: 'nurse_name', key: 'nurse_name', width: 110, ellipsis: true },
@@ -303,11 +325,244 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
   /** ป้ายหัวข้อ · ฟอร์มสั่ง mb-0 ให้ทุก Form.Item จึงเว้นระยะที่ป้ายแทน (first = หัวข้อแรกของกล่อง) */
   const label = (t: string, req = false, first = false) => <div className={`mb-1 text-xs font-semibold text-gray-600 ${first ? '' : 'mt-3'}`}>{req && <span className="text-red-500">* </span>}{t}</div>;
 
+  /** แผนผังรวม: หมุดของแผลที่ยังไม่หาย (จากครั้งล่าสุดของแต่ละแผล) เรียงเลขใหม่ · nos = เลขหมุดของแต่ละแผล ใช้จับคู่กับการ์ด */
+  const overview = (() => {
+    const marks: WoundMark[] = [];
+    const nos = new Map<string, number[]>();
+    const byRec = new Map<number, number[]>();
+    for (const w of woundsNow) {
+      if (w.last.wound_status === 'healed') continue;
+      let ns = byRec.get(w.last.id);
+      if (!ns) {
+        ns = [];
+        for (const m of w.last.wound_map ?? []) { const no = marks.length + 1; marks.push({ ...m, no }); ns.push(no); }
+        byRec.set(w.last.id, ns);
+      }
+      nos.set(w.key, ns);
+    }
+    return { marks, nos };
+  })();
+  const activeCount = woundsNow.filter(w => w.last.wound_status !== 'healed').length;
+
+  const alerts = editing ? (
+    embedded ? (
+      <Alert type="info" showIcon className="mb-2!"
+        title={<span className="text-sm">กำลังแก้บันทึก <b>{dayjs(editing.record_datetime).format('DD/MM/YYYY HH:mm')}</b> · บันทึกจะทับรายการเดิม</span>}
+        action={<Button size="small" onClick={() => startNew()}>ลงครั้งใหม่</Button>} />
+    ) : null
+  ) : prev ? (
+    <Alert type="info" showIcon className="mb-2!"
+      title={<span className="text-sm">เติมชนิด ตำแหน่ง น้ำยา และวัสดุปิดแผลจากบันทึก {dayjs(prev.record_datetime).format('DD/MM HH:mm')} ให้แล้ว</span>}
+      description={<span className="text-xs">ทำแผลอื่น เปลี่ยนตำแหน่ง/ชนิดได้เลย · ลักษณะแผลและสถานะต้องประเมินใหม่ทุกครั้ง</span>} />
+  ) : null;
+
+  const formBody = (
+    <Form form={form} layout="vertical" onFinish={onFinish}
+      initialValues={toFormValues(editing, initialAt ?? dayjs(), editing ? null : prev)}
+      className="[&_.ant-form-item]:mb-0! [&_.ant-form-item-label]:pb-0.5 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600">
+      <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่ทำแผล">
+        <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่ทำแผล"
+          right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
+        <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}>
+          <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ทำแผล" />
+        </Form.Item>
+      </section>
+
+      <section className="mb-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3" aria-label="ข้อมูลแผล">
+        <SectionHead className="border-rose-200 bg-rose-100 text-rose-800" icon={<PiMapPinBold />} title="แผล"
+          right={watched.wound_location ? <span className="text-xs">{watched.wound_location}</span> : undefined} />
+        {label('ตำแหน่งบนร่างกาย', false, true)}
+        <Form.Item name="wound_map">
+          {/* ปักหมุดแล้วเติมช่อง "ตำแหน่ง" ให้ถ้ายังว่าง (แก้ได้) */}
+          <WoundBodyMap defaultBody={bodyForPatient(patient)} onPlaced={loc => { if (!form.getFieldValue('wound_location')) form.setFieldValue('wound_location', loc); }} />
+        </Form.Item>
+        {label('ตำแหน่ง', true)}
+        <Form.Item name="wound_location" rules={[{ required: true, message: 'เลือกตำแหน่ง' }]}>
+          <ChipSelect single options={woundLocations} onTone="border-rose-600 bg-rose-600 text-white" />
+        </Form.Item>
+        {label('ชนิดแผล', true)}
+        <Form.Item name="wound_type" rules={[{ required: true, message: 'เลือกชนิดแผล' }]}>
+          <ChipSelect single options={woundTypes} onTone="border-rose-600 bg-rose-600 text-white" />
+        </Form.Item>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <Form.Item label="ขนาด (ยาว x กว้าง x ลึก cm)" name="wound_size">
+            <Input placeholder="เช่น 3x2x0.5" />
+          </Form.Item>
+          <Form.Item label="ผิวหนังรอบแผล" name="surrounding_skin">
+            <Input placeholder="เช่น ปกติ แดง บวม" />
+          </Form.Item>
+        </div>
+        {isPressure && (
+          <div className="mt-3">
+            {label('Stage (แผลกดทับ)')}
+            <Form.Item name="wound_stage" extra={<span className="text-xs">{STAGE_HINT}</span>}>
+              <ChipSelect single options={woundStages} onTone="border-rose-600 bg-rose-600 text-white" />
+            </Form.Item>
+          </div>
+        )}
+      </section>
+
+      <section className="mb-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3 @container" aria-label="ลักษณะแผล">
+        <SectionHead className="border-amber-200 bg-amber-100 text-amber-800" icon={<PiDropBold />} title="ลักษณะแผล" />
+        {label('พื้นแผล', true, true)}
+        <Form.Item name="wound_appearance" rules={[{ required: true, message: 'เลือกลักษณะแผล' }]}>
+          <ChipSelect single options={woundAppearances} />
+        </Form.Item>
+        {label('สารคัดหลั่ง (Exudate)')}
+        <Form.Item name="exudate_type">
+          <ChipSelect single options={exudateTypes} onTone="border-amber-600 bg-amber-600 text-white" />
+        </Form.Item>
+        <div className="grid grid-cols-1 gap-x-2 @md:grid-cols-2">
+          <div>
+            {label('ปริมาณ')}
+            <Form.Item name="exudate_amount"><ChipSelect single options={exudateAmounts} onTone="border-amber-600 bg-amber-600 text-white" /></Form.Item>
+          </div>
+          <div>
+            {label('กลิ่น')}
+            <Form.Item name="odor"><ChipSelect single options={odors} onTone="border-amber-600 bg-amber-600 text-white" /></Form.Item>
+          </div>
+        </div>
+      </section>
+
+      <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="การทำแผล">
+        <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiFirstAidKitBold />} title="การทำแผล" />
+        {label('น้ำยาล้างแผล', true, true)}
+        <Form.Item name="cleansing_solution" rules={[{ required: true, message: 'เลือกน้ำยาล้างแผล' }]}>
+          <ChipSelect single options={cleansingSolutions} onTone="border-sky-600 bg-sky-600 text-white" />
+        </Form.Item>
+        {label('วัสดุปิดแผล', true)}
+        <Form.Item name="dressing_type" rules={[{ required: true, message: 'เลือกวัสดุปิดแผล' }]}>
+          <ChipSelect single options={dressingTypes} onTone="border-sky-600 bg-sky-600 text-white" />
+        </Form.Item>
+        <Form.Item label="รายละเอียดการทำแผล" name="procedure_detail" className="[&]:mt-3!">
+          <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="ขั้นตอน/สิ่งที่พบเพิ่มเติม..." />
+        </Form.Item>
+      </section>
+
+      <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="ผลและแผน">
+        <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiFlagBold />} title="ผลและแผน" />
+        {label('สถานะแผลเทียบครั้งก่อน', true, true)}
+        <Form.Item name="wound_status" rules={[{ required: true, message: 'เลือกสถานะแผล' }]}>
+          <ChoiceButtons<string> options={STATUS} cols={4} size="sm" />
+        </Form.Item>
+        {label('ความปวดขณะทำแผล (0-10)')}
+        <Form.Item name="pain_score">
+          <ChoiceButtons<number> options={PAIN.map(p => ({ ...p, label: '', badge: p.value }))} cols={11} size="sm" allowClear onTone="border-gray-700 bg-gray-700 text-white" />
+        </Form.Item>
+        {label('ทำแผลครั้งถัดไป')}
+        <Form.Item name="next_dressing">
+          <Input placeholder="เช่น ทำแผลซ้ำพรุ่งนี้เช้า" />
+        </Form.Item>
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {NEXT_QUICK.map(t => (
+            <button key={t} type="button" onClick={() => form.setFieldValue('next_dressing', t)}
+              className="cursor-pointer rounded-full border border-teal-200 bg-white px-2.5 py-0.5 text-xs text-teal-800 hover:bg-teal-50">{t}</button>
+          ))}
+        </div>
+      </section>
+
+      <Form.Item label="พยาบาลผู้ทำแผล" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
+        <Input disabled />
+      </Form.Item>
+
+      {embedded && (
+        <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
+          <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving} className="w-full shadow-md" size="large">
+            {editing ? 'บันทึกการแก้ไข' : 'บันทึกการทำแผล'}
+          </Button>
+        </div>
+      )}
+    </Form>
+  );
+
+  const statusBar = (s: string) => (s === 'worsening' ? 'border-l-red-500 border-red-200' : s === 'improving' ? 'border-l-emerald-500 border-gray-200' : s === 'healed' ? 'border-l-cyan-500 border-gray-200' : 'border-l-sky-500 border-gray-200');
+  const pinBadge = (n: number) => (
+    <span key={n} className="inline-flex size-5 items-center justify-center rounded-full bg-rose-600 text-[11px] font-bold text-white tabular-nums">{n}</span>
+  );
+
+  /** การ์ดแผลที่ดูแล · หน้าเต็มมีปุ่ม "ทำแผลนี้ต่อ" (ลงครั้งใหม่ของแผลนี้) และ "แก้ครั้งล่าสุด" */
+  const woundCards = woundsNow.length === 0 ? (
+    <div className="py-10 text-center text-sm text-gray-500">ยังไม่มีบันทึกการทำแผลของผู้ป่วยรายนี้</div>
+  ) : (
+    <div className="grid grid-cols-1 gap-2 @md:grid-cols-2">
+      {woundsNow.map(w => {
+        const st = statusTag[w.last.wound_status];
+        const nos = overview.nos.get(w.key) ?? [];
+        const healed = w.last.wound_status === 'healed';
+        return (
+          <article key={w.key} className={`flex flex-col rounded-xl border-l-4 border bg-white p-3 ${statusBar(w.last.wound_status)} ${healed ? 'opacity-75' : ''}`}>
+            <div className="flex items-center gap-2">
+              {nos.length > 0 && <span className="flex shrink-0 gap-0.5" aria-label={`หมุด ${nos.join(', ')}`}>{nos.map(pinBadge)}</span>}
+              <span className="min-w-0 flex-1 truncate text-sm font-bold">{w.loc}</span>
+              {st && <Tag color={st.color} className="m-0 text-xs">{st.label}</Tag>}
+            </div>
+            <div className="truncate text-xs text-gray-500">{w.type}{w.last.wound_stage ? ` · ${w.last.wound_stage}` : ''}{w.last.wound_size ? ` · ${w.last.wound_size}` : ''}</div>
+            <div className="mt-1.5 text-xs text-gray-700">
+              ล่าสุด {dayjs(w.last.record_datetime).format('DD/MM HH:mm')} · {APPEAR_TH[one(w.last.wound_appearance) ?? ''] ?? asText(w.last.wound_appearance)} · ทำแล้ว {w.count} ครั้ง
+            </div>
+            <div className="mt-0.5 text-xs text-gray-500">{asText(w.last.dressing_type)}</div>
+            {w.last.next_dressing && <div className="mt-0.5 text-xs font-semibold text-teal-700">ครั้งถัดไป: {w.last.next_dressing}</div>}
+            <div className="mt-auto flex flex-wrap justify-end gap-1.5 pt-2">
+              <Button size="small" icon={<PiPencilSimpleBold />} onClick={() => startEdit(w.last)}>แก้ครั้งล่าสุด</Button>
+              {!healed && (
+                <Button size="small" type="primary" ghost icon={<PiArrowClockwiseBold />} onClick={() => startNew(records, w.last)}>ทำแผลนี้ต่อ</Button>
+              )}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+
+  const history = records.length > 0 && (
+    <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
+      pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 600 }}
+      rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
+      expandable={{
+        expandedRowRender: r => (
+          <div className="flex flex-wrap items-start gap-4 text-xs text-gray-700">
+            <WoundMapThumb marks={r.wound_map} height={140} />
+            <div className="min-w-60 flex-1 space-y-1">
+              <div><b>ลักษณะ:</b> {APPEAR_TH[one(r.wound_appearance) ?? ''] ?? asText(r.wound_appearance)}{r.wound_size ? ` · ขนาด ${r.wound_size}` : ''}{r.wound_stage ? ` · ${r.wound_stage}` : ''}{r.exudate_type ? ` · Exudate ${asText(r.exudate_type)} ${r.exudate_amount ?? ''}` : ''}{r.odor ? ` · กลิ่น ${r.odor}` : ''}{r.surrounding_skin ? ` · ผิวรอบแผล ${asText(r.surrounding_skin)}` : ''}</div>
+              <div><b>ทำแผล:</b> {asText(r.cleansing_solution)} · {asText(r.dressing_type)}{r.procedure_detail ? ` · ${r.procedure_detail}` : ''}</div>
+              {r.next_dressing && <div><b>ครั้งถัดไป:</b> {r.next_dressing}</div>}
+              <div className="flex justify-end pt-1"><SignatureLine rec={r} table="forms" id={r.id} label="ทำแผลโดย" /></div>
+            </div>
+          </div>
+        ),
+      }}
+      className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-50! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
+  );
+
+  /* ---------- embedded: ฟอร์ม + ภาพรวมเคียงกันแบบเดิม (อยู่ในลิ้นชักของหน้าอื่นแล้ว) ---------- */
+  if (embedded) {
+    return (
+      <div className="font-sans @container">
+        {loading ? <FormSkeleton /> : (
+          <div className="grid grid-cols-1 @3xl:grid-cols-5 gap-4">
+            <Card size="small" className="shadow-sm rounded-xl border border-gray-100 @container @3xl:col-span-2"
+              title={<span ref={formTop} className={`font-bold text-sm ${editing ? 'text-blue-700' : 'text-teal-700'}`}>{editing ? 'แก้ไขบันทึกการทำแผล' : 'บันทึกการทำแผล'}</span>}>
+              {alerts}
+              {formBody}
+            </Card>
+            <Card size="small" className="shadow-sm rounded-xl border border-gray-100 @container @3xl:col-span-3"
+              title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiBandaidsBold aria-hidden /> แผลที่ดูแล <span className="font-normal text-gray-500">({woundsNow.length} แผล · ทำแผล {records.length} ครั้ง)</span></span>}>
+              <div className="mb-4">{woundCards}</div>
+              {records.length > 0 && <div className="mb-2 flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการทำแผล</div>}
+              {history}
+            </Card>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  /* ---------- หน้าเต็ม: ภาพรวมเต็มความกว้าง · ฟอร์มอยู่ในลิ้นชักขวา ---------- */
   return (
-    <div className={embedded ? 'font-sans @container' : 'bg-slate-50 min-h-screen font-sans'}>
-      {!embedded && <Navbar />}
-      <div className={embedded ? '' : 'p-4 max-w-7xl mx-auto'}>
-        <div hidden={embedded} className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+    <div className="bg-slate-50 min-h-screen font-sans">
+      <Navbar />
+      <div className="p-4 max-w-7xl mx-auto">
+        <div className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] rounded-xl shadow-md mb-4 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-4 min-w-0">
             <div className="w-10 h-10 shrink-0 bg-white/20 rounded-xl flex items-center justify-center">
               <PiBandaidsBold className="text-white text-xl" />
@@ -323,188 +578,82 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
               </div>
             </div>
           </div>
+          <Button size="large" icon={<PiPlusBold />} onClick={() => startNew(records, null)} disabled={loading}
+            className="border-none! bg-white! font-bold text-[#006b5f]! shadow-sm hover:bg-teal-50!">
+            ทำแผลใหม่
+          </Button>
         </div>
 
         {loading ? (
           <FormSkeleton />
+        ) : records.length === 0 ? (
+          <div className="rounded-xl border border-gray-100 bg-white py-14 shadow-sm">
+            <Empty description="ยังไม่มีบันทึกการทำแผลของผู้ป่วยรายนี้">
+              <Button type="primary" icon={<PiPlusBold />} onClick={() => startNew(records, null)}>บันทึกการทำแผลครั้งแรก</Button>
+            </Empty>
+          </div>
         ) : (
-          <div className={embedded ? 'grid grid-cols-1 @3xl:grid-cols-5 gap-4' : 'grid grid-cols-1 lg:grid-cols-5 gap-4'}>
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2'}`}
-              title={<span ref={formTop} className={`font-bold text-sm ${editing ? 'text-blue-700' : 'text-teal-700'}`}>{editing ? 'แก้ไขบันทึกการทำแผล' : 'บันทึกการทำแผล'}</span>}>
-              {editing ? (
-                <Alert type="info" showIcon className="mb-2!"
-                  title={<span className="text-sm">กำลังแก้บันทึก <b>{dayjs(editing.record_datetime).format('DD/MM/YYYY HH:mm')}</b> · บันทึกจะทับรายการเดิม</span>}
-                  action={<Button size="small" onClick={() => startNew()}>ลงครั้งใหม่</Button>} />
-              ) : prev ? (
-                <Alert type="info" showIcon className="mb-2!"
-                  title={<span className="text-sm">เติมชนิด ตำแหน่ง น้ำยา และวัสดุปิดแผลจากครั้งล่าสุด ({dayjs(prev.record_datetime).format('DD/MM HH:mm')}) ให้แล้ว</span>}
-                  description={<span className="text-xs">ทำแผลอื่น เปลี่ยนตำแหน่ง/ชนิดได้เลย · ลักษณะแผลและสถานะต้องประเมินใหม่ทุกครั้ง</span>} />
-              ) : null}
-              <Form form={form} layout="vertical" onFinish={onFinish}
-                initialValues={toFormValues(editing, initialAt ?? dayjs(), editing ? null : prev)}
-                className="[&_.ant-form-item]:mb-0! [&_.ant-form-item-label]:pb-0.5 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600">
-                <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่ทำแผล">
-                  <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่ทำแผล"
-                    right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
-                  <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}>
-                    <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ทำแผล" />
-                  </Form.Item>
-                </section>
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+              <div className="lg:sticky lg:top-20"><Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+                title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiMapPinBold aria-hidden /> ตำแหน่งแผลปัจจุบัน</span>}>
+                {overview.marks.length ? (
+                  <>
+                    <div className="flex justify-center"><WoundMapThumb marks={overview.marks} height={260} /></div>
+                    <ul className="mt-3 space-y-1 text-xs">
+                      {woundsNow.filter(w => w.last.wound_status !== 'healed').map(w => (
+                        <li key={w.key} className="flex items-center gap-1.5">
+                          <span className="flex shrink-0 gap-0.5">{(overview.nos.get(w.key) ?? []).map(pinBadge)}</span>
+                          <span className="min-w-0 truncate"><b>{w.loc}</b> <span className="text-gray-500">· {w.type}</span></span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <div className="py-10 text-center text-xs text-gray-500">{activeCount ? 'แผลที่ดูแลอยู่ยังไม่ได้ปักหมุดบนแผนผัง' : 'ไม่มีแผลที่ยังดูแลอยู่'}</div>
+                )}
+              </Card></div>
 
-                <section className="mb-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3" aria-label="ข้อมูลแผล">
-                  <SectionHead className="border-rose-200 bg-rose-100 text-rose-800" icon={<PiMapPinBold />} title="แผล"
-                    right={watched.wound_location ? <span className="text-xs">{watched.wound_location}</span> : undefined} />
-                  {label('ตำแหน่งบนร่างกาย', false, true)}
-                  <Form.Item name="wound_map">
-                    {/* ปักหมุดแล้วเติมช่อง "ตำแหน่ง" ให้ถ้ายังว่าง (แก้ได้) */}
-                    <WoundBodyMap onPlaced={loc => { if (!form.getFieldValue('wound_location')) form.setFieldValue('wound_location', loc); }} />
-                  </Form.Item>
-                  {label('ตำแหน่ง', true)}
-                  <Form.Item name="wound_location" rules={[{ required: true, message: 'เลือกตำแหน่ง' }]}>
-                    <ChipSelect single options={woundLocations} onTone="border-rose-600 bg-rose-600 text-white" />
-                  </Form.Item>
-                  {label('ชนิดแผล', true)}
-                  <Form.Item name="wound_type" rules={[{ required: true, message: 'เลือกชนิดแผล' }]}>
-                    <ChipSelect single options={woundTypes} onTone="border-rose-600 bg-rose-600 text-white" />
-                  </Form.Item>
-                  <div className="mt-3 grid grid-cols-2 gap-2">
-                    <Form.Item label="ขนาด (ยาว x กว้าง x ลึก cm)" name="wound_size">
-                      <Input placeholder="เช่น 3x2x0.5" />
-                    </Form.Item>
-                    <Form.Item label="ผิวหนังรอบแผล" name="surrounding_skin">
-                      <Input placeholder="เช่น ปกติ แดง บวม" />
-                    </Form.Item>
-                  </div>
-                  {isPressure && (
-                    <div className="mt-3">
-                      {label('Stage (แผลกดทับ)')}
-                      <Form.Item name="wound_stage" extra={<span className="text-xs">{STAGE_HINT}</span>}>
-                        <ChipSelect single options={woundStages} onTone="border-rose-600 bg-rose-600 text-white" />
-                      </Form.Item>
-                    </div>
-                  )}
-                </section>
-
-                <section className="mb-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3" aria-label="ลักษณะแผล">
-                  <SectionHead className="border-amber-200 bg-amber-100 text-amber-800" icon={<PiDropBold />} title="ลักษณะแผล" />
-                  {label('พื้นแผล', true, true)}
-                  <Form.Item name="wound_appearance" rules={[{ required: true, message: 'เลือกลักษณะแผล' }]}>
-                    <ChipSelect single options={woundAppearances} />
-                  </Form.Item>
-                  {label('สารคัดหลั่ง (Exudate)')}
-                  <Form.Item name="exudate_type">
-                    <ChipSelect single options={exudateTypes} onTone="border-amber-600 bg-amber-600 text-white" />
-                  </Form.Item>
-                  <div className="grid grid-cols-1 gap-x-2 @md:grid-cols-2">
-                    <div>
-                      {label('ปริมาณ')}
-                      <Form.Item name="exudate_amount"><ChipSelect single options={exudateAmounts} onTone="border-amber-600 bg-amber-600 text-white" /></Form.Item>
-                    </div>
-                    <div>
-                      {label('กลิ่น')}
-                      <Form.Item name="odor"><ChipSelect single options={odors} onTone="border-amber-600 bg-amber-600 text-white" /></Form.Item>
-                    </div>
-                  </div>
-                </section>
-
-                <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="การทำแผล">
-                  <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiFirstAidKitBold />} title="การทำแผล" />
-                  {label('น้ำยาล้างแผล', true, true)}
-                  <Form.Item name="cleansing_solution" rules={[{ required: true, message: 'เลือกน้ำยาล้างแผล' }]}>
-                    <ChipSelect single options={cleansingSolutions} onTone="border-sky-600 bg-sky-600 text-white" />
-                  </Form.Item>
-                  {label('วัสดุปิดแผล', true)}
-                  <Form.Item name="dressing_type" rules={[{ required: true, message: 'เลือกวัสดุปิดแผล' }]}>
-                    <ChipSelect single options={dressingTypes} onTone="border-sky-600 bg-sky-600 text-white" />
-                  </Form.Item>
-                  <Form.Item label="รายละเอียดการทำแผล" name="procedure_detail" className="[&]:mt-3!">
-                    <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="ขั้นตอน/สิ่งที่พบเพิ่มเติม..." />
-                  </Form.Item>
-                </section>
-
-                <section className="mb-3 rounded-xl border border-teal-200 bg-teal-50/50 p-3" aria-label="ผลและแผน">
-                  <SectionHead className="border-teal-200 bg-teal-100 text-teal-800" icon={<PiFlagBold />} title="ผลและแผน" />
-                  {label('สถานะแผลเทียบครั้งก่อน', true, true)}
-                  <Form.Item name="wound_status" rules={[{ required: true, message: 'เลือกสถานะแผล' }]}>
-                    <ChoiceButtons<string> options={STATUS} cols={4} size="sm" />
-                  </Form.Item>
-                  {label('ความปวดขณะทำแผล (0-10)')}
-                  <Form.Item name="pain_score">
-                    <ChoiceButtons<number> options={PAIN.map(p => ({ ...p, label: '', badge: p.value }))} cols={11} size="sm" allowClear onTone="border-gray-700 bg-gray-700 text-white" />
-                  </Form.Item>
-                  {label('ทำแผลครั้งถัดไป')}
-                  <Form.Item name="next_dressing">
-                    <Input placeholder="เช่น ทำแผลซ้ำพรุ่งนี้เช้า" />
-                  </Form.Item>
-                  <div className="mt-1.5 flex flex-wrap gap-1">
-                    {NEXT_QUICK.map(t => (
-                      <button key={t} type="button" onClick={() => form.setFieldValue('next_dressing', t)}
-                        className="cursor-pointer rounded-full border border-teal-200 bg-white px-2.5 py-0.5 text-xs text-teal-800 hover:bg-teal-50">{t}</button>
-                    ))}
-                  </div>
-                </section>
-
-                <Form.Item label="พยาบาลผู้ทำแผล" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
-                  <Input disabled />
-                </Form.Item>
-
-                <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
-                  <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving} className="w-full shadow-md" size="large">
-                    {editing ? 'บันทึกการแก้ไข' : 'บันทึกการทำแผล'}
-                  </Button>
-                </div>
-              </Form>
-            </Card>
-
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 @container ${embedded ? '@3xl:col-span-3' : 'lg:col-span-3'}`}
-              title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiBandaidsBold aria-hidden /> แผลที่ดูแล <span className="font-normal text-gray-500">({woundsNow.length} แผล · ทำแผล {records.length} ครั้ง)</span></span>}>
-              {woundsNow.length === 0 ? (
-                <div className="py-10 text-center text-sm text-gray-500">ยังไม่มีบันทึกการทำแผลของผู้ป่วยรายนี้</div>
-              ) : (
-                <div className="mb-4 grid grid-cols-1 gap-2 @md:grid-cols-2">
-                  {woundsNow.map(w => {
-                    const st = statusTag[w.last.wound_status];
-                    return (
-                      <button key={w.key} type="button" onClick={() => startEdit(w.last)}
-                        className={`cursor-pointer rounded-xl border-l-4 border bg-white p-3 text-left transition-shadow hover:shadow-md ${w.last.wound_status === 'worsening' ? 'border-l-red-500 border-red-200' : w.last.wound_status === 'improving' ? 'border-l-emerald-500 border-gray-200' : w.last.wound_status === 'healed' ? 'border-l-cyan-500 border-gray-200' : 'border-l-sky-500 border-gray-200'}`}>
-                        <div className="flex items-center gap-2">
-                          <span className="min-w-0 flex-1 truncate text-sm font-bold">{w.loc}</span>
-                          {st && <Tag color={st.color} className="m-0 text-xs">{st.label}</Tag>}
-                        </div>
-                        <div className="truncate text-xs text-gray-500">{w.type}{w.last.wound_stage ? ` · ${w.last.wound_stage}` : ''}{w.last.wound_size ? ` · ${w.last.wound_size}` : ''}</div>
-                        <div className="mt-1.5 text-xs text-gray-700">
-                          ล่าสุด {dayjs(w.last.record_datetime).format('DD/MM HH:mm')} · {APPEAR_TH[one(w.last.wound_appearance) ?? ''] ?? asText(w.last.wound_appearance)} · ทำแล้ว {w.count} ครั้ง
-                        </div>
-                        {w.last.next_dressing && <div className="mt-0.5 text-xs font-semibold text-teal-700">ครั้งถัดไป: {w.last.next_dressing}</div>}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {records.length > 0 && (
-                <>
-                  <div className="mb-2 flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการทำแผล</div>
-                  <Table columns={columns} dataSource={sortedRecords} rowKey="id" size="small"
-                    pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 600 }}
-                    rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
-                    expandable={{
-                      expandedRowRender: r => (
-                        <div className="space-y-1 text-xs text-gray-700">
-                          <WoundMapThumb marks={r.wound_map} height={140} />
-                          <div><b>ลักษณะ:</b> {APPEAR_TH[one(r.wound_appearance) ?? ''] ?? asText(r.wound_appearance)}{r.wound_size ? ` · ขนาด ${r.wound_size}` : ''}{r.wound_stage ? ` · ${r.wound_stage}` : ''}{r.exudate_type ? ` · Exudate ${asText(r.exudate_type)} ${r.exudate_amount ?? ''}` : ''}{r.odor ? ` · กลิ่น ${r.odor}` : ''}{r.surrounding_skin ? ` · ผิวรอบแผล ${asText(r.surrounding_skin)}` : ''}</div>
-                          <div><b>ทำแผล:</b> {asText(r.cleansing_solution)} · {asText(r.dressing_type)}{r.procedure_detail ? ` · ${r.procedure_detail}` : ''}</div>
-                          {r.next_dressing && <div><b>ครั้งถัดไป:</b> {r.next_dressing}</div>}
-                          <div className="flex justify-end"><SignatureLine rec={r} table="forms" id={r.id} label="ทำแผลโดย" /></div>
-                        </div>
-                      ),
-                    }}
-                    className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-50! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
-                </>
-              )}
-            </Card>
+              <div className="min-w-0 space-y-4 lg:col-span-2">
+                <Card size="small" className="shadow-sm rounded-xl border border-gray-100 @container"
+                  title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiBandaidsBold aria-hidden /> แผลที่ดูแล <span className="font-normal text-gray-500">({activeCount} แผลที่ยังดูแล · ทำแผล {records.length} ครั้ง)</span></span>}>
+                  {woundCards}
+                </Card>
+                <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+                  title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการทำแผล</span>}>
+                  {history}
+                </Card>
+              </div>
           </div>
         )}
       </div>
+
+      {/* ---------- ลิ้นชักบันทึก/แก้ไขการทำแผล ---------- */}
+      <Drawer focusable={{ trap: false }}
+        open={formOpen}
+        onClose={closeForm}
+        placement="right"
+        size="min(720px, 100vw)"
+        forceRender
+        title={
+          <div className="leading-tight">
+            <div className="font-bold">{editing ? 'แก้ไขบันทึกการทำแผล' : 'บันทึกการทำแผล'}</div>
+            <div className="text-xs font-normal text-gray-500">
+              {editing ? `บันทึก ${dayjs(editing.record_datetime).format('DD/MM/YYYY HH:mm')} · บันทึกจะทับรายการเดิม` : `${patientName} · เตียง ${patient?.bed || patient?.bedno || '-'}`}
+            </div>
+          </div>
+        }
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <Button onClick={closeForm} disabled={saving}>ยกเลิก</Button>
+            <Button type="primary" icon={<VscSave />} loading={saving} onClick={() => form.submit()}>
+              {editing ? 'บันทึกการแก้ไข' : 'บันทึกการทำแผล'}
+            </Button>
+          </div>
+        }
+      >
+        {alerts}
+        {!loading && formBody}
+      </Drawer>
     </div>
   );
 }

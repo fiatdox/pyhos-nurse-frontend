@@ -78,6 +78,7 @@ export const MENU: MenuSection[] = [
             { key: 'ipd.rx-order', href: '/ipd/rx-order', label: 'ส่งใบสั่งยาให้ห้องยา', icon: PiPaperPlaneTiltBold },
             { key: 'ipd.mar-dashboard', href: '/ipd/dashboard?tab=mar', label: 'วิเคราะห์การให้ยา (MAR)', icon: PiChartBarBold },
             { key: 'ipd.records-dashboard', href: '/ipd/dashboard?tab=quality', label: 'คุณภาพและความครบถ้วนการบันทึก', icon: PiChartLineUpBold },
+            { key: 'ipd.pi-dashboard', href: '/ipd/pressure-injury', label: 'Dashboard แผลกดทับ (Braden)', icon: PiChartLineUpBold },
         ],
     },
     /*
