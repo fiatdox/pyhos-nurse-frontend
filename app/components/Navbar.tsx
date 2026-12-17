@@ -6,7 +6,7 @@ import { Drawer, Menu, ConfigProvider, Checkbox, Alert, Spin, Typography, Segmen
 import type { IconType } from 'react-icons';
 import {
     PiSparkleBold, PiListChecksBold, PiMoonBold, PiUserCircleBold, PiSignOutBold,
-    PiMoneyWavyBold, PiCalendarXBold, PiBuildingsBold, PiHouseBold,
+    PiMoneyWavyBold, PiCalendarXBold, PiBuildingsBold, PiHouseBold, PiSquaresFourBold,
 } from 'react-icons/pi';
 import { useThemeMode, type ThemeMode } from '../lib/theme';
 import Link from 'next/link';
@@ -55,6 +55,23 @@ const DrawerSection = ({ label }: { label: string }) => (
 const DRAWER_CLASS = '[&_.ant-drawer-body]:p-0 [&_.ant-drawer-body]:bg-[#00786b]! [&_.ant-drawer-body]:[scrollbar-color:rgba(255,255,255,0.35)_transparent] [&_.ant-drawer-body]:[scrollbar-width:thin] [&_.ant-drawer-content]:bg-transparent [&_.ant-drawer-header]:bg-[#005a50] [&_.ant-drawer-header]:border-b-white/10! [&_.ant-drawer-close]:text-white!';
 const DRAWER_STYLES = { body: { padding: 0 }, mask: { backgroundColor: 'rgba(0, 0, 0, 0.2)' }, wrapper: { boxShadow: 'none' } };
 const DRAWER_PANEL = 'flex flex-col min-h-full bg-linear-to-b from-[#005a50] to-[#00786b] p-4 text-white';
+
+/*
+  ลิ้นชักเมนู (ซ้าย) — พื้นมีมิติ: เขียวเข้มไล่ลง + แสงเรืองมุมบนซ้าย (teal) และมุมล่างขวา (emerald) + ลายจุดจาง
+  แสงเรืองโปร่ง ≤ 0.3 และพื้นปลายล่างยังเข้มกว่า #00786b ตัวหนังสือขาวจึงยังอ่านได้ ≥ 4.5:1 ทั้งแผง
+  สีทั้งหมดเป็นค่าตายตัว (ดูหมายเหตุด้านบน) · ลายจุดเลื่อนตามเนื้อหา (background-attachment: local)
+*/
+const LEFT_DRAWER_CLASS = DRAWER_CLASS.replace('[&_.ant-drawer-header]:bg-[#005a50]', '[&_.ant-drawer-header]:bg-[linear-gradient(100deg,#003b35_0%,#00584e_100%)]!') + ' [&_.ant-drawer-header]:shadow-[0_6px_16px_-8px_rgba(0,0,0,0.45)] [&_.ant-drawer-header]:relative [&_.ant-drawer-header]:z-10';
+const LEFT_PANEL_STYLE: React.CSSProperties = {
+    backgroundImage: [
+        'radial-gradient(rgba(255,255,255,0.07) 1px, transparent 1.2px)',
+        'radial-gradient(130% 45% at 0% 0%, rgba(45,212,191,0.30) 0%, transparent 60%)',
+        'radial-gradient(110% 40% at 100% 100%, rgba(16,185,129,0.28) 0%, transparent 65%)',
+        'linear-gradient(180deg, #00433c 0%, #005a50 45%, #006c60 100%)',
+    ].join(', '),
+    backgroundSize: '16px 16px, 100% 100%, 100% 100%, 100% 100%',
+    backgroundAttachment: 'local',
+};
 
 /** ตัวเลือกบนพื้นเขียว — ค่าเริ่มต้นของ antd เป็นแถบขาว (สว่าง) หรือแถบดำ (มืด) ซึ่งดูหลุดออกจากลิ้นชัก */
 const DRAWER_THEME = {
@@ -340,29 +357,39 @@ const NavbarBar = () => {
 
             {/* Left Drawer (Menu) */}
             <Drawer focusable={{ trap: false }}
-                title={<span className="text-white font-bold text-lg">เมนู</span>}
+                title={
+                    <div className="flex items-center gap-2.5">
+                        <span className="w-9 h-9 rounded-xl grid place-items-center bg-white/15 ring-1 ring-white/25 shadow-inner" aria-hidden>
+                            <PiSquaresFourBold className="w-5 h-5 text-white" />
+                        </span>
+                        <div className="leading-tight">
+                            <div className="text-white font-bold text-lg">เมนู</div>
+                            <div className="text-[11px] font-medium text-white/70">PYHOS x SAPA⁷ · ระบบสารสนเทศทางการพยาบาล</div>
+                        </div>
+                    </div>
+                }
                 placement="left"
                 onClose={onCloseLeft}
                 open={openLeft}
-                className={DRAWER_CLASS}
+                className={LEFT_DRAWER_CLASS}
                 styles={DRAWER_STYLES}
             >
-                <div className={DRAWER_PANEL}>
+                <div className="flex flex-col min-h-full p-3 text-white" style={LEFT_PANEL_STYLE}>
                     <div className="flex-1">
                         {/*
                           หน้าหลักกับลิงก์ทั่วไปอยู่บนแถบบนเฉพาะจอกว้าง บนมือถือไม่มีทางไปอื่นนอกจากลิ้นชักนี้
                           จึงใส่ไว้บนสุดของลิ้นชักด้วย
                         */}
-                        <div className="flex flex-col gap-0.5 pb-2 mb-1 border-b border-white/15">
+                        <div className="flex flex-col gap-0.5 p-1.5 mb-1 rounded-2xl bg-white/[0.07] ring-1 ring-white/10 backdrop-blur-[2px]">
                             {[{ key: 'home', href: '/main', label: 'หน้าหลัก', icon: PiHouseBold as IconType }, ...access.baseLinks].map(item => {
                                 const active = pathname === item.href;
                                 const Icon = item.icon;
                                 return (
                                     <Link key={item.key} href={item.href} onClick={onCloseLeft}
                                         aria-current={active ? 'page' : undefined}
-                                        className={`flex items-center gap-3 px-2 py-2 rounded text-white! transition-colors hover:bg-white/10
-                                            ${active ? 'bg-white/15 font-semibold' : ''}`}>
-                                        <Icon className="w-5 h-5 shrink-0" aria-hidden />
+                                        className={`relative flex items-center gap-3 px-2.5 py-2 rounded-xl text-white! transition-colors hover:bg-white/10
+                                            ${active ? 'bg-white/20 font-semibold shadow-sm before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-full before:bg-[#5eead4]' : ''}`}>
+                                        <Icon className="w-5 h-5 shrink-0 text-[#ccfbf1]" aria-hidden />
                                         <span>{item.label}</span>
                                     </Link>
                                 );
@@ -374,12 +401,13 @@ const NavbarBar = () => {
                                     Menu: {
                                         darkItemBg: 'transparent',
                                         darkSubMenuItemBg: 'transparent',
-                                        darkItemSelectedBg: 'rgba(255, 255, 255, 0.1)',
+                                        darkItemSelectedBg: 'rgba(255, 255, 255, 0.2)',
                                         darkItemHoverBg: 'rgba(255, 255, 255, 0.1)',
                                         darkItemColor: '#fff',
                                         itemPaddingInline: 8,
                                         itemMarginInline: 0,
-                                        itemBorderRadius: 4,
+                                        itemBorderRadius: 10,
+                                        itemHeight: 38,
                                     }
                                 }
                             }}
@@ -397,7 +425,11 @@ const NavbarBar = () => {
                                 selectedKeys={access.sections.flatMap(({ items }) =>
                                     items.filter(i => i.href === pathname).map(i => i.key))}
                                 style={{ background: 'transparent', borderRight: 'none', padding: 0 }}
-                                className="mt-2 [&_.ant-menu-submenu-title]:px-2 [&_.ant-menu-submenu-title]:border-t [&_.ant-menu-submenu-title]:border-b [&_.ant-menu-submenu-title]:border-white/10 [&_.ant-menu-submenu-title]:font-bold [&_.ant-menu-submenu-title]:text-white [&_.ant-menu-title-content]:text-left"
+                                /*
+                                  หัวหมวด = แถบโปร่งมีขอบ (ไอคอนในชิป) แยกหมวดชัดโดยไม่ต้องใช้เส้นคั่น
+                                  รายการที่เลือก = พื้นขาวโปร่ง + แถบเน้นสีฟ้าอมเขียวด้านซ้าย
+                                */
+                                className="mt-2 [&_.ant-menu-submenu]:mb-2 [&_.ant-menu-submenu-title]:px-2! [&_.ant-menu-submenu-title]:rounded-xl! [&_.ant-menu-submenu-title]:bg-white/[0.08]! [&_.ant-menu-submenu-title]:ring-1 [&_.ant-menu-submenu-title]:ring-white/10 [&_.ant-menu-submenu-title]:font-bold [&_.ant-menu-submenu-title]:text-white [&_.ant-menu-submenu-title:hover]:bg-white/[0.14]! [&_.ant-menu-title-content]:text-left [&_.ant-menu-sub]:pt-1 [&_.ant-menu-item]:relative [&_.ant-menu-item_.anticon]:text-[#ccfbf1] [&_.ant-menu-item>svg]:text-[#ccfbf1] [&_.ant-menu-item-selected]:font-semibold [&_.ant-menu-item-selected]:shadow-sm [&_.ant-menu-item-selected]:before:absolute [&_.ant-menu-item-selected]:before:left-0 [&_.ant-menu-item-selected]:before:top-2 [&_.ant-menu-item-selected]:before:bottom-2 [&_.ant-menu-item-selected]:before:w-1 [&_.ant-menu-item-selected]:before:rounded-full [&_.ant-menu-item-selected]:before:bg-[#5eead4]"
                                 /* key ของทุกรายการต้องเป็น path จริง เพราะ selectedKeys เทียบกับ pathname
                                    ของเดิมกลุ่ม IPD ใช้ชื่อสั้นๆ ทำให้ไม่เคยไฮไลต์ว่าอยู่หน้าไหน
 
@@ -405,7 +437,11 @@ const NavbarBar = () => {
                                    ของเดิมพิมพ์แยกกัน แล้วลิ้นชักก็ขาดเมนูที่แถบบนมีอยู่หลายรายการ */
                                 items={access.sections.map(({ section, items }) => ({
                                     key: section.key,
-                                    icon: <section.icon className="w-5 h-5 text-white" />,
+                                    icon: (
+                                        <span className="w-7 h-7 rounded-lg grid place-items-center bg-white/15 shrink-0" aria-hidden>
+                                            <section.icon className="w-4.5 h-4.5 text-white" />
+                                        </span>
+                                    ),
                                     label: <span className="text-white text-left block w-full">{section.heading}</span>,
                                     children: items.map(item => ({
                                         /* รหัสเมนู ไม่ใช่ URL เพราะหน้าเดียวอยู่ได้หลายหมวด

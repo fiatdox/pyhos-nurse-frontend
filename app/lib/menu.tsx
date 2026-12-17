@@ -59,6 +59,21 @@ export interface MenuSection {
     items: MenuItem[];
 }
 
+/**
+ * หมวดห้องผ่าตัด (ซ่อนอยู่ ไม่อยู่ใน MENU) — จองห้อง/ตรวจอุปกรณ์และกำลังคน
+ * จองได้ทุกคนในกลุ่มงานพยาบาล · ตั้งค่าห้อง/อุปกรณ์/บุคลากรเฉพาะผู้ดูแลห้องผ่าตัด (งานเฉพาะกิจ or_manager) และแอดมิน (ตรวจที่เซิร์ฟเวอร์)
+ */
+export const OR_SECTION: MenuSection = {
+    key: 'or',
+    heading: 'ห้องผ่าตัด',
+    icon: PiHospitalBold,
+    groups: ['nursing', 'admin'],
+    items: [
+        { key: 'or.booking', href: '/or/booking', label: 'จองห้องผ่าตัด', icon: PiCalendarCheckBold, tasks: ['or_manager'] },
+        { key: 'or.managers', href: '/or/managers', label: 'ตั้งค่าผู้ดูแลห้องผ่าตัด', icon: PiUserGearBold, groups: ['admin'] },
+    ],
+};
+
 /*
   ทุกหมวดมี 'admin' ติดมาด้วยเสมอ เพราะผู้ดูแลระบบต้องเปิดดูได้ทุกหน้าเวลามีคนโทรมาแจ้งปัญหา
   ปิดเองได้ทีหลังถ้ารก แต่ค่าเริ่มต้นต้องเห็น ไม่ใช่ต้องมาตามเปิด
@@ -93,24 +108,14 @@ export const MENU: MenuSection[] = [
         groups: ['nursing', 'admin'],
         items: [
             { key: 'special.nste', href: '/special/nste-care', label: 'NSTE-CARE ติดตามผู้ป่วยเจ็บหน้าอก', icon: PiHeartbeatBold, tasks: ['nste_cm'] },
-            { key: 'special.nste-dash', href: '/special/nste-care/dashboard', label: 'NSTE-CARE Dashboard เวลาในกระบวนการ', icon: PiChartBarBold, tasks: ['nste_cm'] },
+            { key: 'special.nste-dash', href: '/special/nste-care/dashboard', label: 'NSTE-CARE Dashboard', icon: PiChartBarBold, tasks: ['nste_cm'] },
             { key: 'special.nste-cm', href: '/special/nste-care/case-managers', label: 'ตั้งค่า Case Manager (NSTE-CARE)', icon: PiUserGearBold, groups: ['admin'] },
         ],
     },
     /*
-      ห้องผ่าตัด — จองห้อง/ตรวจอุปกรณ์และกำลังคน
-      จองได้ทุกคนในกลุ่มงานพยาบาล · ตั้งค่าห้อง/อุปกรณ์/บุคลากรเฉพาะผู้ดูแลห้องผ่าตัด (งานเฉพาะกิจ or_manager) และแอดมิน (ตรวจที่เซิร์ฟเวอร์)
+      ห้องผ่าตัด — ซ่อนจากเมนูไว้ก่อน (17 ธ.ค. 2569) หน้า /or/booking, /or/managers, จอทีวี /display/or และ API ยังอยู่ครบ
+      เปิดกลับ: เอา OR_SECTION ใส่คืนใน MENU ตรงนี้ (key 'or' เดิม สิทธิ์รายเมนูที่เคยตั้งไว้จึงกลับมาเหมือนเดิม)
     */
-    {
-        key: 'or',
-        heading: 'ห้องผ่าตัด',
-        icon: PiHospitalBold,
-        groups: ['nursing', 'admin'],
-        items: [
-            { key: 'or.booking', href: '/or/booking', label: 'จองห้องผ่าตัด', icon: PiCalendarCheckBold, tasks: ['or_manager'] },
-            { key: 'or.managers', href: '/or/managers', label: 'ตั้งค่าผู้ดูแลห้องผ่าตัด', icon: PiUserGearBold, groups: ['admin'] },
-        ],
-    },
     {
         key: 'pharmacy',
         heading: 'ห้องยา',
