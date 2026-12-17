@@ -265,25 +265,39 @@ function FigureDefs({ uid }: { uid: string }) {
 /** แบบจำลองของรอยชุดนี้ (บันทึกเก่าที่ไม่มี body = ชาย) */
 const bodyOf = (marks: WoundMark[]): BodyType => marks.find(m => m.body)?.body ?? 'male';
 
-/** รูปเล็กสำหรับประวัติ (อ่านอย่างเดียว) — แสดงเฉพาะด้านที่มีแผล */
-export function WoundMapThumb({ marks, height = 170, paper = false, pinScale = 1.4 }: { marks?: WoundMark[] | null; height?: number; paper?: boolean; /** ขนาดหมุดในรูปเล็ก (ใบพิมพ์ใช้ใหญ่ขึ้นให้อ่านเลขได้) */ pinScale?: number }) {
-  const uid = `wbt${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
-  const views = VIEWS.filter(v => marks?.some(m => m.view === v.value));
-  if (!marks?.length) return null;
+/** ด้านที่มีแผล (เรียง หน้า หลัง ซ้าย ขวา) */
+export const mapViewsOf = (marks?: WoundMark[] | null) => VIEWS.filter(v => marks?.some(m => m.view === v.value));
+
+/**
+ * แผนผังแผล 1 ด้าน (อ่านอย่างเดียว) — ใช้ในรูปเล็กของหน้าบันทึก และแปลงเป็นรูปสำหรับ PDF (woundMapImage)
+ * uid ต้องไม่ซ้ำในหน้าเดียวกัน (ใช้ตั้งชื่อ gradient)
+ */
+export function WoundMapView({ marks, view, uid, height, paper = false, pinScale = 1.4 }: {
+  marks: WoundMark[]; view: MapView; uid: string; height?: number; paper?: boolean; pinScale?: number;
+}) {
   const body = bodyOf(marks);
   const [a, , c] = BODY_T[body];
   return (
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ ...(height ? { height } : {}), ...(paper ? { background: '#fff', border: '1px solid #cbd5e1' } : {}) }} className={paper ? 'rounded-md' : 'rounded-md border border-gray-200 bg-white'} role="img"
+      aria-label={`แผลด้าน${VIEW_TH[view]} (แบบจำลอง${BODY_TH[body]}): ${marks.filter(m => m.view === view).map(m => `แผล ${m.no} ${regionOf(m)?.name ?? ''}`).join(', ')}`}>
+      <FigureDefs uid={uid} />
+      <g transform={bodyMatrix(body)}>
+        <BodyFigure view={view} uid={uid} body={body} />
+        <MarksLayer marks={marks.filter(m => m.view === view)} k={pinScale / ((a + c) / 2)} paper={paper} />
+      </g>
+    </svg>
+  );
+}
+
+/** รูปเล็กสำหรับประวัติ (อ่านอย่างเดียว) — แสดงเฉพาะด้านที่มีแผล */
+export function WoundMapThumb({ marks, height = 170, paper = false, pinScale = 1.4 }: { marks?: WoundMark[] | null; height?: number; paper?: boolean; /** ขนาดหมุดในรูปเล็ก (ใบพิมพ์ใช้ใหญ่ขึ้นให้อ่านเลขได้) */ pinScale?: number }) {
+  const uid = `wbt${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  if (!marks?.length) return null;
+  return (
     <div className="flex flex-wrap gap-2">
-      {views.map(v => (
+      {mapViewsOf(marks).map(v => (
         <figure key={v.value} className="m-0 text-center">
-          <svg viewBox={`0 0 ${W} ${H}`} style={{ height, ...(paper ? { background: '#fff', border: '1px solid #cbd5e1' } : {}) }} className={paper ? 'rounded-md' : 'rounded-md border border-gray-200 bg-white'} role="img"
-            aria-label={`แผลด้าน${VIEW_TH[v.value]} (แบบจำลอง${BODY_TH[body]}): ${marks.filter(m => m.view === v.value).map(m => `แผล ${m.no} ${regionOf(m)?.name ?? ''}`).join(', ')}`}>
-            <FigureDefs uid={`${uid}-${v.value}`} />
-            <g transform={bodyMatrix(body)}>
-              <BodyFigure view={v.value} uid={`${uid}-${v.value}`} body={body} />
-              <MarksLayer marks={marks.filter(m => m.view === v.value)} k={pinScale / ((a + c) / 2)} paper={paper} />
-            </g>
-          </svg>
+          <WoundMapView marks={marks} view={v.value} uid={`${uid}-${v.value}`} height={height} paper={paper} pinScale={pinScale} />
           <figcaption className="text-[11px]" style={{ color: paper ? '#475569' : undefined }}>{v.label}</figcaption>
         </figure>
       ))}

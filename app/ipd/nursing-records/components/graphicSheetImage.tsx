@@ -40,21 +40,34 @@ export async function renderGraphicSheetPng(props: {
   const host = document.createElement('div');
   const root = createRoot(host);
   flushSync(() => root.render(<SheetSvg {...props} />));
-  let svg = host.innerHTML;
+  /*
+   * ต้องได้ XML ที่ถูกต้อง ไม่งั้นทั้งใบถอดรหัสไม่ได้ ("The source image cannot be decoded"):
+   * innerHTML เขียนแบบ HTML (เว้นวรรคไม่ตัดคำ → &nbsp; ซึ่ง XML ไม่รู้จัก) จึงใช้ XMLSerializer
+   * และตัดอักขระควบคุมที่ XML ห้าม (มักติดมากับข้อความที่คัดลอกมาจากโปรแกรมอื่น) ออกก่อน
+   */
+  const el = host.firstElementChild;
+  let svg = (el ? new XMLSerializer().serializeToString(el) : host.innerHTML)
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
   root.unmount();
 
   const vb = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
   const vw = vb ? Number(vb[1]) : 1000, vh = vb ? Number(vb[2]) : 1400;
   const css = await sarabunCss();
   svg = svg
-    .replace('<svg ', `<svg xmlns="http://www.w3.org/2000/svg" width="${vw * scale}" height="${vh * scale}" `)
+    .replace('<svg ', `<svg ${svg.includes('xmlns="http://www.w3.org/2000/svg"') ? '' : 'xmlns="http://www.w3.org/2000/svg" '}width="${vw * scale}" height="${vh * scale}" `)
     // ตัวแปร CSS ของหน้าเว็บไม่มีในภาพ — ชี้ไปที่ฟอนต์ที่ฝังไว้แทน
     .replace(/font-family:[^;"]*/, "font-family:'SarabunEmbed', Sarabun, sans-serif")
     .replace(/(<svg[^>]*>)/, `$1<style>${css}</style>`);
 
   const img = new Image();
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  await img.decode();
+  try {
+    await img.decode();
+  } catch (err) {
+    /* บอกสาเหตุจริง (บรรทัด/อักขระที่ XML อ่านไม่ได้) แทนข้อความกว้าง ๆ ของเบราว์เซอร์ */
+    const why = new DOMParser().parseFromString(svg, 'image/svg+xml').querySelector('parsererror')?.textContent;
+    throw why ? new Error(`SVG ไม่ถูกต้อง: ${why.slice(0, 300)}`) : err;
+  }
   const canvas = document.createElement('canvas');
   canvas.width = vw * scale;
   canvas.height = vh * scale;

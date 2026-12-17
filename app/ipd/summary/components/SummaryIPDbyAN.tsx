@@ -26,6 +26,8 @@ import { renderDrawingPng, isDrawingAnswer, type DrawingAnswer } from '../../../
 import { BradenPage, type BradenPrintRecord } from '../../nursing-records/components/BradenPDF';
 import { GCSPage, type GCSPrintRecord } from '../../nursing-records/components/GCSPDF';
 import { RestraintPage, type RestraintPrintRecord } from '../../nursing-records/components/RestraintPDF';
+import { WoundCarePage, woundOverview, type WoundPrintRecord } from '../../nursing-records/components/WoundCarePDF';
+import { renderWoundMapPngs, type WoundMapPng } from '../../nursing-records/components/woundMapImage';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import {
@@ -1436,8 +1438,11 @@ interface Assessments {
   braden: BradenPrintRecord[];
   gcs: GCSPrintRecord[];
   restraint: RestraintPrintRecord[];
+  wound: WoundPrintRecord[];
+  /** แผนผังแผลรวมที่แปลงเป็นรูปแล้ว */
+  woundMaps: WoundMapPng[];
 }
-const NO_ASSESSMENTS: Assessments = { braden: [], gcs: [], restraint: [] };
+const NO_ASSESSMENTS: Assessments = { braden: [], gcs: [], restraint: [], wound: [], woundMaps: [] };
 
 /** แบ่งบันทึกเป็นใบ: ใบละ size ครั้ง — ครั้งแรกของใบแสดงละเอียด ครั้งถัดไปลงตารางติดตามของใบนั้น (แบบเดียวกับการเขียนต่อบนกระดาษ) */
 const sheetsOf = <T,>(rows: T[], size: number) =>
@@ -1446,6 +1451,7 @@ const sheetsOf = <T,>(rows: T[], size: number) =>
 /**
  * ใบแบบประเมินต่อท้ายรายงาน — ใส่เฉพาะแบบที่มีบันทึก (ไม่พิมพ์หน้าเปล่า) เลขหัวข้อนับต่อจากบันทึกการจำหน่าย
  * จำนวนครั้งต่อใบเท่ากับแถวในตารางติดตามของใบพิมพ์แต่ละแบบ: Braden 1+2 · GCS 8 · การผูกยึด 8
+ * การทำแผล: แผลทั้งหมด + ทุกครั้งต่อกันเป็นตาราง (ยาวได้หลายหน้า)
  */
 const AssessmentPages = ({ patientData, assessments: a }: { patientData: PatientData; assessments: Assessments }) => {
   const forms = [
@@ -1458,6 +1464,9 @@ const AssessmentPages = ({ patientData, assessments: a }: { patientData: Patient
     a.restraint.length > 0 && ((n: string) => sheetsOf(a.restraint, 8).map(([rec, ...rest]) => (
       <RestraintPage key={`restraint${rec.id}`} section={n} rec={rec} followUps={rest} patient={patientData} />
     ))),
+    a.wound.length > 0 && ((n: string) => [
+      <WoundCarePage key="wound" section={n} records={a.wound} maps={a.woundMaps} patient={patientData} />,
+    ]),
   ].filter((f): f is (n: string) => React.ReactElement[] => !!f);
   return <>{forms.map((render, i) => render(String(11 + i)))}</>;
 };
@@ -1597,10 +1606,17 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
             return [];
           }
         };
-        const [braden, gcs, restraint] = await Promise.all([
+        const [braden, gcs, restraint, wound] = await Promise.all([
           load<BradenPrintRecord>('braden'), load<GCSPrintRecord>('gcs'), load<RestraintPrintRecord>('restraint'),
+          load<WoundPrintRecord>('wound-care'),
         ]);
-        setAssessments({ braden, gcs, restraint });
+        /* แผนผังแผลวาดไม่ได้ — ยังพิมพ์รายการแผลและตารางได้ แค่ไม่มีรูป */
+        let woundMaps: WoundMapPng[] = [];
+        const { marks } = woundOverview(wound);
+        if (marks.length) {
+          try { woundMaps = await renderWoundMapPngs(marks); } catch (error) { console.error('Error rendering wound map:', error); }
+        }
+        setAssessments({ braden, gcs, restraint, wound, woundMaps });
       }
 
       /*
