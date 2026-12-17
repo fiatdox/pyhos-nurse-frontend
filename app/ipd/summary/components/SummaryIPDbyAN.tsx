@@ -8,7 +8,7 @@ import {
   StyleSheet,
   Font,
   Image,
-  PDFViewer,
+  usePDF,
   Svg,
   Circle,
   Path,
@@ -27,7 +27,9 @@ import { BradenPage, type BradenPrintRecord } from '../../nursing-records/compon
 import { GCSPage, type GCSPrintRecord } from '../../nursing-records/components/GCSPDF';
 import { RestraintPage, type RestraintPrintRecord } from '../../nursing-records/components/RestraintPDF';
 import { WoundCarePage, woundOverview, type WoundPrintRecord } from '../../nursing-records/components/WoundCarePDF';
+import { EducationPage as EducationPDFPage, type EducationPrintRecord } from '../../nursing-records/components/EducationPDF';
 import { renderWoundMapPngs, type WoundMapPng } from '../../nursing-records/components/woundMapImage';
+import SummaryLoading from './SummaryLoading';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import {
@@ -1160,26 +1162,7 @@ const SpecialCarePage = ({ patientData }: { patientData: PatientData }) => (
 );
 
 // ===================== Page 8 =====================
-const EducationPage = ({ patientData }: { patientData: PatientData }) => (
-  <Page size="A4" style={styles.page}>
-    <FormHeader patient={patientData} title="8. บันทึกการศึกษาและให้ความรู้ (Patient Education)" />
-    <FormFooter />
-    <View style={styles.table}>
-      <View style={styles.tableRow}>
-        <View style={[styles.tableColHeader, styles.w15]}><Text>วันที่</Text></View>
-        <View style={[styles.tableColHeader, styles.w40]}><Text>เนื้อหาที่ให้ความรู้</Text></View>
-        <View style={[styles.tableColHeader, styles.w25]}><Text>การตอบสนอง/ความเข้าใจ</Text></View>
-        <View style={[styles.tableColHeader, styles.w20]}><Text>ผู้สอน</Text></View>
-      </View>
-      <View style={styles.tableRow}>
-        <View style={[styles.tableCol, styles.w15]}><Text>26/10/66</Text></View>
-        <View style={[styles.tableCol, styles.w40]}><Text>สอนการไออย่างถูกวิธี (Effective Coughing)</Text></View>
-        <View style={[styles.tableCol, styles.w25]}><Text>เข้าใจและทำตามได้ถูกต้อง</Text></View>
-        <View style={[styles.tableCol, styles.w20]}><Text>พยบ. สมใจ</Text></View>
-      </View>
-    </View>
-  </Page>
-);
+/* บันทึกการให้ความรู้: EducationPage ใน nursing-records/components/EducationPDF (ข้อมูลจริงจาก /education/:an) */
 
 // ===================== Page 9 =====================
 /** บันทึกส่งเวรจาก /api/v1/nursing-records/handover/:an */
@@ -1441,8 +1424,10 @@ interface Assessments {
   wound: WoundPrintRecord[];
   /** แผนผังแผลรวมที่แปลงเป็นรูปแล้ว */
   woundMaps: WoundMapPng[];
+  /** การให้ความรู้ — พิมพ์เป็นหัวข้อ 8 ของรายงาน (ไม่ใช่ท้ายเล่ม) */
+  education: EducationPrintRecord[];
 }
-const NO_ASSESSMENTS: Assessments = { braden: [], gcs: [], restraint: [], wound: [], woundMaps: [] };
+const NO_ASSESSMENTS: Assessments = { braden: [], gcs: [], restraint: [], wound: [], woundMaps: [], education: [] };
 
 /** แบ่งบันทึกเป็นใบ: ใบละ size ครั้ง — ครั้งแรกของใบแสดงละเอียด ครั้งถัดไปลงตารางติดตามของใบนั้น (แบบเดียวกับการเขียนต่อบนกระดาษ) */
 const sheetsOf = <T,>(rows: T[], size: number) =>
@@ -1491,7 +1476,7 @@ const FullMedicalReport = ({ patientData, admit, vitals, vitalMeta, plans, sheet
     <GraphicSheetPages patientData={patientData} sheets={sheets} />
     <MARPage patientData={patientData} />
     <SpecialCarePage patientData={patientData} />
-    <EducationPage patientData={patientData} />
+    <EducationPDFPage section="8" records={assessments.education} patient={patientData} />
     <HandoverPage patientData={patientData} handovers={handovers} />
     <DischargePage patientData={patientData} discharge={discharge} />
     <AssessmentPages patientData={patientData} assessments={assessments} />
@@ -1508,6 +1493,10 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
   const [discharge, setDischarge] = useState<DischargeRow | null>(null);
   const [assessments, setAssessments] = useState<Assessments>(NO_ASSESSMENTS);
   const [sheets, setSheets] = useState<GraphicSheetImage[]>([]);
+  /** ขั้นของหน้ารอ (ตาม SUMMARY_STEPS) และรายละเอียด เช่น ฟอร์มปรอทใบที่เท่าไร */
+  const [step, setStep] = useState(0);
+  const [stepDetail, setStepDetail] = useState<string>();
+  const [pdf, updatePdf] = usePDF();
   const [vitalMeta, setVitalMeta] = useState<VitalMeta>({
     age_group: null, age_known: true, news2_applicable: true,
   });
@@ -1520,6 +1509,8 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true);
+      setStep(0);
+      setStepDetail(undefined);
       const headers = getHeaders();
       let admitRaw: string | null = null;
       let patientRow: PatientRow | null = null;
@@ -1536,6 +1527,7 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
         setPatientData(toPatientData(null, an));
       }
 
+      setStep(1);
       try {
         const res = await axios.get(`/api/v1/nursing-records/admit/${an}`, { headers });
         const raw = res.data?.data;
@@ -1595,6 +1587,7 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
       }
 
       /* แบบประเมิน — แบบไหนโหลดไม่ได้ก็ข้ามเฉพาะแบบนั้น รายงานส่วนอื่นยังพิมพ์ได้ */
+      setStep(2);
       {
         const load = async <T extends { record_datetime: string }>(path: string): Promise<T[]> => {
           try {
@@ -1606,9 +1599,9 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
             return [];
           }
         };
-        const [braden, gcs, restraint, wound] = await Promise.all([
+        const [braden, gcs, restraint, wound, education] = await Promise.all([
           load<BradenPrintRecord>('braden'), load<GCSPrintRecord>('gcs'), load<RestraintPrintRecord>('restraint'),
-          load<WoundPrintRecord>('wound-care'),
+          load<WoundPrintRecord>('wound-care'), load<EducationPrintRecord>('education'),
         ]);
         /* แผนผังแผลวาดไม่ได้ — ยังพิมพ์รายการแผลและตารางได้ แค่ไม่มีรูป */
         let woundMaps: WoundMapPng[] = [];
@@ -1616,19 +1609,21 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
         if (marks.length) {
           try { woundMaps = await renderWoundMapPngs(marks); } catch (error) { console.error('Error rendering wound map:', error); }
         }
-        setAssessments({ braden, gcs, restraint, wound, woundMaps });
+        setAssessments({ braden, gcs, restraint, wound, woundMaps, education });
       }
 
       /*
         ฟอร์มปรอท: ใบละ 7 วันนับจากวันรับไว้ (เหมือนกระดาษ) จนถึงวันนี้ ไม่เกิน 12 ใบ
         ใบแรกใส่เสมอ ใบถัดไปใส่เฉพาะที่มีข้อมูล — โหลดไม่ได้ก็ข้ามไป รายงานส่วนอื่นยังพิมพ์ได้
       */
+      setStep(3);
       try {
         const admitDay: Dayjs | null = admitRaw && dayjs(admitRaw).isValid() ? dayjs(admitRaw).startOf('day') : null;
         const first = admitDay ?? dayjs().startOf('day').subtract(6, 'day');
         const out: GraphicSheetImage[] = [];
         for (let i = 0, st = first; i < 12 && !st.isAfter(dayjs(), 'day'); i++, st = st.add(7, 'day')) {
           /* ทีละใบ: ใบไหนโหลด/วาดไม่ได้ ข้ามเฉพาะใบนั้น ใบอื่นยังพิมพ์ได้ */
+          setStepDetail(`ฟอร์มปรอท ${st.format('D MMM BB')}...`);
           try {
             const res = await axios.get(`/api/v1/nursing-records/graphic/${an}`, { params: { from: st.format('YYYY-MM-DD') }, headers });
             const sheet = res.data?.data as GraphicSheetData | undefined;
@@ -1655,29 +1650,34 @@ const SummaryIPDbyAN = ({ an }: { an: string }) => {
         setSheets([]);
       }
 
+      setStepDetail(undefined);
+      setStep(4);
       setLoading(false);
     };
     fetchData();
   }, [an, getHeaders]);
 
-  // รอให้ข้อมูลมาครบก่อนค่อยสร้าง PDF ไม่งั้นผู้ใช้จะเห็นรายงานเปล่าวาบหนึ่งก่อนข้อมูลจะขึ้น
-  if (loading) {
-    return (
-      <div style={{ width: '100%', height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#006b5f' }}>
-        กำลังโหลดข้อมูลผู้ป่วย...
-      </div>
+  /* ข้อมูลครบแล้วค่อยสร้าง PDF ครั้งเดียว — updatePdf เปลี่ยนตัวทุกครั้งที่ render จึงไม่ใส่ใน deps (แบบเดียวกับ PDFViewer ของ react-pdf) */
+  useEffect(() => {
+    if (loading) return;
+    updatePdf(
+      <FullMedicalReport
+        patientData={patientData} admit={admit}
+        vitals={vitals} vitalMeta={vitalMeta} plans={plans} sheets={sheets} handovers={handovers} discharge={discharge}
+        assessments={assessments}
+      />,
     );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading]);
+
+  /* หน้ารออยู่จนกว่าไฟล์ PDF จะสร้างเสร็จจริง ไม่ใช่แค่ดึงข้อมูลเสร็จ — ใบยาวสร้างนานหลายวินาที */
+  if (loading || pdf.loading || !pdf.url) {
+    return <SummaryLoading step={step} detail={stepDetail} error={!loading && pdf.error ? String(pdf.error) : null} />;
   }
 
   return (
     <div style={{ width: '100%', height: '100vh' }}>
-      <PDFViewer style={{ width: '100%', height: '100%', border: 'none' }}>
-        <FullMedicalReport
-          patientData={patientData} admit={admit}
-          vitals={vitals} vitalMeta={vitalMeta} plans={plans} sheets={sheets} handovers={handovers} discharge={discharge}
-          assessments={assessments}
-        />
-      </PDFViewer>
+      <iframe src={pdf.url} title={`สรุปเวชระเบียนผู้ป่วยใน AN ${an}`} style={{ width: '100%', height: '100%', border: 'none' }} />
     </div>
   );
 };

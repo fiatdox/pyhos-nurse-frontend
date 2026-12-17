@@ -3,13 +3,13 @@
 /**
  * บันทึกการดูแลพิเศษ (Special Care)
  *
- * หน้าหลักเป็นรายการบันทึกแบบไทม์ไลน์รายวัน · ฟอร์มเพิ่ม/แก้อยู่ในลิ้นชักด้านขวา (แบบเดียวกับแบบบันทึกอื่นในฟอร์มปรอท)
- * ปุ่มแก้ไข/ลบ/ลงซ้ำ แสดงตลอด ไม่ซ่อนไว้รอเมาส์ชี้ (แท็บเล็ตและมือถือไม่มี hover)
- * เวรคำนวณจากเวลาที่บันทึก ไม่ต้องเลือกเอง
+ * โครงเดียวกับหน้าแผลกดทับ/การให้ความรู้: ฟอร์มกว้าง 3/5 ทางซ้าย · ภาพรวมการดูแลและประวัติทางขวา
+ * เลือกประเภทแล้วมีปุ่มช่วยกรอก (ขั้นตอน การตอบสนอง ภาวะแทรกซ้อน อุปกรณ์ แผน) ตามประเภทนั้น — ดู specialCareData.ts
+ * เวรคำนวณจากเวลาที่บันทึก ไม่ต้องเลือกเอง · ทุกช่องยังเป็นข้อความ (backend ไม่ต้องเปลี่ยน)
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Form, Input, DatePicker, Button, Tag, Table, Popconfirm, Drawer, Segmented, Empty, Tooltip } from 'antd';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { Card, Form, Input, DatePicker, Button, Tag, Table, Popconfirm, Alert } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
@@ -20,11 +20,12 @@ import { FormSkeleton } from '@/app/components/Skeletons';
 import { getUserProfile } from '../../../lib/auth';
 import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { ChoiceButtons, ChipSelect } from './formKit';
-import { VscSave, VscTrash, VscEdit } from 'react-icons/vsc';
+import { VscSave, VscTrash } from 'react-icons/vsc';
 import {
-  PiShieldCheckBold, PiListBulletsBold, PiPlusBold, PiClockBold, PiFirstAidKitBold, PiNotePencilBold,
-  PiArrowClockwiseBold, PiWrenchBold, PiCardsBold, PiWarningBold,
+  PiShieldCheckBold, PiListBulletsBold, PiClockBold, PiFirstAidKitBold, PiNotePencilBold, PiArrowClockwiseBold,
+  PiWrenchBold, PiWarningBold, PiPlusBold, PiPencilSimpleBold, PiCheckCircleBold, PiHeartbeatBold,
 } from 'react-icons/pi';
+import { CARE_GROUPS, CARE_TYPES, careTypeOf, careTypeLabel, NO_COMPLICATION, hasComplication } from './specialCareData';
 
 const { TextArea } = Input;
 
@@ -50,7 +51,7 @@ interface SpecialCare extends SignatureMeta {
   record_datetime: string;
   shift?: string;
   care_type: string;
-  care_detail: string;
+  care_detail?: string;
   procedure_done?: string;
   patient_response?: string;
   complications?: string;
@@ -59,47 +60,92 @@ interface SpecialCare extends SignatureMeta {
   nurse_name?: string;
 }
 
-/**
- * ประเภทการดูแล — สีเขียนเป็น class เต็ม (Tailwind หา class จากข้อความ)
- * bar = แถบสีซ้ายของการ์ด · on = ปุ่มตอนเลือกในฟอร์ม · tag = สีป้ายของ antd · eq = ตัวอย่างอุปกรณ์
- */
-const CARE_TYPES: { value: string; label: string; th: string; tag: string; bar: string; on: string; eq: string }[] = [
-  { value: 'suction', label: 'Suction', th: 'ดูดเสมหะ', tag: 'blue', bar: 'border-l-blue-500', on: 'border-blue-600 bg-blue-600 text-white', eq: 'เช่น Suction catheter No.12' },
-  { value: 'o2therapy', label: 'O2 Therapy', th: 'ให้ออกซิเจน', tag: 'cyan', bar: 'border-l-cyan-500', on: 'border-cyan-600 bg-cyan-600 text-white', eq: 'เช่น Cannula 3 LPM / Mask with bag 10 LPM' },
-  { value: 'ventilator', label: 'Ventilator Care', th: 'เครื่องช่วยหายใจ', tag: 'red', bar: 'border-l-red-500', on: 'border-red-600 bg-red-600 text-white', eq: 'เช่น Ventilator mode / setting' },
-  { value: 'tracheostomy', label: 'Tracheostomy Care', th: 'ดูแลท่อเจาะคอ', tag: 'volcano', bar: 'border-l-orange-600', on: 'border-orange-700 bg-orange-700 text-white', eq: 'เช่น Tracheostomy tube No.7.5' },
-  { value: 'chest_tube', label: 'Chest Tube Care', th: 'ดูแลสายระบายทรวงอก', tag: 'orange', bar: 'border-l-orange-400', on: 'border-orange-500 bg-orange-500 text-white', eq: 'เช่น ICD No.28 ต่อขวด 2 ขวด' },
-  { value: 'cvc', label: 'CVC / Central Line', th: 'ดูแลสายสวนหลอดเลือดดำใหญ่', tag: 'purple', bar: 'border-l-purple-500', on: 'border-purple-600 bg-purple-600 text-white', eq: 'เช่น Transparent dressing' },
-  { value: 'ngt', label: 'NG Tube Care', th: 'ดูแลสายให้อาหาร', tag: 'green', bar: 'border-l-green-500', on: 'border-green-600 bg-green-600 text-white', eq: 'เช่น NG tube No.14 ระยะ 55 ซม.' },
-  { value: 'foley', label: 'Foley Catheter', th: 'ดูแลสายสวนปัสสาวะ', tag: 'lime', bar: 'border-l-lime-500', on: 'border-lime-600 bg-lime-600 text-white', eq: 'เช่น Foley No.16' },
-  { value: 'wound_vac', label: 'Wound VAC', th: 'แผลระบบสุญญากาศ', tag: 'magenta', bar: 'border-l-pink-500', on: 'border-pink-600 bg-pink-600 text-white', eq: 'เช่น -125 mmHg ต่อเนื่อง' },
-  { value: 'dialysis', label: 'Dialysis Care', th: 'ฟอกเลือด/ล้างไต', tag: 'geekblue', bar: 'border-l-indigo-500', on: 'border-indigo-600 bg-indigo-600 text-white', eq: 'เช่น HD catheter / CAPD' },
-  { value: 'blood_transfusion', label: 'Blood Transfusion', th: 'ให้เลือด/ส่วนประกอบของเลือด', tag: 'red', bar: 'border-l-rose-600', on: 'border-rose-700 bg-rose-700 text-white', eq: 'เช่น Blood set with filter' },
-  { value: 'isolation', label: 'Isolation Precaution', th: 'แยกผู้ป่วย', tag: 'gold', bar: 'border-l-amber-500', on: 'border-amber-600 bg-amber-600 text-white', eq: 'เช่น Gown, Glove, N95' },
-  { value: 'cpr', label: 'CPR / Resuscitation', th: 'ช่วยฟื้นคืนชีพ', tag: 'red', bar: 'border-l-red-700', on: 'border-red-800 bg-red-800 text-white', eq: 'เช่น รถ Emergency, Defibrillator' },
-  { value: 'other', label: 'อื่น ๆ', th: 'ระบุในรายละเอียด', tag: 'default', bar: 'border-l-gray-400', on: 'border-gray-700 bg-gray-700 text-white', eq: 'ระบุอุปกรณ์ที่ใช้' },
-];
-const typeOf = (v: string) => CARE_TYPES.find(c => c.value === v);
-const typeLabel = (v: string) => typeOf(v)?.label ?? v;
+interface FormValues {
+  record_datetime?: Dayjs; care_type?: string; care_detail?: string; procedure_done?: string; patient_response?: string;
+  complications?: string; equipment_used?: string; next_plan?: string; nurse_name?: string;
+}
+type TextField = 'procedure_done' | 'patient_response' | 'complications' | 'equipment_used' | 'next_plan';
 
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
 const SHIFT_TIME: Record<string, string> = { 'ดึก': '00–08', 'เช้า': '08–16', 'บ่าย': '16–24' };
 const shiftOfTime = (d: Dayjs) => (d.hour() < 8 ? 'ดึก' : d.hour() < 16 ? 'เช้า' : 'บ่าย');
+const defaultNurse = () => (getUserProfile()?.fullname || getUserProfile()?.name) || '';
+const byTime = (a: SpecialCare, b: SpecialCare) => dayjs(a.record_datetime).unix() - dayjs(b.record_datetime).unix();
+const ON = 'border-rose-600 bg-rose-600 text-white';
 
-const dayHead = new Intl.DateTimeFormat('th-TH', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
-const NONE = 'ไม่มี';
+/** "35 นาทีที่แล้ว" · "5 ชม.ที่แล้ว" · "2 วันที่แล้ว" */
+const ago = (t: string) => {
+  const m = Math.max(0, dayjs().diff(dayjs(t), 'minute'));
+  if (m < 60) return `${m} นาทีที่แล้ว`;
+  if (m < 48 * 60) return `${Math.floor(m / 60)} ชม.ที่แล้ว`;
+  return `${Math.floor(m / 1440)} วันที่แล้ว`;
+};
 
-type Mode = { kind: 'new'; from?: SpecialCare } | { kind: 'edit'; rec: SpecialCare };
+const toFormValues = (r: SpecialCare | null, at: Dayjs, seed?: Partial<FormValues>): FormValues => ({
+  record_datetime: r ? dayjs(r.record_datetime) : at,
+  care_type: r?.care_type ?? seed?.care_type,
+  care_detail: r?.care_detail ?? seed?.care_detail,
+  procedure_done: r?.procedure_done,
+  patient_response: r?.patient_response,
+  complications: r?.complications,
+  equipment_used: r?.equipment_used ?? seed?.equipment_used,
+  next_plan: r?.next_plan ?? seed?.next_plan,
+  nurse_name: r?.nurse_name || defaultNurse(),
+});
+
+/** ปุ่มข้อความช่วยกรอก: กดแล้วเพิ่มต่อท้ายช่อง · ข้อที่มีในช่องแล้วจะจางลง */
+function Hints({ hints, onPick, current, tone = 'rose' }: { hints: string[]; onPick: (t: string) => void; current?: string; tone?: 'rose' | 'red' }) {
+  if (!hints.length) return null;
+  const used = tone === 'red' ? 'border-red-200 bg-red-50 text-red-800/60' : 'border-rose-200 bg-rose-50 text-rose-800/60';
+  const idle = tone === 'red' ? 'hover:border-red-300 hover:bg-red-50' : 'hover:border-rose-300 hover:bg-rose-50';
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1">
+      {hints.map(h => {
+        const on = !!current?.includes(h);
+        return (
+          <button key={h} type="button" disabled={on} onClick={() => onPick(h)}
+            className={`inline-flex min-h-7 items-center gap-1 rounded-full border px-2.5 text-xs transition-colors ${on
+              ? `cursor-default ${used}` : `cursor-pointer border-gray-200 bg-white text-gray-700 ${idle}`}`}>
+            {on ? null : <PiPlusBold className="text-gray-400" aria-hidden />}{h}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** ประเภทการดูแลแบ่งเป็นกลุ่ม — เลือกได้ข้อเดียวจากทุกกลุ่ม */
+function CareTypePicker({ value, onChange, id }: { value?: string; onChange?: (v: string) => void; id?: string }) {
+  return (
+    <div id={id} className="space-y-2">
+      {CARE_GROUPS.map(g => (
+        <div key={g.value}>
+          <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-500">{g.label}</div>
+          <ChoiceButtons<string> size="sm" cols={24}
+            value={careTypeOf(value)?.group === g.value ? value : null}
+            onChange={v => { if (v) onChange?.(v); }}
+            options={CARE_TYPES.filter(c => c.group === g.value).map(c => ({ value: c.value, label: c.label, sub: c.th, onTone: c.on }))} />
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function SpecialCareRecord({ an }: { an: string }) {
-  const [form] = Form.useForm();
+  const [form] = Form.useForm<FormValues>();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [patient, setPatient] = useState<PatientInfo | null>(null);
   const [records, setRecords] = useState<SpecialCare[]>([]);
-  const [mode, setMode] = useState<Mode | null>(null);
-  const [view, setView] = useState<'cards' | 'table'>('cards');
-  const [filter, setFilter] = useState<string>('all');
+  const [editing, setEditing] = useState<SpecialCare | null>(null);
+  /** ลงซ้ำจากบันทึกเดิม — บอกในฟอร์มว่าต่อจากครั้งไหน */
+  const [repeatOf, setRepeatOf] = useState<SpecialCare | null>(null);
+  const [filter, setFilter] = useState<string | null>(null);
+  const formTop = useRef<HTMLSpanElement>(null);
+
+  const watched = (Form.useWatch([], { form, preserve: true }) ?? {}) as FormValues;
+  const shiftNow = watched.record_datetime ? shiftOfTime(dayjs(watched.record_datetime)) : undefined;
+  const type = careTypeOf(watched.care_type);
 
   const getHeaders = useCallback(() => {
     const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
@@ -109,7 +155,7 @@ export default function SpecialCareRecord({ an }: { an: string }) {
   const fetchRecords = useCallback(async () => {
     try {
       const res = await axios.get(`/api/v1/nursing-records/special/${an}`, { headers: getHeaders() });
-      if (res.data?.success) setRecords(res.data.data || []);
+      setRecords(res.data?.success ? (res.data.data || []) : []);
     } catch (error) {
       setRecords([]);
       Swal.fire({ icon: 'error', title: 'โหลดบันทึกไม่สำเร็จ', text: serverMessage(error, 'กรุณาลองใหม่อีกครั้ง'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
@@ -122,8 +168,7 @@ export default function SpecialCareRecord({ an }: { an: string }) {
       try {
         const patientRes = await axios.post('/api/v1/patients/patient-by-an', { an }, { headers: getHeaders() });
         if (patientRes.data?.success && patientRes.data.data) {
-          const p = Array.isArray(patientRes.data.data) ? patientRes.data.data[0] : patientRes.data.data;
-          setPatient(p);
+          setPatient(Array.isArray(patientRes.data.data) ? patientRes.data.data[0] : patientRes.data.data);
         }
         await fetchRecords();
       } catch (error) {
@@ -135,51 +180,62 @@ export default function SpecialCareRecord({ an }: { an: string }) {
     fetchData();
   }, [an, getHeaders, fetchRecords]);
 
-  const myName = () => (getUserProfile()?.fullname || getUserProfile()?.name) || '';
-
-  /** เปิดลิ้นชัก: ใหม่ · ลงซ้ำจากบันทึกเดิม (เติมประเภท/รายละเอียด/อุปกรณ์/แผน เวลาเป็นตอนนี้) · แก้ไข */
-  const openForm = (m: Mode, presetType?: string) => {
+  const scrollToForm = () => formTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const startNew = (seed?: Partial<FormValues>, from?: SpecialCare) => {
+    setEditing(null);
+    setRepeatOf(from ?? null);
     form.resetFields();
-    if (m.kind === 'edit') {
-      form.setFieldsValue({ ...m.rec, record_datetime: m.rec.record_datetime ? dayjs(m.rec.record_datetime) : dayjs() });
-    } else {
-      const f = m.from;
-      form.setFieldsValue({
-        record_datetime: dayjs(), nurse_name: myName(),
-        care_type: f?.care_type ?? presetType, care_detail: f?.care_detail, equipment_used: f?.equipment_used, next_plan: f?.next_plan,
-      });
-    }
-    setMode(m);
+    form.setFieldsValue(toFormValues(null, dayjs(), seed));
   };
-  const closeForm = () => { if (!saving) setMode(null); };
+  const startEdit = (r: SpecialCare) => {
+    setEditing(r);
+    setRepeatOf(null);
+    form.resetFields();
+    form.setFieldsValue(toFormValues(r, dayjs()));
+    scrollToForm();
+  };
+  /** ลงซ้ำ: ประเภท สรุป อุปกรณ์ และแผนเดิม · เวลาเป็นตอนนี้ — สิ่งที่ทำ/การตอบสนอง/แทรกซ้อนต้องกรอกใหม่ */
+  const startRepeat = (r: SpecialCare) => {
+    startNew({ care_type: r.care_type, care_detail: r.care_detail, equipment_used: r.equipment_used, next_plan: r.next_plan }, r);
+    scrollToForm();
+  };
 
-  const onFinish = async (values: Record<string, unknown>) => {
+  /** เพิ่มข้อความต่อท้ายช่อง: ขั้นตอนเป็นบรรทัดละข้อ · อุปกรณ์คั่นด้วย ", " · ช่องอื่นคั่นด้วย " · " */
+  const appendTo = (field: TextField, text: string) => {
+    let cur = (form.getFieldValue(field) as string | undefined)?.trimEnd() ?? '';
+    if (field === 'complications' && cur === NO_COMPLICATION) cur = '';
+    if (field === 'procedure_done') {
+      const n = cur ? cur.split('\n').filter(l => l.trim()).length : 0;
+      form.setFieldValue(field, `${cur ? `${cur}\n` : ''}${n + 1}. ${text}`);
+    } else form.setFieldValue(field, cur ? `${cur}${field === 'equipment_used' ? ', ' : ' · '}${text}` : text);
+  };
+
+  const onFinish = async (values: FormValues) => {
     setSaving(true);
     try {
-      const at = values.record_datetime ? dayjs(values.record_datetime as Dayjs) : dayjs();
-      const s = (k: string) => (typeof values[k] === 'string' && (values[k] as string).trim() ? (values[k] as string).trim() : null);
+      const headers = getHeaders();
+      const at = values.record_datetime ? dayjs(values.record_datetime) : dayjs();
+      const s = (v?: string) => (v && v.trim() ? v.trim() : null);
       const payload = {
         an, admission_list_id: patient?.admission_list_id,
         ward_code: patient?.ward || getUserProfile()?.ward_code || '',
         ward_name: patient?.wardName || getUserProfile()?.ward_name || '',
         staff_id: getUserProfile()?.staff_id || '',
         record_datetime: at.format('YYYY-MM-DD HH:mm:ss'),
-        shift: shiftOfTime(at), care_type: values.care_type, care_detail: s('care_detail'),
-        procedure_done: s('procedure_done'), patient_response: s('patient_response'),
-        complications: s('complications'), equipment_used: s('equipment_used'),
-        next_plan: s('next_plan'), nurse_name: s('nurse_name'),
+        shift: shiftOfTime(at), care_type: values.care_type, care_detail: s(values.care_detail),
+        procedure_done: s(values.procedure_done), patient_response: s(values.patient_response),
+        complications: s(values.complications), equipment_used: s(values.equipment_used),
+        next_plan: s(values.next_plan), nurse_name: s(values.nurse_name),
       };
-      if (mode?.kind === 'edit') {
-        const res = await withAmendReason(reason => axios.put(`/api/v1/nursing-records/special/${mode.rec.id}`, { ...payload, amend_reason: reason }, { headers: getHeaders() }));
+      if (editing) {
+        const res = await withAmendReason(reason => axios.put(`/api/v1/nursing-records/special/${editing.id}`, { ...payload, amend_reason: reason }, { headers }));
         if (!res) return;
-      } else {
-        await axios.post('/api/v1/nursing-records/special', payload, { headers: getHeaders() });
-      }
-      setMode(null);
-      Swal.fire({ icon: 'success', title: 'บันทึกสำเร็จ', timer: 1200, showConfirmButton: false });
+      } else await axios.post('/api/v1/nursing-records/special', payload, { headers });
+      Swal.fire({ icon: 'success', title: 'สำเร็จ', text: editing ? 'แก้ไขสำเร็จ' : 'บันทึกสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       await fetchRecords();
+      startNew();
     } catch (error: unknown) {
-      const status = (error as { response?: { status?: number } })?.response?.status;
+      const status = axios.isAxiosError(error) ? error.response?.status : undefined;
       Swal.fire({ icon: 'error', title: `ผิดพลาด (${status ?? 'Network Error'})`, text: serverMessage(error, 'เกิดข้อผิดพลาด'), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     } finally {
       setSaving(false);
@@ -190,66 +246,84 @@ export default function SpecialCareRecord({ an }: { an: string }) {
     try {
       const res = await deleteWithReason(`/api/v1/nursing-records/special/${id}`);
       if (!res) return;
-      Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', timer: 1200, showConfirmButton: false });
+      Swal.fire({ icon: 'success', title: 'ลบสำเร็จ', confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
       await fetchRecords();
+      if (editing?.id === id) startNew();
     } catch (error) {
       Swal.fire({ icon: 'error', title: 'ลบไม่สำเร็จ', text: serverMessage(error, ''), confirmButtonColor: '#006b5f', confirmButtonText: 'ตกลง' });
     }
   };
 
-  const sorted = useMemo(() => [...records].sort((a, b) => dayjs(b.record_datetime).valueOf() - dayjs(a.record_datetime).valueOf()), [records]);
-  const counts = useMemo(() => {
-    const m = new Map<string, number>();
-    for (const r of sorted) m.set(r.care_type, (m.get(r.care_type) ?? 0) + 1);
-    return m;
-  }, [sorted]);
-  const shown = filter === 'all' ? sorted : sorted.filter(r => r.care_type === filter);
-  const days = useMemo(() => {
-    const g: { key: string; label: string; rows: SpecialCare[] }[] = [];
-    for (const r of shown) {
-      const d = dayjs(r.record_datetime);
-      const key = d.format('YYYY-MM-DD');
-      if (g.at(-1)?.key !== key) g.push({ key, label: dayHead.format(d.toDate()), rows: [] });
-      g.at(-1)!.rows.push(r);
-    }
-    return g;
-  }, [shown]);
-  /** ประเภทที่ลงไว้ใน 24 ชม. ล่าสุด — ปุ่มลงซ้ำด่วนบนแถบเครื่องมือ */
-  const recent = useMemo(() => {
-    const since = dayjs().subtract(24, 'hour');
-    const seen = new Map<string, SpecialCare>();
-    for (const r of sorted) if (dayjs(r.record_datetime).isAfter(since) && !seen.has(r.care_type)) seen.set(r.care_type, r);
-    return [...seen.values()];
-  }, [sorted]);
-
-  const actions = (r: SpecialCare, labels = false) => (
-    <div className="flex items-center gap-1">
-      <Tooltip title="ลงครั้งใหม่ด้วยประเภท รายละเอียด อุปกรณ์ และแผนเดิม">
-        <Button size="small" icon={<PiArrowClockwiseBold />} onClick={() => openForm({ kind: 'new', from: r })} aria-label="ลงซ้ำ">{labels ? 'ลงซ้ำ' : null}</Button>
-      </Tooltip>
-      <Button size="small" icon={<VscEdit />} onClick={() => openForm({ kind: 'edit', rec: r })} aria-label="แก้ไข" className="text-blue-600!">{labels ? 'แก้ไข' : null}</Button>
-      <Popconfirm title="ลบบันทึกนี้?" onConfirm={() => handleDelete(r.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
-        <Button size="small" danger icon={<VscTrash />} aria-label="ลบ" />
-      </Popconfirm>
-    </div>
-  );
+  const sorted = [...records].sort((a, b) => byTime(b, a));
+  /** ประเภท → จำนวนครั้ง + ครั้งล่าสุด (เรียงตามครั้งล่าสุด) */
+  const perType = new Map<string, { n: number; last: SpecialCare }>();
+  for (const r of sorted) { const c = perType.get(r.care_type); perType.set(r.care_type, { n: (c?.n ?? 0) + 1, last: c?.last ?? r }); }
+  const since24 = dayjs().subtract(24, 'hour');
+  const active = [...perType.entries()].filter(([, v]) => dayjs(v.last.record_datetime).isAfter(since24));
+  const older = [...perType.entries()].filter(([, v]) => !dayjs(v.last.record_datetime).isAfter(since24));
+  const complicated = sorted.filter(r => hasComplication(r.complications));
+  const shown = filter ? sorted.filter(r => r.care_type === filter) : sorted;
 
   const columns: ColumnsType<SpecialCare> = [
-    { title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 124, render: (v) => v ? <span className="tabular-nums whitespace-nowrap">{dayjs(v).format('DD/MM/YY HH:mm')}</span> : '-' },
-    { title: 'เวร', dataIndex: 'shift', key: 'shift', width: 56, align: 'center', render: (v, r) => { const s = v || shiftOfTime(dayjs(r.record_datetime)); return <Tag color={shiftColor[s] || 'default'} className="m-0 text-xs">{s}</Tag>; } },
-    { title: 'ประเภท', dataIndex: 'care_type', key: 'care_type', width: 150, render: (v) => <Tag color={typeOf(v)?.tag || 'default'} className="m-0 whitespace-normal">{typeLabel(v)}</Tag> },
-    { title: 'รายละเอียด', dataIndex: 'care_detail', key: 'care_detail', ellipsis: { showTitle: true } },
-    { title: 'ผู้บันทึก', dataIndex: 'nurse_name', key: 'nurse_name', width: 120, ellipsis: true, responsive: ['md'] },
-    { title: '', key: 'action', width: 112, align: 'right', render: (_, r) => actions(r) },
+    {
+      title: 'วันที่/เวลา', dataIndex: 'record_datetime', key: 'record_datetime', width: 104,
+      render: (v, r) => (
+        <span className="text-xs leading-tight">
+          <span className="block whitespace-nowrap tabular-nums text-sm">{dayjs(v).format('DD/MM/YY HH:mm')}</span>
+          <span className="text-gray-500">เวร{r.shift || shiftOfTime(dayjs(v))}</span>
+        </span>
+      ),
+    },
+    {
+      title: 'การดูแล', key: 'care',
+      render: (_, r) => (
+        <span className="text-xs leading-tight">
+          <span className="flex flex-wrap items-center gap-1">
+            <Tag color={careTypeOf(r.care_type)?.tag || 'default'} className="m-0 text-[11px] font-semibold">{careTypeLabel(r.care_type)}</Tag>
+            {hasComplication(r.complications) && <Tag color="error" className="m-0 text-[11px]" icon={<PiWarningBold aria-hidden className="mr-0.5 inline" />}>แทรกซ้อน</Tag>}
+          </span>
+          <span className="mt-0.5 block text-gray-700">{r.care_detail || <span className="text-gray-400">-</span>}</span>
+        </span>
+      ),
+    },
+    {
+      title: '', key: 'action', width: 92, align: 'center',
+      render: (_, r) => (
+        <span className="inline-flex">
+          <Button type="text" size="small" icon={<PiArrowClockwiseBold />} aria-label="ลงซ้ำ" title="ลงซ้ำ" onClick={() => startRepeat(r)} />
+          <Button type="text" size="small" icon={<PiPencilSimpleBold />} aria-label="แก้ไข" title="แก้ไข" onClick={() => startEdit(r)} />
+          <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(r.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
+            <Button type="text" danger size="small" icon={<VscTrash />} aria-label="ลบ" />
+          </Popconfirm>
+        </span>
+      ),
+    },
   ];
 
   const patientName = patient?.ptname || patient?.name || patient?.patient_name || '-';
   const admitDate = patient?.admitDateTimeIso || patient?.reg_datetime || patient?.regdate;
   const formattedAdmitDate = admitDate ? dayjs(admitDate).format('DD/MM/YYYY HH:mm') : '-';
 
-  const watchedAt = Form.useWatch('record_datetime', form) as Dayjs | undefined;
-  const watchedType = Form.useWatch('care_type', form) as string | undefined;
-  const shiftNow = watchedAt ? shiftOfTime(dayjs(watchedAt)) : undefined;
+  /** แถวการดูแลในการ์ดภาพรวม */
+  const careRow = ([k, v]: [string, { n: number; last: SpecialCare }], dim: boolean) => {
+    const t = careTypeOf(k);
+    const comp = hasComplication(v.last.complications);
+    return (
+      <li key={k} className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 ${comp ? 'border-red-200 bg-red-50/60' : dim ? 'border-gray-100 bg-gray-50' : 'border-gray-200 bg-white'}`}>
+        <span className={`h-8 w-1.5 shrink-0 rounded-full ${dim ? 'bg-gray-300' : (t?.dot ?? 'bg-gray-400')}`} aria-hidden />
+        <div className="min-w-0 flex-1 leading-tight">
+          <div className={`truncate text-sm font-semibold ${dim ? 'text-gray-500' : 'text-gray-800'}`}>
+            {careTypeLabel(k)} <span className="text-xs font-normal text-gray-500">{t?.th}</span>
+          </div>
+          <div className="text-xs text-gray-500">
+            ล่าสุด {dayjs(v.last.record_datetime).format('DD/MM HH:mm')} · {ago(v.last.record_datetime)} · รวม {v.n} ครั้ง
+          </div>
+          {comp && <div className="mt-0.5 flex items-center gap-1 text-xs text-red-700"><PiWarningBold aria-hidden className="shrink-0" />{v.last.complications}</div>}
+        </div>
+        <Button size="small" icon={<PiArrowClockwiseBold />} onClick={() => startRepeat(v.last)}>ลงซ้ำ</Button>
+      </li>
+    );
+  };
 
   return (
     <div className="bg-slate-50 min-h-screen font-sans">
@@ -271,187 +345,188 @@ export default function SpecialCareRecord({ an }: { an: string }) {
               </div>
             </div>
           </div>
-          <Button size="large" icon={<PiPlusBold />} onClick={() => openForm({ kind: 'new' })}
-            className="border-none! bg-white! font-bold text-[#006b5f]! shadow-sm hover:bg-teal-50!">
-            เพิ่มบันทึก
-          </Button>
         </div>
 
         {loading ? (
           <FormSkeleton />
         ) : (
-          <>
-            {/* แถบเครื่องมือ: กรองตามประเภท · ลงซ้ำด่วน · สลับมุมมอง */}
-            <div className="mb-4 rounded-xl border border-gray-100 bg-white p-3 shadow-sm">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-bold text-gray-700">บันทึกทั้งหมด {sorted.length} รายการ</span>
-                <Segmented size="small" className="ml-auto" value={view} onChange={v => setView(v as 'cards' | 'table')}
-                  options={[
-                    { value: 'cards', label: <span className="flex items-center gap-1"><PiCardsBold /> รายวัน</span> },
-                    { value: 'table', label: <span className="flex items-center gap-1"><PiListBulletsBold /> ตาราง</span> },
-                  ]} />
-              </div>
-              {counts.size > 1 && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-gray-500">กรอง:</span>
-                  <ChipSelect single value={filter === 'all' ? null : filter} onChange={v => setFilter((v as string | null) ?? 'all')}
-                    options={[...counts.entries()].map(([k, n]) => ({ value: k, label: <>{typeLabel(k)} <span className="tabular-nums opacity-70">{n}</span></> }))} />
-                </div>
-              )}
-              {recent.length > 0 && (
-                <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-2">
-                  <span className="text-xs text-gray-500">ลงซ้ำด่วน (24 ชม.):</span>
-                  {recent.map(r => (
-                    <Button key={r.care_type} size="small" icon={<PiArrowClockwiseBold />} onClick={() => openForm({ kind: 'new', from: r })}>
-                      {typeLabel(r.care_type)}
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
+          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-5">
+            {/* ── ฟอร์ม (กว้าง 3/5 แบบหน้าแผลกดทับ) ── */}
+            <Card size="small" className="shadow-sm rounded-xl border border-gray-100 @container lg:col-span-3"
+              title={<span ref={formTop} className={`font-bold text-sm ${editing ? 'text-blue-700' : 'text-rose-700'}`}>{editing ? 'แก้ไขบันทึกการดูแลพิเศษ' : 'บันทึกการดูแลพิเศษ'}</span>}>
+              {editing ? (
+                <Alert type="info" showIcon className="mb-2!"
+                  title={<span className="text-sm">กำลังแก้บันทึก <b>{dayjs(editing.record_datetime).format('DD/MM/YYYY HH:mm')}</b> · บันทึกจะทับรายการเดิม</span>}
+                  action={<Button size="small" onClick={() => startNew()}>ลงครั้งใหม่</Button>} />
+              ) : repeatOf ? (
+                <Alert type="success" showIcon className="mb-2!"
+                  title={<span className="text-sm">ลงซ้ำ <b>{careTypeLabel(repeatOf.care_type)}</b> ต่อจากครั้ง {dayjs(repeatOf.record_datetime).format('DD/MM HH:mm')}</span>}
+                  description={<span className="text-xs">เติมประเภท สรุป อุปกรณ์ และแผนเดิมให้แล้ว — กรอกสิ่งที่ทำ การตอบสนอง และภาวะแทรกซ้อนของครั้งนี้</span>}
+                  action={<Button size="small" onClick={() => startNew()}>ล้าง</Button>} />
+              ) : null}
+              <Form form={form} layout="vertical" onFinish={onFinish} initialValues={toFormValues(null, dayjs())}
+                className="[&_.ant-form-item]:mb-0! [&_.ant-form-item-label]:pb-0.5 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600">
 
-            {shown.length === 0 ? (
-              <div className="rounded-xl border border-gray-100 bg-white py-14 shadow-sm">
-                <Empty description="ยังไม่มีบันทึกการดูแลพิเศษ">
-                  <Button type="primary" icon={<PiPlusBold />} onClick={() => openForm({ kind: 'new' })}>เพิ่มบันทึกแรก</Button>
-                </Empty>
-              </div>
-            ) : view === 'table' ? (
-              <div className="rounded-xl border border-gray-100 bg-white p-3 shadow-sm">
-                <Table columns={columns} dataSource={shown} rowKey="id" size="small" tableLayout="fixed"
-                  pagination={{ pageSize: 15, size: 'small', hideOnSinglePage: true }} locale={{ emptyText: 'ยังไม่มีบันทึก' }}
-                  className="[&_.ant-table-thead_.ant-table-cell]:bg-rose-50! [&_.ant-table-thead_.ant-table-cell]:text-rose-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
-              </div>
-            ) : (
-              <div className="space-y-5">
-                {days.map(d => (
-                  <section key={d.key} aria-label={d.label}>
-                    <div className="mb-2 flex items-center gap-2">
-                      <span className="text-sm font-bold text-gray-700">{d.label}</span>
-                      <span className="text-xs text-gray-400">{d.rows.length} รายการ</span>
-                      <span className="h-px flex-1 bg-gray-200" aria-hidden />
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
-                      {d.rows.map(rec => {
-                        const t = typeOf(rec.care_type);
-                        const at = dayjs(rec.record_datetime);
-                        const s = rec.shift || shiftOfTime(at);
-                        const comp = rec.complications && rec.complications.trim() !== NONE ? rec.complications : null;
+                <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่บันทึก">
+                  <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่ดูแล"
+                    right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
+                  <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}>
+                    <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่ดูแล" />
+                  </Form.Item>
+                </section>
+
+                <section className="mb-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3" aria-label="ประเภทการดูแล">
+                  <SectionHead className="border-rose-200 bg-rose-100 text-rose-800" icon={<PiFirstAidKitBold />} title={<><span className="text-red-500">* </span>ประเภทการดูแล</>} />
+                  <Form.Item name="care_type" rules={[{ required: true, message: 'เลือกประเภทการดูแล' }]}>
+                    <CareTypePicker />
+                  </Form.Item>
+                  <Form.Item label="สรุปการดูแล" name="care_detail" className="mt-3!"
+                    rules={[{ required: true, whitespace: true, message: 'สรุปสั้น ๆ ว่าดูแลอะไร' }]}>
+                    <Input placeholder={type?.details[0] ? `เช่น ${type.details[0]}` : 'เลือกประเภทก่อน แล้วเลือกข้อความที่ใช้บ่อยหรือพิมพ์เอง'} maxLength={300} />
+                  </Form.Item>
+                  {type && type.details.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1" aria-label="สรุปที่ใช้บ่อย">
+                      {type.details.map(t => {
+                        const on = watched.care_detail === t;
                         return (
-                          <article key={rec.id} className={`flex flex-col rounded-xl border border-l-4 border-gray-100 bg-white p-3 shadow-sm ${t?.bar ?? 'border-l-gray-400'}`}>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-lg font-bold tabular-nums text-gray-800">{at.format('HH:mm')}</span>
-                              <Tag color={shiftColor[s] || 'default'} className="m-0 text-xs">เวร{s}</Tag>
-                              <Tag color={t?.tag || 'default'} className="m-0 text-xs font-semibold">{typeLabel(rec.care_type)}</Tag>
-                              <div className="ml-auto">{actions(rec)}</div>
-                            </div>
-                            <div className="mt-1.5 text-sm font-semibold text-gray-800">{rec.care_detail || <span className="text-gray-400">ไม่ได้ระบุรายละเอียด</span>}</div>
-                            <dl className="mt-2 space-y-1 text-xs">
-                              {rec.procedure_done && <div className="flex gap-1.5"><dt className="w-20 shrink-0 font-bold text-gray-500">สิ่งที่ทำ</dt><dd className="m-0 text-gray-700 whitespace-pre-line">{rec.procedure_done}</dd></div>}
-                              {rec.patient_response && <div className="flex gap-1.5"><dt className="w-20 shrink-0 font-bold text-gray-500">การตอบสนอง</dt><dd className="m-0 text-gray-700 whitespace-pre-line">{rec.patient_response}</dd></div>}
-                              {rec.equipment_used && <div className="flex gap-1.5"><dt className="w-20 shrink-0 font-bold text-gray-500">อุปกรณ์</dt><dd className="m-0 text-gray-700">{rec.equipment_used}</dd></div>}
-                              {comp ? (
-                                <div className="flex gap-1.5 rounded-md bg-red-50 px-1.5 py-1"><dt className="flex w-[4.6rem] shrink-0 items-center gap-1 font-bold text-red-600"><PiWarningBold aria-hidden />แทรกซ้อน</dt><dd className="m-0 text-red-800 whitespace-pre-line">{comp}</dd></div>
-                              ) : rec.complications ? (
-                                <div className="flex gap-1.5"><dt className="w-20 shrink-0 font-bold text-gray-500">แทรกซ้อน</dt><dd className="m-0 text-gray-500">ไม่มี</dd></div>
-                              ) : null}
-                              {rec.next_plan && <div className="flex gap-1.5 rounded-md bg-amber-50 px-1.5 py-1"><dt className="w-[4.6rem] shrink-0 font-bold text-amber-700">แผนต่อไป</dt><dd className="m-0 text-gray-700 whitespace-pre-line">{rec.next_plan}</dd></div>}
-                            </dl>
-                            <div className="mt-auto border-t border-gray-50 pt-2">
-                              <SignatureLine rec={rec} table="forms" id={rec.id} label="บันทึกโดย" />
-                            </div>
-                          </article>
+                          <button key={t} type="button" onClick={() => form.setFieldValue('care_detail', t)} aria-pressed={on}
+                            className={`min-h-7 cursor-pointer rounded-full border px-2.5 text-xs transition-colors ${on ? `${ON} shadow-sm` : 'border-gray-200 bg-white text-gray-700 hover:border-rose-300 hover:bg-rose-50'}`}>
+                            {t}
+                          </button>
                         );
                       })}
                     </div>
-                  </section>
-                ))}
-              </div>
-            )}
-          </>
+                  )}
+                </section>
+
+                <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="การดูแลและการตอบสนอง">
+                  <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiNotePencilBold />} title="สิ่งที่ทำและการตอบสนอง" />
+                  <Form.Item label="สิ่งที่ทำ (Procedure)" name="procedure_done">
+                    <TextArea autoSize={{ minRows: 3, maxRows: 10 }} placeholder={'1. ...\n2. ...'} />
+                  </Form.Item>
+                  {type && <Hints hints={type.steps} current={watched.procedure_done} onPick={t => appendTo('procedure_done', t)} />}
+                  <Form.Item label="การตอบสนองของผู้ป่วย" name="patient_response" className="mt-3!">
+                    <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="เช่น SpO2 ก่อน/หลัง สัญญาณชีพ อาการ" />
+                  </Form.Item>
+                  {type && <Hints hints={type.responses} current={watched.patient_response} onPick={t => appendTo('patient_response', t)} />}
+                </section>
+
+                <section className={`mb-3 rounded-xl border p-3 ${hasComplication(watched.complications) ? 'border-red-300 bg-red-50/60' : 'border-emerald-200 bg-emerald-50/40'}`} aria-label="ภาวะแทรกซ้อน">
+                  <SectionHead className={hasComplication(watched.complications) ? 'border-red-200 bg-red-100 text-red-800' : 'border-emerald-200 bg-emerald-100 text-emerald-800'}
+                    icon={<PiWarningBold />} title="ภาวะแทรกซ้อน"
+                    right={hasComplication(watched.complications) ? <span className="text-xs font-semibold text-red-700">พบภาวะแทรกซ้อน</span>
+                      : watched.complications === NO_COMPLICATION ? <span className="text-xs font-semibold text-emerald-700">ไม่มี</span> : undefined} />
+                  <div className="flex items-start gap-2">
+                    <Form.Item name="complications" className="flex-1">
+                      <TextArea autoSize={{ minRows: 1, maxRows: 4 }} placeholder="ระบุ หรือกด “ไม่มี”" aria-label="ภาวะแทรกซ้อน" />
+                    </Form.Item>
+                    <Button onClick={() => form.setFieldValue('complications', NO_COMPLICATION)} icon={<PiCheckCircleBold />}
+                      type={watched.complications === NO_COMPLICATION ? 'primary' : 'default'}>ไม่มี</Button>
+                  </div>
+                  {type && <Hints tone="red" hints={type.complications} current={watched.complications} onPick={t => appendTo('complications', t)} />}
+                </section>
+
+                <section className="mb-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3" aria-label="อุปกรณ์และแผนต่อไป">
+                  <SectionHead className="border-amber-200 bg-amber-100 text-amber-800" icon={<PiWrenchBold />} title="อุปกรณ์และแผนต่อไป" />
+                  <Form.Item label="อุปกรณ์ที่ใช้" name="equipment_used">
+                    <Input placeholder={type?.equipment[0] ? `เช่น ${type.equipment[0]}` : 'ระบุอุปกรณ์ที่ใช้'} maxLength={1000} />
+                  </Form.Item>
+                  {type && <Hints hints={type.equipment} current={watched.equipment_used} onPick={t => appendTo('equipment_used', t)} />}
+                  <Form.Item label="แผนต่อไป" name="next_plan" className="mt-3!">
+                    <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="แผนการดูแลต่อเนื่อง" />
+                  </Form.Item>
+                  {type && <Hints hints={type.plans} current={watched.next_plan} onPick={t => appendTo('next_plan', t)} />}
+                  <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ" className="mt-3!">
+                    <Input disabled />
+                  </Form.Item>
+                </section>
+
+                <div className="sticky bottom-0 z-10 -mx-3 px-3 pt-2 pb-3 bg-white border-t border-gray-100">
+                  <Button type="primary" htmlType="submit" icon={<VscSave />} loading={saving} className="w-full shadow-md" size="large">
+                    {editing ? 'บันทึกการแก้ไข' : 'บันทึก'}
+                  </Button>
+                </div>
+              </Form>
+            </Card>
+
+            {/* ── ภาพรวม + แทรกซ้อน + ประวัติ ── */}
+            <div className="min-w-0 space-y-4 lg:col-span-2">
+              <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+                title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiHeartbeatBold aria-hidden className="text-rose-600" /> การดูแลที่ทำอยู่</span>}
+                extra={<span className="text-xs text-gray-500">{perType.size} ประเภท · {records.length} ครั้ง</span>}>
+                {perType.size === 0 ? (
+                  <div className="rounded-lg bg-gray-50 px-3 py-4 text-center text-sm text-gray-500">ยังไม่มีบันทึกการดูแลพิเศษ</div>
+                ) : (
+                  <>
+                    <div className="mb-1 text-xs font-semibold text-gray-600">ภายใน 24 ชม. ({active.length})</div>
+                    {active.length ? <ul className="m-0 list-none space-y-1.5 p-0">{active.map(e => careRow(e, false))}</ul>
+                      : <div className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500">ไม่มีการดูแลพิเศษใน 24 ชม. ที่ผ่านมา</div>}
+                    {older.length > 0 && (
+                      <>
+                        <div className="mb-1 mt-3 text-xs font-semibold text-gray-500">ก่อนหน้านี้ ({older.length})</div>
+                        <ul className="m-0 list-none space-y-1.5 p-0">{older.map(e => careRow(e, true))}</ul>
+                      </>
+                    )}
+                  </>
+                )}
+              </Card>
+
+              <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+                title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiWarningBold aria-hidden className="text-red-500" /> ภาวะแทรกซ้อนที่พบ <span className="font-normal text-gray-500">({complicated.length})</span></span>}>
+                {complicated.length === 0 ? (
+                  <div className="flex items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2.5 text-sm text-emerald-800">
+                    <PiCheckCircleBold className="shrink-0 text-lg" aria-hidden />
+                    {records.length ? 'ยังไม่พบภาวะแทรกซ้อนจากการดูแล' : 'ยังไม่มีบันทึก'}
+                  </div>
+                ) : (
+                  <ul className="m-0 list-none space-y-1.5 p-0">
+                    {complicated.slice(0, 5).map(r => (
+                      <li key={r.id} className="rounded-lg border border-red-200 bg-red-50/60 px-2.5 py-2">
+                        <div className="flex items-center gap-1.5 text-xs text-gray-600">
+                          <span className="tabular-nums">{dayjs(r.record_datetime).format('DD/MM HH:mm')}</span>
+                          <Tag color={careTypeOf(r.care_type)?.tag || 'default'} className="m-0 text-[11px]">{careTypeLabel(r.care_type)}</Tag>
+                        </div>
+                        <div className="mt-0.5 text-sm font-semibold text-red-800">{r.complications}</div>
+                        {r.next_plan && <div className="text-xs text-gray-700">แผน: {r.next_plan}</div>}
+                      </li>
+                    ))}
+                    {complicated.length > 5 && <li className="text-center text-xs text-gray-500">และอีก {complicated.length - 5} ครั้ง — ดูในประวัติ</li>}
+                  </ul>
+                )}
+              </Card>
+
+              <Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+                title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiListBulletsBold aria-hidden /> ประวัติการดูแลพิเศษ <span className="font-normal text-gray-500">({shown.length}{filter ? `/${records.length}` : ''} ครั้ง)</span></span>}>
+                {perType.size > 1 && (
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-gray-500">กรอง:</span>
+                    <ChipSelect single value={filter} onChange={v => setFilter((v as string | null) ?? null)} onTone={ON}
+                      options={[...perType.entries()].map(([k, v]) => ({ value: k, label: <>{careTypeLabel(k)} <span className="tabular-nums opacity-70">{v.n}</span></> }))} />
+                  </div>
+                )}
+                <Table columns={columns} dataSource={shown} rowKey="id" size="small"
+                  pagination={{ pageSize: 10, size: 'small', hideOnSinglePage: true }} scroll={{ x: 420 }} locale={{ emptyText: 'ยังไม่มีบันทึก' }}
+                  rowClassName={r => (r.id === editing?.id ? 'bg-blue-50' : '')}
+                  expandable={{
+                    expandedRowRender: r => (
+                      <div className="space-y-1.5 text-xs text-gray-700">
+                        {r.procedure_done && <div className="whitespace-pre-line rounded-md bg-sky-50 px-2 py-1.5"><b>สิ่งที่ทำ:</b>{'\n'}{r.procedure_done}</div>}
+                        {r.patient_response && <div className="whitespace-pre-line"><b>การตอบสนอง:</b> {r.patient_response}</div>}
+                        {r.complications && (
+                          <div className={`whitespace-pre-line ${hasComplication(r.complications) ? 'rounded-md bg-red-50 px-2 py-1 text-red-800' : ''}`}><b>ภาวะแทรกซ้อน:</b> {r.complications}</div>
+                        )}
+                        {r.equipment_used && <div><b>อุปกรณ์:</b> {r.equipment_used}</div>}
+                        {r.next_plan && <div className="whitespace-pre-line rounded-md bg-amber-50 px-2 py-1"><b>แผนต่อไป:</b> {r.next_plan}</div>}
+                        <div className="flex justify-end pt-1"><SignatureLine rec={r} table="forms" id={r.id} label="บันทึกโดย" /></div>
+                      </div>
+                    ),
+                  }}
+                  className="[&_.ant-table-thead_.ant-table-cell]:bg-slate-50! [&_.ant-table-thead_.ant-table-cell]:text-slate-700! [&_.ant-table-thead_.ant-table-cell]:font-semibold! [&_.ant-table-thead_.ant-table-cell]:text-xs!" />
+              </Card>
+            </div>
+          </div>
         )}
       </div>
-
-      {/* ---------- ลิ้นชักเพิ่ม/แก้บันทึก ---------- */}
-      <Drawer focusable={{ trap: false }}
-        open={mode !== null}
-        onClose={closeForm}
-        placement="right"
-        size="min(680px, 100vw)"
-        forceRender
-        title={
-          <div className="leading-tight">
-            <div className="font-bold">{mode?.kind === 'edit' ? 'แก้ไขบันทึกการดูแลพิเศษ' : 'เพิ่มบันทึกการดูแลพิเศษ'}</div>
-            <div className="text-xs font-normal text-gray-500">{patientName} · เตียง {patient?.bed || patient?.bedno || '-'}</div>
-          </div>
-        }
-        footer={
-          <div className="flex items-center justify-end gap-2">
-            <Button onClick={closeForm} disabled={saving}>ยกเลิก</Button>
-            <Button type="primary" icon={<VscSave />} loading={saving} onClick={() => form.submit()}>
-              {mode?.kind === 'edit' ? 'บันทึกการแก้ไข' : 'บันทึก'}
-            </Button>
-          </div>
-        }
-      >
-        {mode?.kind === 'new' && mode.from && (
-          <div className="mb-3 rounded-lg border border-sky-100 bg-sky-50 px-3 py-2 text-xs text-sky-800">
-            เติมประเภท รายละเอียด อุปกรณ์ และแผนจากบันทึก {dayjs(mode.from.record_datetime).format('DD/MM HH:mm')} ให้แล้ว · กรอกสิ่งที่ทำและการตอบสนองของครั้งนี้
-          </div>
-        )}
-        <Form form={form} layout="vertical" onFinish={onFinish}
-          className="[&_.ant-form-item]:mb-0! [&_.ant-form-item-label]:pb-0.5 [&_.ant-form-item-label_label]:text-xs [&_.ant-form-item-label_label]:font-semibold [&_.ant-form-item-label_label]:text-gray-600">
-          <section className="mb-3 rounded-xl border border-slate-200 bg-slate-50/60 p-3" aria-label="เวลาที่บันทึก">
-            <SectionHead className="border-slate-200 bg-slate-100 text-slate-700" icon={<PiClockBold />} title="เวลาที่บันทึก"
-              right={shiftNow ? <Tag color={shiftColor[shiftNow]} className="m-0 font-bold">เวร{shiftNow} {SHIFT_TIME[shiftNow]} น.</Tag> : undefined} />
-            <Form.Item name="record_datetime" rules={[{ required: true, message: 'ระบุวันที่/เวลา' }]}>
-              <DatePicker showTime format="DD/MM/YYYY HH:mm" className="w-full" allowClear={false} aria-label="วันที่/เวลาที่บันทึก" />
-            </Form.Item>
-          </section>
-
-          <section className="mb-3 rounded-xl border border-rose-200 bg-rose-50/50 p-3 @container" aria-label="ประเภทการดูแล">
-            <SectionHead className="border-rose-200 bg-rose-100 text-rose-800" icon={<PiFirstAidKitBold />} title={<><span className="text-red-500">* </span>ประเภทการดูแล</>} />
-            <Form.Item name="care_type" rules={[{ required: true, message: 'เลือกประเภทการดูแล' }]}>
-              <ChoiceButtons<string> size="sm" cols={2}
-                options={CARE_TYPES.map(c => ({ value: c.value, label: c.label, sub: c.th, onTone: c.on }))} />
-            </Form.Item>
-            <Form.Item label="สรุปการดูแล" name="care_detail" className="mt-3!"
-              rules={[{ required: true, whitespace: true, message: 'สรุปสั้น ๆ ว่าดูแลอะไร' }]}>
-              <Input placeholder="เช่น ดูดเสมหะทาง ETT เสมหะขาวขุ่นปริมาณปานกลาง" maxLength={300} />
-            </Form.Item>
-          </section>
-
-          <section className="mb-3 rounded-xl border border-sky-200 bg-sky-50/50 p-3" aria-label="การดูแลและการตอบสนอง">
-            <SectionHead className="border-sky-200 bg-sky-100 text-sky-800" icon={<PiNotePencilBold />} title="การดูแลและการตอบสนอง" />
-            <Form.Item label="สิ่งที่ทำ (Procedure)" name="procedure_done" className="mb-2!">
-              <TextArea autoSize={{ minRows: 2, maxRows: 8 }} placeholder="ขั้นตอนที่ทำ..." />
-            </Form.Item>
-            <Form.Item label="การตอบสนองของผู้ป่วย" name="patient_response" className="mb-2!">
-              <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="เช่น SpO2 ก่อน/หลัง สัญญาณชีพ อาการ..." />
-            </Form.Item>
-            <div className="flex items-end gap-2">
-              <Form.Item label="ภาวะแทรกซ้อน" name="complications" className="flex-1">
-                <TextArea autoSize={{ minRows: 1, maxRows: 4 }} placeholder="ระบุ หรือกด “ไม่มี”" />
-              </Form.Item>
-              <Button onClick={() => form.setFieldValue('complications', NONE)} className="mb-px">ไม่มี</Button>
-            </div>
-          </section>
-
-          <section className="mb-3 rounded-xl border border-amber-200 bg-amber-50/50 p-3" aria-label="อุปกรณ์และแผนต่อไป">
-            <SectionHead className="border-amber-200 bg-amber-100 text-amber-800" icon={<PiWrenchBold />} title="อุปกรณ์และแผนต่อไป" />
-            <Form.Item label="อุปกรณ์ที่ใช้" name="equipment_used" className="mb-2!">
-              <Input placeholder={typeOf(watchedType ?? '')?.eq ?? 'เช่น Suction catheter No.12'} />
-            </Form.Item>
-            <Form.Item label="แผนต่อไป" name="next_plan">
-              <TextArea autoSize={{ minRows: 2, maxRows: 6 }} placeholder="แผนการดูแลต่อเนื่อง..." />
-            </Form.Item>
-          </section>
-
-          <Form.Item label="พยาบาลผู้บันทึก" name="nurse_name" extra="ลงนามด้วยบัญชีที่เข้าสู่ระบบ">
-            <Input disabled />
-          </Form.Item>
-        </Form>
-      </Drawer>
     </div>
   );
 }

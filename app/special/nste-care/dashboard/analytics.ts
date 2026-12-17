@@ -14,12 +14,25 @@ export type IvKey =
 export interface Row {
     case_id: number; hn: string; visit_date: string; arrive_at: string | null; entry_point: string; status: 'open' | 'closed' | 'cancelled';
     risk_level: string | null; cag_target: string | null; final_dx: string | null; disposition: string | null;
+    dx_at: string | null; opened_at: string | null; ack_at: string | null; closed_at: string | null;
+    trop_count: number; trop_done: boolean;
+    /** สรุปแบบบันทึกให้คำปรึกษา-ผลหัตถการ · null = ยังไม่บันทึก */
+    consult: ConsultSummary | null;
     iv: Record<IvKey, number | null>;
     steps: Record<StepCode, { status: StepStatus; delay: string | null; dur: number | null }>;
     care: {
         trop_serial: boolean; aspirin: boolean; p2y12: boolean; anticoag: boolean; statin: boolean; beta_blocker: boolean; acei_arb: boolean;
         echo_done: boolean; cag_done: boolean; follow_attended: string | null;
     };
+}
+
+/** ตรงกับ consultSummary ฝั่ง backend (src/utils/nsteConsult.ts) */
+export interface ConsultSummary {
+    decision: 'consent' | 'refuse' | 'pending' | null; decision_changed: boolean;
+    procedures: string[]; cag_overview: string[]; cag_reported: boolean;
+    max_stenosis: number | null; significant: string[]; revasc: string[];
+    plan_medical: boolean; plan_cabg: boolean;
+    consult_date: string | null; advice_date: string | null; refer_date: string | null; opd_date: string | null; record_date: string | null;
 }
 
 export interface IvDef {

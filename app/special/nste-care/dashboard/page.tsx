@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as echarts from 'echarts';
 import { Card, Button, Table, Tag, Alert, DatePicker, Select, Segmented, Empty, Switch, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -12,7 +12,10 @@ import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import Navbar from '../../../components/Navbar';
 import { useThemeMode } from '../../../lib/theme';
-import { registerNurseDark, chartThemeName } from '../../../lib/echartsTheme';
+import { palette, useNarrow, EChart, ChartTableToggle } from './charts';
+import RiskMatrix from './RiskMatrix';
+import GapAnalysis from './GapAnalysis';
+import YearCompare from './YearCompare';
 import { Kpi, Section, STATUS, baseText, grid, axisLine, type Status } from '../../../lib/dashboardKit';
 import { STEP_CODES, STEPS, STATUS as STEP_STATUS, STATUS_DOT, DELAY_CODES, labelOf, type StepCode, type StepStatus } from '../steps';
 import {
@@ -44,14 +47,6 @@ const errMsg = (e: unknown) => (axios.isAxiosError(e) ? e.response?.data?.messag
 const statusOf = (e: unknown) => (axios.isAxiosError(e) ? e.response?.status ?? null : null);
 const thDT = (s: string | null) => (s ? dayjs(s).format('DD/MM/BB HH:mm') : '-');
 const pct = (r: number | null) => (r === null ? '–' : `${Math.round(r * 100)}%`);
-
-/* สีชุดข้อมูล (ตรวจด้วย validate_palette แล้ว: 3 ช่องแรกผ่านทุกคู่ทั้งโหมดสว่าง/มืด) · ตัวอักษรใช้สีตัวอักษร ไม่ใช้สีชุดข้อมูล */
-const palette = (dark: boolean) => ({
-    s1: dark ? '#338ced' : '#257de0', s2: dark ? '#e76624' : '#f47230', s3: dark ? '#00a888' : '#00b894',
-    ink: dark ? '#efefef' : '#191919', ink2: dark ? '#9c9c9c' : '#666666', surface: dark ? '#1f1f1f' : '#ffffff',
-    wash: dark ? 'rgba(51,140,237,0.22)' : 'rgba(37,125,224,0.16)', track: dark ? '#22344d' : '#e3eefb',
-    heat: dark ? ['#163a66', '#84b9f3'] : ['#cce3fd', '#0e3d7e'],
-});
 
 /** ร้อยละที่ทันเป้า → ป้ายสถานะ (≥ 90% ดี · ≥ 75% ควรดู · ต่ำกว่านั้น ต้องแก้) */
 const meetStatus = (within: number | null): Status | null =>
@@ -114,39 +109,6 @@ const flowPath = (r: Row): string[] => {
     return [`มาที่ ${r.entry_point}`, risk, cag, disp];
 };
 
-/* ---------- echarts ที่กดได้ ---------- */
-
-/** จอแคบ (มือถือ) — ป้ายแกนยาวตัดขึ้นบรรทัดใหม่ และลดจำนวนขีดบนแกน */
-const subscribeNarrow = (cb: () => void) => { const m = window.matchMedia('(max-width: 640px)'); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb); };
-const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => window.matchMedia('(max-width: 640px)').matches, () => false);
-
-function useEChart(option: echarts.EChartsOption | null, onClick?: (p: echarts.ECElementEvent) => void) {
-    const ref = useRef<HTMLDivElement>(null);
-    const clickRef = useRef(onClick);
-    const { resolved } = useThemeMode();
-    useEffect(() => { clickRef.current = onClick; });
-    useEffect(() => {
-        if (!ref.current || !option) return;
-        registerNurseDark(echarts);
-        const chart = echarts.init(ref.current, chartThemeName(resolved === 'dark'));
-        chart.setOption(option);
-        chart.on('click', p => clickRef.current?.(p));
-        const ro = new ResizeObserver(() => chart.resize());
-        ro.observe(ref.current);
-        return () => { ro.disconnect(); chart.dispose(); };
-    }, [option, resolved]);
-    return ref;
-}
-
-function EChart({ option, height, label, onClick }: { option: echarts.EChartsOption | null; height: number; label: string; onClick?: (p: echarts.ECElementEvent) => void }) {
-    const ref = useEChart(option, onClick);
-    return <div ref={ref} role="img" aria-label={label} className={`w-full ${onClick ? 'cursor-pointer' : ''}`} style={{ height }} />;
-}
-
-const ChartTableToggle = ({ value, onChange }: { value: 'chart' | 'table'; onChange: (v: 'chart' | 'table') => void }) => (
-    <Segmented size="small" value={value} onChange={v => onChange(v as 'chart' | 'table')} options={[{ value: 'chart', label: 'กราฟ' }, { value: 'table', label: 'ตาราง' }]} />
-);
-
 /* ---------- หน้า ---------- */
 
 export default function NsteDashboardPage() {
@@ -173,6 +135,8 @@ export default function NsteDashboardPage() {
     const [shiftView, setShiftView] = useState<'chart' | 'table'>('chart');
     const [delayView, setDelayView] = useState<'chart' | 'table'>('chart');
     const [flowView, setFlowView] = useState<'chart' | 'table'>('chart');
+    /** มุมมองหลัก: ติดตามเคส (ค่าเริ่มต้น) · gap analysis · เวลาในกระบวนการ · เทียบหลายปี */
+    const [view, setView] = useState<'follow' | 'gap' | 'time' | 'years'>('follow');
     const drillRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -684,15 +648,25 @@ export default function NsteDashboardPage() {
                         <div className="flex items-center gap-3">
                             <div className="p-2.5 rounded-xl shadow-md" style={{ background: '#b45309' }}><PiChartBarBold className="w-6 h-6 text-white" /></div>
                             <div>
-                                <h1 className="text-lg font-bold m-0">NSTE-CARE Dashboard · เวลาในกระบวนการดูแล</h1>
-                                <Text type="secondary" className="text-sm">ช่วงไหนใช้เวลานาน ติดเพราะอะไร และดูแลครบตามแนวทางหรือไม่ · กดกราฟเพื่อดูรายชื่อเคส</Text>
+                                <h1 className="text-lg font-bold m-0">NSTE-CARE Dashboard</h1>
+                                <Text type="secondary" className="text-sm">เคสไหนต้องตามก่อน ห่างเป้าตรงไหน ช่วงไหนใช้เวลานาน และเทียบแต่ละปี · กดกราฟ/ช่องเพื่อดูรายชื่อเคส</Text>
                             </div>
                         </div>
                         <Link href="/special/nste-care"><Button icon={<PiArrowLeftBold />}>ทะเบียนเคส</Button></Link>
                     </div>
 
-                    {/* ตัวกรองแถวเดียว คุมทุกกราฟด้านล่าง */}
-                    <div className="flex flex-wrap items-end gap-3 mt-4">
+                    <div className="mt-4 overflow-x-auto">
+                        <Segmented value={view} onChange={v => { setView(v as typeof view); setDrill(null); }}
+                            options={[
+                                { value: 'follow', label: 'ติดตามเคส · Risk matrix' },
+                                { value: 'gap', label: 'Gap analysis' },
+                                { value: 'time', label: 'เวลาในกระบวนการ' },
+                                { value: 'years', label: 'เทียบหลายปี' },
+                            ]} />
+                    </div>
+
+                    {/* ตัวกรองแถวเดียว คุมทุกกราฟด้านล่าง (มุมมองเทียบหลายปีมีตัวเลือกจำนวนปีของตัวเอง) */}
+                    {view !== 'years' && <div className="flex flex-wrap items-end gap-3 mt-4">
                         <div>
                             <label className="block text-xs font-semibold text-gray-500 mb-1">วันที่มา</label>
                             <RangePicker value={range} format="DD/MM/BBBB" allowClear={false}
@@ -726,10 +700,12 @@ export default function NsteDashboardPage() {
                         <label className="flex items-center gap-2 text-sm pb-1.5 cursor-pointer">
                             <Switch size="small" checked={withCancelled} onChange={setWithCancelled} /> รวมเคสที่ยกเลิก
                         </label>
-                    </div>
+                    </div>}
                 </Card>
 
-                {denied ? (
+                {view === 'years' ? (
+                    <YearCompare P={P} dark={dark} narrow={narrow} />
+                ) : denied ? (
                     <Alert type="warning" showIcon title="ไม่มีสิทธิ์ดู Dashboard NSTE-CARE" description="ใช้ได้เฉพาะกลุ่มงานพยาบาล Case Manager และผู้ดูแลระบบ" />
                 ) : notReady ? (
                     <Alert type="warning" showIcon title="ยังไม่ได้ติดตั้งตาราง NSTE-CARE" description={data.error} />
@@ -741,8 +717,11 @@ export default function NsteDashboardPage() {
                     /* โหลดใหม่: คงกราฟเดิมไว้แบบจาง ไม่กระพริบ */
                     <div className={`space-y-4 transition-opacity ${loading ? 'opacity-50 pointer-events-none' : ''}`} aria-busy={loading}>
                         <Alert type="info" showIcon
-                            title={`เป้าหมายแต่ละช่วงเป็นค่าเริ่มต้น (Door-to-ECG ≤ 10 นาทีเป็นมาตรฐาน) — ทีมหัวใจควรยืนยันก่อนใช้ประเมินผล${tooFew ? ` · ขณะนี้มี ${rows.length} เคส ค่ามัธยฐาน/เปอร์เซ็นไทล์ยังแกว่งได้มาก` : ''}`} />
+                            title={`เป้าหมาย${view === 'time' ? 'แต่ละช่วง' : 'ของตัวชี้วัดและเกณฑ์ระดับความเสี่ยง'}เป็นค่าเริ่มต้น (Door-to-ECG ≤ 10 นาทีเป็นมาตรฐาน) — ทีมหัวใจควรยืนยันก่อนใช้ประเมินผล${tooFew ? ` · ขณะนี้มี ${rows.length} เคส ค่ามัธยฐาน/เปอร์เซ็นไทล์ยังแกว่งได้มาก` : ''}`} />
 
+                        {view === 'follow' && <RiskMatrix rows={rows} onOpen={setWorkspace} />}
+                        {view === 'gap' && <GapAnalysis rows={rows} P={P} onOpen={setWorkspace} />}
+                        {view === 'time' && <>
                         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
                             <Kpi label="เคสในช่วงนี้" value={rows.length.toLocaleString('th-TH')}
                                 sub={`ปิดแล้ว ${rows.filter(r => r.status === 'closed').length} · ติดตามอยู่ ${rows.filter(r => r.status === 'open').length}`} />
@@ -928,6 +907,7 @@ export default function NsteDashboardPage() {
                                 </Section>
                             )}
                         </div>
+                        </>}
                     </div>
                 )}
             </div>

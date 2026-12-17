@@ -14,9 +14,10 @@ import {
     type StepCode, type StepStatus, type FieldSpec,
 } from './steps';
 import { Section, KV, TropTable, VitalValue, VitalLegend, type Trop } from './his-ui';
+import ConsultRecord, { type ConsultRow } from './ConsultRecord';
 import {
     PiHeartbeatBold, PiHandGrabbingBold, PiCheckCircleBold, PiProhibitBold, PiArrowCounterClockwiseBold, PiFloppyDiskBold,
-    PiGaugeBold, PiCaretLeftBold, PiCaretRightBold,
+    PiGaugeBold, PiCaretLeftBold, PiCaretRightBold, PiStethoscopeBold,
 } from 'react-icons/pi';
 
 dayjs.extend(buddhistEra);
@@ -61,11 +62,13 @@ interface CaseData {
     };
     steps: Record<string, StepRow>;
     his: His | null; his_error: string | null;
+    /** แบบบันทึกการให้คำปรึกษา-ผลการทำหัตถการ · consult_ready = ติดตั้งตารางแล้ว */
+    consult: ConsultRow | null; consult_ready: boolean;
     kpis: {
         door_to_ecg_min: Kpi; door_to_trop_min: Kpi; alert_to_ack_min: Kpi; echo_wait_days: Kpi; dx_to_cag_hours: Kpi; los_days: Kpi;
         adherence: { troponin_serial: boolean; dapt: boolean; cag_on_time: boolean | null };
     };
-    can: { nurse: boolean; cm: boolean; steps: Record<string, boolean> };
+    can: { nurse: boolean; cm: boolean; consult?: boolean; steps: Record<string, boolean> };
 }
 
 const authHeaders = (): Record<string, string> => {
@@ -79,7 +82,7 @@ const toDj = (s: unknown) => (typeof s === 'string' && s ? dayjs(s) : null);
 
 const CASE_STATUS = { open: { label: 'ติดตามอยู่', color: 'blue' }, closed: { label: 'ปิดเคส', color: 'green' }, cancelled: { label: 'ยกเลิก', color: 'default' } };
 
-type NavKey = 'overview' | StepCode;
+type NavKey = 'overview' | 'consult' | StepCode;
 
 /**
  * Workspace ของเคส NSTE-CARE — แบบเดียวกับ Workspace รับผู้ป่วย / แบบประเมิน
@@ -214,6 +217,19 @@ export default function CaseWorkspace({ open, caseId, onClose, onChanged }: {
                 </button>
             );
         }
+        if (key === 'consult') {
+            const r = d?.consult;
+            return (
+                <button key={key} type="button" onClick={() => setActive(key)} aria-current={on ? 'true' : undefined}
+                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${on ? 'bg-white shadow-sm ring-1 ring-amber-300' : 'hover:bg-white/70'}`}>
+                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-base ${r ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'}`} aria-hidden><PiStethoscopeBold /></span>
+                    <span className="min-w-0 flex-1">
+                        <span className={`block text-sm ${on ? 'font-bold text-amber-800' : 'font-semibold text-gray-800'}`}>ให้คำปรึกษา · ผลหัตถการ</span>
+                        <span className="block truncate text-[11px] text-gray-500">{r ? `บันทึกแล้ว · ${r.updated_by_name ?? ''} ${thDT(r.updated_at)}` : 'ยังไม่บันทึก · Case Manager'}</span>
+                    </span>
+                </button>
+            );
+        }
         const s = d?.steps[key];
         const st = s?.status ?? 'pending';
         return (
@@ -235,7 +251,7 @@ export default function CaseWorkspace({ open, caseId, onClose, onChanged }: {
         );
     };
 
-    const NAV: NavKey[] = ['overview', ...STEP_CODES];
+    const NAV: NavKey[] = ['overview', 'consult', ...STEP_CODES];
 
     return (
         <Drawer focusable={{ trap: false }}
@@ -278,12 +294,12 @@ export default function CaseWorkspace({ open, caseId, onClose, onChanged }: {
                         {/* มือถือ/แท็บเล็ต: แถบชิป */}
                         <div ref={chipsRef} className="sticky top-0 z-20 flex gap-1.5 overflow-x-auto border-b border-gray-200 bg-white px-3 py-2 lg:hidden" aria-label="ขั้นตอน NSTE-CARE">
                             {NAV.map(k => {
-                                const st = k === 'overview' ? null : d.steps[k]?.status ?? 'pending';
+                                const st = k === 'overview' || k === 'consult' ? null : d.steps[k]?.status ?? 'pending';
                                 return (
                                     <button key={k} type="button" data-chip={k} onClick={() => setActive(k)}
                                         className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${k === active ? 'border-amber-600 bg-amber-50 font-semibold text-amber-800' : 'border-gray-200 text-gray-600'}`}>
                                         {st && <span className="inline-block h-2 w-2 rounded-full" style={{ background: STATUS_DOT[st] }} aria-hidden />}
-                                        {k === 'overview' ? 'ภาพรวม' : k}
+                                        {k === 'overview' ? 'ภาพรวม' : k === 'consult' ? 'ให้คำปรึกษา' : k}
                                     </button>
                                 );
                             })}
@@ -298,6 +314,16 @@ export default function CaseWorkspace({ open, caseId, onClose, onChanged }: {
                             )}
                             {active === 'overview' ? (
                                 <Overview d={d} onPick={setActive} />
+                            ) : active === 'consult' ? (
+                                <ConsultRecord key={`consult-${d.consult?.version ?? 0}`} caseId={c!.case_id} row={d.consult} ready={d.consult_ready !== false}
+                                    canWrite={!!(d.can.consult ?? d.can.cm) && isOpen} closed={!isOpen} onSaved={changed}
+                                    suggest={{
+                                        admit_date: h?.admission?.admit_at ?? null,
+                                        consult_date: typeof d.steps.F6?.data.sent_at === 'string' ? d.steps.F6.data.sent_at : null,
+                                        echo_date: (typeof d.steps.F7?.data.done_date === 'string' ? d.steps.F7.data.done_date : null) ?? h?.echo.find(e => e.done_date)?.done_date ?? null,
+                                        refer_at: h?.refers[0]?.refer_at ?? null,
+                                        opd_date: h?.appointments[0]?.date ?? null,
+                                    }} />
                             ) : (
                                 <>
                                     <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1">

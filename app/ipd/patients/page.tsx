@@ -928,7 +928,7 @@ export default function PatientList() {
         {/* ---------- ลิ้นชักแบบบันทึก ---------- */}
         {recordView && (
           <RecordDrawer
-            key={recordView.seq}
+            key={`record-${recordView.seq}`}
             open={isRecordOpen}
             moduleKey={recordView.key}
             patient={{ an: recordView.patient.an, hn: recordView.patient.hn, name: nameOf(recordView.patient), bed: bedOf(recordView.patient) }}
@@ -939,7 +939,7 @@ export default function PatientList() {
         {/* ---------- Workspace แบบประเมิน ---------- */}
         {assess && (
           <AssessmentWorkspace
-            key={assess.seq}
+            key={`assess-${assess.seq}`}
             open={isAssessOpen}
             initialKey={assess.key}
             patient={{
@@ -957,7 +957,7 @@ export default function PatientList() {
         {/* ---------- ลิ้นชักแก้ไขการรับเข้า + แบบบันทึกการรับผู้ป่วยใหม่ ---------- */}
         {editDrawer && (
           <AdmissionDrawer
-            key={editDrawer.seq}
+            key={`edit-${editDrawer.seq}`}
             open={isEditDrawerOpen}
             mode="edit"
             patient={{

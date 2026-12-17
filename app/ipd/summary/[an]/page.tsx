@@ -2,8 +2,10 @@
 
 import React, { use } from 'react'
 import dynamic from 'next/dynamic'
+import SummaryLoading from '../components/SummaryLoading'
 
-const SummaryIPDbyAN = dynamic(() => import('../components/SummaryIPDbyAN'), { ssr: false })
+/* โค้ดหน้านี้ใหญ่ (มีตัวสร้าง PDF) — ระหว่างโหลดโค้ดแสดงหน้ารอเดียวกับตอนดึงข้อมูล */
+const SummaryIPDbyAN = dynamic(() => import('../components/SummaryIPDbyAN'), { ssr: false, loading: () => <SummaryLoading /> })
 
 export default function Page({ params }: { params: Promise<{ an: string }> }) {
   const resolvedParams = use(params);
