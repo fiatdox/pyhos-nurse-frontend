@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import dayjs, { type Dayjs } from 'dayjs';
+import type { EChartsOption } from 'echarts';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
 import 'dayjs/locale/th';
 import { Alert, Button, Card, DatePicker, Empty, Segmented, Select, Table, Tag, Tooltip } from 'antd';
@@ -12,10 +13,15 @@ import { PiArrowClockwiseBold, PiClockBold, PiTrayBold, PiChartBarBold } from 'r
 import { getAuthHeaders } from '../../lib/auth';
 import { useThemeMode } from '../../lib/theme';
 import {
-    STATUS, StatusBadge, Kpi, Section, useChart, baseText, grid, nf, fmtPct, share,
+    STATUS, StatusBadge, Kpi, Section, baseText, grid, nf, fmtPct, share,
 } from '../../lib/dashboardKit';
 import { PRIORITY, PRIORITY_ORDER, PriorityDot, type RxPriority } from '../../lib/rxPriority';
 import { usePharmacy } from '../PharmacyShell';
+import { DOW, PALETTE, fmtDur, minutes, slaStatus, type Dur, type Sla } from './shared';
+import ArrivalReport from './ArrivalReport';
+import RejectReport from './RejectReport';
+import ChartSection from './ChartSection';
+import { DEC, INT, PCT, makeSheet, thaiDate, type Col, type Scope } from './exports';
 
 dayjs.extend(buddhistEra);
 dayjs.locale('th');
@@ -24,8 +30,6 @@ const { RangePicker } = DatePicker;
 
 /* ───────────────────────── รูปข้อมูลจาก GET /api/v1/rx/dashboard ───────────────────────── */
 
-interface Dur { p50: number | null; p90: number | null; n?: number }
-interface Sla { met: number; n: number; rate: number | null }
 type Stage = 't_first' | 't_key' | 't_prep' | 't_lead' | 't_pickup' | 't_total';
 
 interface Dashboard {
@@ -80,65 +84,21 @@ interface Dashboard {
     };
 }
 
-/* ───────────────────────── สี ─────────────────────────
-   ผ่านตัวตรวจสีของ dataviz แล้วทั้งสองโหมด (scripts/validate_palette.js)
-   - ความด่วน: ปกติ=น้ำเงิน · กลับบ้าน=เหลือง · STAT=แดง (STAT แดงเหมือนหน้าคิว)
-     ส้มคู่แดงแบบหน้าคิวไม่ผ่าน (คนตาบอดสีแยกไม่ออก) กราฟจึงใช้เหลืองแทนส้ม
-     โหมดมืดคู่เหลือง-แดงอยู่ในช่วงเตือน จึงมีชื่อกำกับ ช่องว่างระหว่างแท่ง และตาราง เสมอ
-   - ขั้นของใบ: น้ำเงินเฉดเดียวไล่อ่อน→เข้มตามลำดับขั้น
-   - ปริมาณ (heatmap / แท่งเดี่ยว): น้ำเงินเฉดเดียว */
-const PALETTE = {
-    light: {
-        prio: { routine: '#2a78d6', discharge: '#eda100', stat: '#e34948' } as Record<RxPriority, string>,
-        stage: ['#86b6ef', '#2a78d6', '#104281'],
-        one: '#2a78d6',
-        context: '#a3a29d',
-        heat: ['#eef4fc', '#cde2fb', '#86b6ef', '#3987e5', '#1c5cab', '#0d366b'],
-        surface: '#ffffff',
-    },
-    dark: {
-        prio: { routine: '#3987e5', discharge: '#c98500', stat: '#e34948' } as Record<RxPriority, string>,
-        stage: ['#86b6ef', '#3987e5', '#184f95'],
-        one: '#3987e5',
-        context: '#6e6d68',
-        heat: ['#1f2630', '#0d366b', '#1c5cab', '#3987e5', '#86b6ef', '#cde2fb'],
-        surface: '#1f1f1f',
-    },
-};
-
-const DOW = ['', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.', 'อา.'];
 const LEAD_BUCKETS = ['< 10 น.', '10–20 น.', '20–30 น.', '30–45 น.', '45–60 น.', '1–1.5 ชม.', '1.5–2 ชม.', '> 2 ชม.'];
 const HN_SOURCE_LABEL: Record<string, string> = {
     barcode: 'บาร์โค้ด', pdf_text: 'ข้อความใน PDF', ocr: 'อ่านจากภาพ (OCR)', manual: 'พิมพ์เอง',
 };
 
-/* ───────────────────────── ตัวช่วยแสดงผล ───────────────────────── */
-
-/** วินาที → ข้อความอ่านง่าย ใบที่ยังไม่มีข้อมูลขึ้นขีด ไม่ขึ้น 0 ซึ่งแปลว่าเร็วมาก */
-const fmtDur = (s: number | null | undefined) => {
-    if (s === null || s === undefined || !Number.isFinite(s)) return '–';
-    if (s < 60) return '< 1 นาที';
-    const m = Math.round(s / 60);
-    if (m < 60) return `${m} นาที`;
-    const h = Math.floor(m / 60);
-    if (h < 24) return `${h} ชม.${m % 60 ? ` ${m % 60} นาที` : ''}`;
-    return `${Math.floor(h / 24)} วัน${h % 24 ? ` ${h % 24} ชม.` : ''}`;
-};
-const minutes = (s: number | null | undefined) => (s === null || s === undefined ? null : Math.round(s / 6) / 10);
-
-/** เกณฑ์รับทันเวลา: 90% ขึ้นไปดี 75–89% ควรดู ต่ำกว่านั้นต้องแก้ */
-const slaStatus = (r: number | null) => (r === null ? null : r >= 0.9 ? STATUS.good : r >= 0.75 ? STATUS.warning : STATUS.critical);
-
 /* ───────────────────────── ส่วนประกอบของหน้า ───────────────────────── */
 
 /** ปริมาณใบรายวันแยกตามความด่วน — แท่งซ้อน แกนเดียว */
-function DailyVolume({ data, dark }: { data: Dashboard['daily']; dark: boolean }) {
+function dailyVolume(data: Dashboard['daily'], dark: boolean): EChartsOption {
     const pal = dark ? PALETTE.dark : PALETTE.light;
     const order: RxPriority[] = ['routine', 'discharge', 'stat'];
-    const ref = useChart({
+    return {
         textStyle: baseText(dark),
         grid: { left: 40, right: 16, top: 36, bottom: 40 },
-        legend: { top: 0, left: 0, itemWidth: 12, itemHeight: 12, data: [...order].reverse().map(p => PRIORITY[p].label) },
+        legend: { top: 0, right: 0, itemWidth: 12, itemHeight: 12, data: [...order].reverse().map(p => PRIORITY[p].label) },
         tooltip: {
             trigger: 'axis', axisPointer: { type: 'shadow' },
             formatter: (ps: unknown) => {
@@ -170,14 +130,13 @@ function DailyVolume({ data, dark }: { data: Dashboard['daily']; dark: boolean }
             },
             emphasis: { focus: 'series' },
         })),
-    }, [data, dark]);
-    return <div ref={ref} style={{ height: 300 }} />;
+    };
 }
 
 /** เวลาส่ง → ยาพร้อม รายวัน (P50 เด่น, P90 เป็นบริบท) — หน่วยเดียวกัน แกนเดียว */
-function DailyLead({ data, dark }: { data: Dashboard['daily']; dark: boolean }) {
+function dailyLead(data: Dashboard['daily'], dark: boolean): EChartsOption {
     const pal = dark ? PALETTE.dark : PALETTE.light;
-    const ref = useChart({
+    return {
         textStyle: baseText(dark),
         grid: { left: 44, right: 16, top: 36, bottom: 40 },
         /* legend ชิดขวา ฝั่งซ้ายบนเป็นที่ของชื่อแกน "นาที" */
@@ -211,15 +170,14 @@ function DailyLead({ data, dark }: { data: Dashboard['daily']; dark: boolean }) 
                 data: data.map(d => minutes(d.t_lead_p50)),
             },
         ],
-    }, [data, dark]);
-    return <div ref={ref} style={{ height: 300 }} />;
+    };
 }
 
 /** ใบเข้าตามวัน × ชั่วโมง — ใช้วางคนตามช่วงที่งานเข้าจริง */
-function ArrivalHeatmap({ data, dark }: { data: Dashboard['heatmap']; dark: boolean }) {
+function arrivalHeatmap(data: Dashboard['heatmap'], dark: boolean): EChartsOption {
     const pal = dark ? PALETTE.dark : PALETTE.light;
     const max = Math.max(1, ...data.map(d => d.orders));
-    const ref = useChart({
+    return {
         textStyle: baseText(dark),
         grid: { left: 36, right: 16, top: 8, bottom: 64 },
         tooltip: {
@@ -249,15 +207,14 @@ function ArrivalHeatmap({ data, dark }: { data: Dashboard['heatmap']; dark: bool
             itemStyle: { borderColor: pal.surface, borderWidth: 2, borderRadius: 2 },
             emphasis: { itemStyle: { borderColor: dark ? '#e8e8e8' : '#0b0b0b', borderWidth: 1 } },
         }],
-    }, [data, dark]);
-    return <div ref={ref} style={{ height: 300 }} />;
+    };
 }
 
 /** เวลารอให้ห้องยารับ ตามชั่วโมงที่ใบเข้า — หาชั่วโมงที่ห้องยาตามไม่ทัน */
-function HourlyWait({ data, dark }: { data: Dashboard['hourly']; dark: boolean }) {
+function hourlyWait(data: Dashboard['hourly'], dark: boolean): EChartsOption {
     const pal = dark ? PALETTE.dark : PALETTE.light;
     const byHour = Array.from({ length: 24 }, (_, h) => data.find(d => d.hour === h));
-    const ref = useChart({
+    return {
         textStyle: baseText(dark),
         grid: { left: 44, right: 16, top: 28, bottom: 32 },
         tooltip: {
@@ -281,12 +238,11 @@ function HourlyWait({ data, dark }: { data: Dashboard['hourly']; dark: boolean }
             data: byHour.map(d => minutes(d?.t_first_p50 ?? null)),
             itemStyle: { color: pal.one, borderRadius: [4, 4, 0, 0] },
         }],
-    }, [data, dark]);
-    return <div ref={ref} style={{ height: 260 }} />;
+    };
 }
 
 /** เวลาแต่ละขั้นตามความด่วน (มัธยฐาน) — แท่งนอนซ้อนตามลำดับขั้น */
-function StageBars({ data, dark }: { data: Dashboard['by_priority']; dark: boolean }) {
+function stageBars(data: Dashboard['by_priority'], dark: boolean): EChartsOption {
     const pal = dark ? PALETTE.dark : PALETTE.light;
     const rows = PRIORITY_ORDER.map(p => data.find(d => d.priority === p)).filter(Boolean) as Dashboard['by_priority'];
     const stages: { key: Stage; name: string }[] = [
@@ -294,7 +250,7 @@ function StageBars({ data, dark }: { data: Dashboard['by_priority']; dark: boole
         { key: 't_prep', name: 'รับ → จัดยาเสร็จ' },
         { key: 't_pickup', name: 'ยารอตึกมารับ' },
     ];
-    const ref = useChart({
+    return {
         textStyle: baseText(dark),
         grid: { left: 84, right: 24, top: 36, bottom: 28 },
         legend: { top: 0, left: 0, itemWidth: 12, itemHeight: 12 },
@@ -320,17 +276,16 @@ function StageBars({ data, dark }: { data: Dashboard['by_priority']; dark: boole
             },
             emphasis: { focus: 'series' },
         })),
-    }, [data, dark]);
-    return <div ref={ref} style={{ height: 40 + rows.length * 52 + 40 }} />;
+    };
 }
 
 /** การกระจายของเวลา ส่ง → ยาพร้อม */
-function LeadHistogram({ data, dark }: { data: Dashboard['lead_histogram']; dark: boolean }) {
+function leadHistogram(data: Dashboard['lead_histogram'], dark: boolean): EChartsOption {
     const pal = dark ? PALETTE.dark : PALETTE.light;
     const total = data.reduce((a, b) => a + b.n, 0);
-    const ref = useChart({
+    return {
         textStyle: baseText(dark),
-        grid: { left: 40, right: 16, top: 16, bottom: 40 },
+        grid: { left: 40, right: 16, top: 32, bottom: 40 },
         tooltip: {
             trigger: 'axis', axisPointer: { type: 'shadow' },
             formatter: (ps: unknown) => {
@@ -339,22 +294,21 @@ function LeadHistogram({ data, dark }: { data: Dashboard['lead_histogram']; dark
             },
         },
         xAxis: { type: 'category', data: LEAD_BUCKETS, axisTick: { show: false }, axisLabel: { interval: 0, fontSize: 11 } },
-        yAxis: { type: 'value', minInterval: 1, splitLine: grid(dark) },
+        yAxis: { type: 'value', minInterval: 1, splitLine: grid(dark), name: 'ใบ', nameTextStyle: { align: 'right' } },
         series: [{
             type: 'bar', barMaxWidth: 24,
             data: LEAD_BUCKETS.map((_, i) => data.find(d => d.bucket === i)?.n ?? 0),
             itemStyle: { color: pal.one, borderRadius: [4, 4, 0, 0] },
         }],
-    }, [data, dark]);
-    return <div ref={ref} style={{ height: 260 }} />;
+    };
 }
 
 /** ปริมาณรายหอ แยกความด่วน — แท่งนอนเรียงจากมากไปน้อย */
-function WardVolume({ data, dark }: { data: Dashboard['by_ward']; dark: boolean }) {
+function wardVolume(data: Dashboard['by_ward'], dark: boolean): EChartsOption {
     const pal = dark ? PALETTE.dark : PALETTE.light;
     const rows = data.slice(0, 15);
     const order: RxPriority[] = ['routine', 'discharge', 'stat'];
-    const ref = useChart({
+    return {
         textStyle: baseText(dark),
         grid: { left: 120, right: 40, top: 32, bottom: 16 },
         legend: { top: 0, left: 0, itemWidth: 12, itemHeight: 12, data: [...order].reverse().map(p => PRIORITY[p].label) },
@@ -377,15 +331,14 @@ function WardVolume({ data, dark }: { data: Dashboard['by_ward']; dark: boolean 
                 formatter: (p2: unknown) => String(rows[(p2 as { dataIndex: number }).dataIndex]?.orders ?? ''),
             } : undefined,
         })),
-    }, [data, dark]);
-    return <div ref={ref} style={{ height: Math.max(160, 48 + rows.length * 30) }} />;
+    };
 }
 
 /**
  * ใบต่อรอบรับยา แยกว่าตึกมารับทันรอบไหม — แท่งซ้อน แกนเดียว
  * สีสถานะ (ทัน = เขียว · เลยรอบ = แดง) มีชื่อกำกับใน legend และ tooltip เสมอ ไม่ใช้สีอย่างเดียว
  */
-function SlotHours({ data, dark }: { data: NonNullable<Dashboard['slot_hours']>; dark: boolean }) {
+function slotHours(data: NonNullable<Dashboard['slot_hours']>, dark: boolean): EChartsOption {
     const pal = dark ? PALETTE.dark : PALETTE.light;
     const lo = Math.min(...data.map(d => d.hour));
     const hi = Math.max(...data.map(d => d.hour));
@@ -396,7 +349,7 @@ function SlotHours({ data, dark }: { data: NonNullable<Dashboard['slot_hours']>;
         { name: 'มารับเลยรอบ', color: STATUS.critical.color, v: (h: number) => at(h)?.late ?? 0 },
         { name: 'ยังไม่มารับ / อื่น ๆ', color: pal.context, v: (h: number) => { const r = at(h); return r ? r.n - r.on_time - r.late : 0; } },
     ];
-    const ref = useChart({
+    return {
         textStyle: baseText(dark),
         grid: { left: 36, right: 16, top: 32, bottom: 32 },
         legend: { top: 0, left: 0, itemWidth: 12, itemHeight: 12 },
@@ -423,9 +376,107 @@ function SlotHours({ data, dark }: { data: NonNullable<Dashboard['slot_hours']>;
                 borderRadius: i === series.length - 1 ? [4, 4, 0, 0] : 0,
             },
         })),
-    }, [data, dark]);
-    return <div ref={ref} style={{ height: 280 }} />;
+    };
 }
+
+/** กลุ่มเหตุผลที่ส่งกลับ — บนจอเป็นรายการ กราฟนี้ใช้ตอนส่งออกเป็นรูป */
+function rejectBars(data: NonNullable<Dashboard['reject_categories']>, dark: boolean): EChartsOption {
+    const total = data.reduce((a, c) => a + c.n, 0);
+    return {
+        textStyle: baseText(dark),
+        grid: { left: 8, right: 90, top: 8, bottom: 8, containLabel: true },
+        xAxis: { type: 'value', minInterval: 1, splitLine: grid(dark) },
+        yAxis: { type: 'category', inverse: true, axisTick: { show: false }, data: data.map(c => c.label) },
+        series: [{
+            type: 'bar', barMaxWidth: 20,
+            data: data.map(c => ({ value: c.n, itemStyle: { color: c.category === 'unspecified' ? '#a3a3a3' : '#e34948' } })),
+            itemStyle: { borderRadius: [0, 4, 4, 0] },
+            label: {
+                show: true, position: 'right', color: baseText(dark).color,
+                formatter: (p: unknown) => { const n = (p as { value: number }).value; return `${n} (${fmtPct(share(n, total))})`; },
+            },
+        }],
+    };
+}
+
+/* ───────────────────────── ข้อมูลของแต่ละกราฟ (ส่งออก Excel) ───────────────────────── */
+
+const hourText = (h: number) => `${String(h).padStart(2, '0')}:00–${String(h).padStart(2, '0')}:59`;
+const prioCols: Col<Record<RxPriority, number>>[] = PRIORITY_ORDER.map(p => ({ title: PRIORITY[p].label, z: INT, v: r => r[p] }));
+
+const dailySheet = (data: Dashboard['daily']) => makeSheet(data, [
+    { title: 'วันที่', v: r => thaiDate(r.date) },
+    { title: 'ใบ', z: INT, v: r => r.orders },
+    ...prioCols,
+    { title: 'ส่งกลับ', v: r => r.rejected },
+    { title: 'รับทันเวลา', z: PCT, v: r => r.sla.rate },
+    { title: 'รอรับ P50 (นาที)', width: 16, z: DEC, v: r => minutes(r.t_first_p50) },
+]);
+const leadSheet = (data: Dashboard['daily']) => makeSheet(data, [
+    { title: 'วันที่', v: r => thaiDate(r.date) },
+    { title: 'ใบ', z: INT, v: r => r.orders },
+    { title: 'ส่ง→ยาพร้อม P50 (นาที)', width: 22, z: DEC, v: r => minutes(r.t_lead_p50) },
+    { title: 'ส่ง→ยาพร้อม P90 (นาที)', width: 22, z: DEC, v: r => minutes(r.t_lead_p90) },
+]);
+const stageSheet = (data: Dashboard['by_priority']) => makeSheet(
+    PRIORITY_ORDER.flatMap(p => data.filter(d => d.priority === p)), [
+        { title: 'ความด่วน', width: 18, v: r => PRIORITY[r.priority].label },
+        { title: 'ใบ', z: INT, v: r => r.orders },
+        ...([['t_first', 'รอห้องยารับ'], ['t_prep', 'รับ→จัดยาเสร็จ'], ['t_pickup', 'ยารอตึกมารับ']] as [Stage, string][]).flatMap(([k, name]) => (
+            (['p50', 'p90'] as const).map((q): Col<Dashboard['by_priority'][number]> => (
+                { title: `${name} ${q.toUpperCase()} (นาที)`, width: 24, z: DEC, v: r => minutes(r.durations[k][q]) }
+            ))
+        )),
+    ],
+);
+const heatSheet = (data: Dashboard['heatmap']) => makeSheet(
+    DOW.slice(1).map((label, i) => ({ label, cells: data.filter(d => d.dow === i + 1) })), [
+        { title: 'วัน', v: r => r.label },
+        { title: 'รวม', z: INT, v: r => r.cells.reduce((a, c) => a + c.orders, 0) },
+        ...Array.from({ length: 24 }, (_, h): Col<{ label: string; cells: Dashboard['heatmap'] }> => (
+            { title: hourText(h), v: r => r.cells.find(c => c.hour === h)?.orders ?? 0 }
+        )),
+    ],
+);
+const hourlySheet = (data: Dashboard['hourly']) => makeSheet(
+    Array.from({ length: 24 }, (_, hour) => ({ hour, d: data.find(x => x.hour === hour) })), [
+        { title: 'ชั่วโมงที่ใบเข้า', width: 16, v: r => hourText(r.hour) },
+        { title: 'ใบ', z: INT, v: r => r.d?.orders ?? 0 },
+        { title: 'รอรับ P50 (นาที)', width: 16, z: DEC, v: r => minutes(r.d?.t_first_p50) },
+        { title: 'รอรับ P90 (นาที)', width: 16, z: DEC, v: r => minutes(r.d?.t_first_p90) },
+        { title: 'รับทันเวลา', z: PCT, v: r => r.d?.sla.rate ?? null },
+    ],
+);
+const histogramSheet = (data: Dashboard['lead_histogram']) => {
+    const total = data.reduce((a, b) => a + b.n, 0);
+    return makeSheet(LEAD_BUCKETS.map((label, i) => ({ label, n: data.find(d => d.bucket === i)?.n ?? 0 })), [
+        { title: 'ส่ง→ยาพร้อม', width: 16, v: r => r.label },
+        { title: 'ใบ', z: INT, v: r => r.n },
+        { title: '% ของใบ', z: PCT, v: r => share(r.n, total) },
+    ]);
+};
+const wardSheet = (data: Dashboard['by_ward']) => makeSheet(data, [
+    { title: 'หอผู้ป่วย', width: 26, v: r => r.ward_name },
+    { title: 'ใบ', z: INT, v: r => r.orders },
+    ...prioCols,
+]);
+const slotSheet = (data: NonNullable<Dashboard['slot_hours']>) => makeSheet([...data].sort((a, b) => a.hour - b.hour), [
+    { title: 'รอบรับยา', width: 16, v: r => hourText(r.hour) },
+    { title: 'ใบ', z: INT, v: r => r.n },
+    { title: 'มารับทันรอบ', width: 14, v: r => r.on_time },
+    { title: 'มารับเลยรอบ', width: 14, v: r => r.late },
+    { title: 'ยังไม่มารับ / อื่น ๆ', width: 20, v: r => r.n - r.on_time - r.late },
+]);
+const rejectSheet = (data: NonNullable<Dashboard['reject_categories']>) => {
+    const total = data.reduce((a, c) => a + c.n, 0);
+    return makeSheet(data, [
+        { title: 'กลุ่มเหตุผล', width: 40, v: r => r.label },
+        { title: 'ใบ', z: INT, v: r => r.n },
+        { title: '% ของที่ส่งกลับ', width: 16, z: PCT, v: r => share(r.n, total) },
+        { title: 'จำนวนหอ', v: r => r.wards },
+        { title: 'ล่าสุด', v: r => thaiDate(r.last_at) },
+    ]);
+};
 
 /* ───────────────────────── หน้า ───────────────────────── */
 
@@ -462,6 +513,9 @@ export default function RxDashboardPage() {
     const [data, setData] = useState<Dashboard | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState('');
+    const [view, setView] = useState<'overview' | 'arrivals' | 'rejects'>('overview');
+    /** กดรีเฟรชตอนอยู่หน้ารายงานตามช่วงเวลา (รายงานโหลดข้อมูลของตัวเอง) */
+    const [tick, setTick] = useState(0);
     const [dailyView, setDailyView] = useState<'chart' | 'table'>('chart');
 
     const load = useCallback(async () => {
@@ -485,7 +539,7 @@ export default function RxDashboardPage() {
         }
     }, [range, wards, prios]);
 
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { if (view === 'overview') load(); }, [load, view]);
 
     const s = data?.summary;
     const d = s?.durations;
@@ -595,6 +649,14 @@ export default function RxDashboardPage() {
         })) as ({ key: Stage; name: string; all: Dur } & Record<RxPriority, Dur | null>)[];
     }, [data]);
 
+    /* ช่วงวันที่เอาจากข้อมูลที่ได้มาจริง ตัวกรองหอ/ความด่วนตรงกับข้อมูลเสมอเพราะปิดปุ่มระหว่างโหลด */
+    const scope: Scope = {
+        from: data?.range.from ?? '', to: data?.range.to ?? '',
+        wards: wards.length ? wards.map(w => wardList.find(x => x.ward === w)?.ward_name ?? `หอ ${w}`).join(', ') : 'ทุกหอ',
+        priorities: prios.length ? prios.map(p => PRIORITY[p].label).join(', ') : 'ทุกระดับ',
+    };
+    const ex = { dark, scope, disabled: loading || !!error };
+
     const empty = !!data && data.summary.orders === 0;
     const slaTxt = data
         ? `เกณฑ์รับทันเวลา: STAT ${data.sla_seconds.stat / 60} นาที · กลับบ้าน ${data.sla_seconds.discharge / 60} นาที · ปกติ ${data.sla_seconds.routine / 60} นาที (ตรงกับที่หน้าคิวขึ้นเตือน)`
@@ -605,7 +667,11 @@ export default function RxDashboardPage() {
             {/* ตัวกรองแถวเดียวเหนือกราฟทั้งหมด — ใช้กับทุกส่วนของหน้า */}
             <div className="flex flex-wrap items-center gap-2">
                 <PiChartBarBold size={20} className="text-[#24497a] dark:text-[#86b6ef]" />
-                <h1 className="text-lg font-semibold m-0 mr-auto">วิเคราะห์การรับส่งใบสั่งยา</h1>
+                <h1 className="text-lg font-semibold m-0">วิเคราะห์การรับส่งใบสั่งยา</h1>
+                <Segmented
+                    className="mr-auto" value={view} onChange={v => setView(v as 'overview' | 'arrivals' | 'rejects')}
+                    options={[{ value: 'overview', label: 'ภาพรวม' }, { value: 'arrivals', label: 'ใบเข้าตามช่วงเวลา' }, { value: 'rejects', label: 'ใบส่งกลับ' }]}
+                />
                 <RangePicker
                     value={range}
                     onChange={v => v?.[0] && v?.[1] && setRange([v[0], v[1]])}
@@ -629,9 +695,23 @@ export default function RxDashboardPage() {
                         label: <span className="inline-flex items-center gap-1.5"><PriorityDot color={PRIORITY[p].dot} />{PRIORITY[p].label}</span>,
                     }))}
                 />
-                <Button icon={<PiArrowClockwiseBold />} onClick={load} loading={loading}>รีเฟรช</Button>
+                <Button icon={<PiArrowClockwiseBold />} onClick={() => (view === 'overview' ? load() : setTick(t => t + 1))} loading={view === 'overview' && loading}>รีเฟรช</Button>
             </div>
 
+            {view === 'arrivals' && (
+                <ArrivalReport
+                    from={range[0].format('YYYY-MM-DD')} to={range[1].format('YYYY-MM-DD')}
+                    wards={wards} priorities={prios} wardList={wardList} dark={dark} tick={tick}
+                />
+            )}
+            {view === 'rejects' && (
+                <RejectReport
+                    from={range[0].format('YYYY-MM-DD')} to={range[1].format('YYYY-MM-DD')}
+                    wards={wards} priorities={prios} wardList={wardList} dark={dark} tick={tick}
+                />
+            )}
+
+            {view === 'overview' && <>
             {error && <Alert type="error" showIcon title={error} />}
 
             {/* งานค้างตอนนี้ — ไม่ขึ้นกับช่วงวันที่ */}
@@ -686,13 +766,14 @@ export default function RxDashboardPage() {
                     </div>
 
                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                        <Section
+                        <ChartSection
+                            {...ex} chart={k => dailyVolume(data.daily, k)} height={300} deps={[data.daily]} sheet={() => dailySheet(data.daily)}
                             title="ปริมาณใบรายวัน แยกตามความด่วน"
                             hint="ชี้ที่แท่งเพื่อดูรับทันเวลาและเวลารอของวันนั้น"
                             extra={<Segmented size="small" value={dailyView} onChange={v => setDailyView(v as 'chart' | 'table')}
                                 options={[{ value: 'chart', label: 'กราฟ' }, { value: 'table', label: 'ตาราง' }]} />}
                         >
-                            {dailyView === 'chart' ? <DailyVolume data={data.daily} dark={dark} /> : (
+                            {dailyView === 'chart' ? undefined : (
                                 <Table
                                     size="small" rowKey="date" pagination={{ pageSize: 10, size: 'small' }} scroll={{ x: 'max-content' }}
                                     dataSource={[...data.daily].reverse()}
@@ -707,17 +788,15 @@ export default function RxDashboardPage() {
                                     ]}
                                 />
                             )}
-                        </Section>
-                        <Section title="เวลาส่ง → ยาพร้อม รายวัน" hint="เส้นน้ำเงิน = ใบทั่วไป (มัธยฐาน) · เส้นเทา = ใบที่ช้า 10% สุดท้าย (P90)">
-                            <DailyLead data={data.daily} dark={dark} />
-                        </Section>
+                        </ChartSection>
+                        <ChartSection title="เวลาส่ง → ยาพร้อม รายวัน" hint="เส้นน้ำเงิน = ใบทั่วไป (มัธยฐาน) · เส้นเทา = ใบที่ช้า 10% สุดท้าย (P90)" {...ex}
+                            chart={k => dailyLead(data.daily, k)} height={300} deps={[data.daily]} sheet={() => leadSheet(data.daily)} />
                     </div>
 
                     <div className="grid grid-cols-1 xl:grid-cols-5 gap-4">
                         <div className="xl:col-span-2">
-                            <Section title="เวลาแต่ละขั้น แยกตามความด่วน (มัธยฐาน)" hint="ขั้นที่ยาวที่สุดคือคอขวด · ชี้ที่แท่งเพื่อดู P90">
-                                <StageBars data={data.by_priority} dark={dark} />
-                            </Section>
+                            <ChartSection title="เวลาแต่ละขั้น แยกตามความด่วน (มัธยฐาน)" hint="ขั้นที่ยาวที่สุดคือคอขวด · ชี้ที่แท่งเพื่อดู P90" {...ex}
+                                chart={k => stageBars(data.by_priority, k)} height={80 + data.by_priority.length * 52} deps={[data.by_priority]} sheet={() => stageSheet(data.by_priority)} />
                         </div>
                         <div className="xl:col-span-3">
                             <Section title="ตารางเวลาแต่ละขั้น" hint={slaTxt}>
@@ -761,21 +840,18 @@ export default function RxDashboardPage() {
                     </div>
 
                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                        <Section title="ใบเข้าตามวันและชั่วโมง" hint="ช่องเข้ม = ช่วงที่ใบเข้ามาก ใช้วางคนให้ตรงกับงาน">
-                            <ArrivalHeatmap data={data.heatmap} dark={dark} />
-                        </Section>
-                        <Section title="เวลารอห้องยารับ ตามชั่วโมงที่ใบเข้า (มัธยฐาน)" hint="แท่งสูง = ช่วงที่ห้องยาตามไม่ทัน · ชี้เพื่อดูจำนวนใบและรับทันเวลา">
-                            <HourlyWait data={data.hourly} dark={dark} />
-                        </Section>
+                        <ChartSection title="ใบเข้าตามวันและชั่วโมง" hint="ช่องเข้ม = ช่วงที่ใบเข้ามาก ใช้วางคนให้ตรงกับงาน" {...ex}
+                            chart={k => arrivalHeatmap(data.heatmap, k)} height={300} deps={[data.heatmap]} sheet={() => heatSheet(data.heatmap)} />
+                        <ChartSection title="เวลารอห้องยารับ ตามชั่วโมงที่ใบเข้า (มัธยฐาน)" hint="แท่งสูง = ช่วงที่ห้องยาตามไม่ทัน · ชี้เพื่อดูจำนวนใบและรับทันเวลา" {...ex}
+                            chart={k => hourlyWait(data.hourly, k)} height={260} deps={[data.hourly]} sheet={() => hourlySheet(data.hourly)} />
                     </div>
 
                     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                        <Section title="การกระจายของเวลา ส่ง → ยาพร้อม" hint="ใบส่วนใหญ่อยู่ช่วงไหน และมีหางยาวแค่ไหน">
-                            <LeadHistogram data={data.lead_histogram} dark={dark} />
-                        </Section>
-                        <Section title="ปริมาณใบรายหอ" hint={data.by_ward.length > 15 ? 'แสดง 15 หอที่ส่งมากที่สุด · ดูครบในตารางด้านล่าง' : undefined}>
-                            <WardVolume data={data.by_ward} dark={dark} />
-                        </Section>
+                        <ChartSection title="การกระจายของเวลา ส่ง → ยาพร้อม" hint="ใบส่วนใหญ่อยู่ช่วงไหน และมีหางยาวแค่ไหน" {...ex}
+                            chart={k => leadHistogram(data.lead_histogram, k)} height={260} deps={[data.lead_histogram]} sheet={() => histogramSheet(data.lead_histogram)} />
+                        <ChartSection title="ปริมาณใบรายหอ" hint={data.by_ward.length > 15 ? 'แสดง 15 หอที่ส่งมากที่สุด · ดูครบในตารางด้านล่าง' : undefined} {...ex}
+                            note={data.by_ward.length > 15 ? 'กราฟแสดง 15 หอที่ส่งมากที่สุด' : undefined}
+                            chart={k => wardVolume(data.by_ward, k)} height={Math.max(160, 48 + Math.min(15, data.by_ward.length) * 30)} deps={[data.by_ward]} sheet={() => wardSheet(data.by_ward)} />
                     </div>
 
                     {data.pickup && (() => {
@@ -817,11 +893,14 @@ export default function RxDashboardPage() {
                                     </Section>
                                 </div>
                                 <div className="xl:col-span-3">
-                                    <Section title="ใบต่อรอบรับยา และการมารับ" hint="รอบไหนใบเยอะ รอบไหนตึกมาไม่ทัน · ใช้ปรับรอบให้ตรงกับเวลาที่ตึกมารับได้จริง">
-                                        {data.slot_hours && data.slot_hours.length > 0
-                                            ? <SlotHours data={data.slot_hours} dark={dark} />
-                                            : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ยังไม่มีใบที่เลือกรอบรับยาในช่วงนี้" />}
-                                    </Section>
+                                    {data.slot_hours && data.slot_hours.length > 0 ? (
+                                        <ChartSection {...ex} title="ใบต่อรอบรับยา และการมารับ" hint="รอบไหนใบเยอะ รอบไหนตึกมาไม่ทัน · ใช้ปรับรอบให้ตรงกับเวลาที่ตึกมารับได้จริง"
+                                            chart={k => slotHours(data.slot_hours!, k)} height={280} deps={[data.slot_hours]} sheet={() => slotSheet(data.slot_hours!)} />
+                                    ) : (
+                                        <Section title="ใบต่อรอบรับยา และการมารับ">
+                                            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ยังไม่มีใบที่เลือกรอบรับยาในช่วงนี้" />
+                                        </Section>
+                                    )}
                                 </div>
                             </div>
                         );
@@ -840,7 +919,10 @@ export default function RxDashboardPage() {
                             </Section>
                         </div>
                         <div className="xl:col-span-2 flex flex-col gap-4">
-                            <Section title="กลุ่มเหตุผลที่ส่งกลับ" hint="เภสัชเลือกกลุ่มตอนส่งกลับ · ใช้ดูว่าควรแก้ที่ต้นเหตุไหน (อบรมการสแกน / การใส่ HN / ระบบส่งซ้ำ)">
+                            <ChartSection {...ex} disabled={ex.disabled || !data.reject_categories?.length}
+                                chart={k => rejectBars(data.reject_categories ?? [], k)} height={60 + (data.reject_categories?.length ?? 0) * 36}
+                                deps={[data.reject_categories]} sheet={() => rejectSheet(data.reject_categories ?? [])}
+                                title="กลุ่มเหตุผลที่ส่งกลับ" hint="เภสัชเลือกกลุ่มตอนส่งกลับ · ใช้ดูว่าควรแก้ที่ต้นเหตุไหน (อบรมการสแกน / การใส่ HN / ระบบส่งซ้ำ)">
                                 {(() => {
                                     const cats = data.reject_categories ?? [];
                                     const total = cats.reduce((a, c) => a + c.n, 0);
@@ -865,7 +947,7 @@ export default function RxDashboardPage() {
                                         </ul>
                                     );
                                 })()}
-                            </Section>
+                            </ChartSection>
                             <Section title="ข้อความเหตุผลที่ส่งกลับ" hint="เหตุผลเดียวกันที่พิมพ์ต่างกันเล็กน้อยรวมเป็นบรรทัดเดียว">
                                 {data.reject_reasons.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="ไม่มีใบที่ส่งกลับ" /> : (
                                     <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
@@ -904,6 +986,7 @@ export default function RxDashboardPage() {
                     </div>
                 </>
             )}
+            </>}
         </div>
     );
 }
