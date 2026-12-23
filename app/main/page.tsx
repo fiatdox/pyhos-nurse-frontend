@@ -1,17 +1,16 @@
 'use client';
 
-import React, { useSyncExternalStore } from 'react';
-import Link from 'next/link';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { Skeleton } from 'antd';
-import type { IconType } from 'react-icons';
-import { PiHandWavingBold, PiShieldCheckBold, PiSquaresFourBold } from 'react-icons/pi';
+import { PiShieldCheckBold, PiSquaresFourBold, PiUserBold } from 'react-icons/pi';
 import Navbar from '../components/Navbar';
 import { useMenuAccess } from '../lib/useMenuAccess';
-import { MENU_ACCESS_ITEM, RX_RETENTION_ITEM, RX_MISSING_HN_ITEM, RX_OCR_ITEM, RX_FILE_VIEW_ITEM, RX_CHEMO_ITEM, LOGIN_OTP_ITEM, SERVER_MONITOR_ITEM, type MenuItem } from '../lib/menu';
+import { MENU_ACCESS_ITEM, RX_RETENTION_ITEM, RX_MISSING_HN_ITEM, RX_OCR_ITEM, RX_FILE_VIEW_ITEM, RX_CHEMO_ITEM, LOGIN_OTP_ITEM, SERVER_MONITOR_ITEM, GROUPS } from '../lib/menu';
+import HomeMenu, { type HomeGroup } from './HomeMenu';
 import { getUserProfile } from '../lib/auth';
 
 /**
- * หน้าหลักหลังเข้าระบบ
+ * หน้าหลักหลังเข้าระบบ — ส่วนหัวทักทาย + "ทำบ่อย" (ปักหมุด) + "เมนูทั้งหมด" แยกแท็บตามหมวด (HomeMenu.tsx)
  *
  * การ์ดทุกใบมาจากสารบัญเมนู (lib/menu.tsx) ผ่านตัวกรองเดียวกับแถบบนและลิ้นชักซ้าย
  * จึงเห็นตรงกันทุกที่เสมอ ถ้าหน้านี้ถือรายการของตัวเอง วันหนึ่งจะมีการ์ดที่พาไปหน้าที่
@@ -22,7 +21,7 @@ import { getUserProfile } from '../lib/auth';
  */
 
 /*
-  สีประจำหมวด [โหมดสว่าง, โหมดมืด] ใช้กับไอคอนเท่านั้น ตัวหนังสือบนการ์ดใช้สีเทาของระบบ
+  สีประจำหมวด [โหมดสว่าง, โหมดมืด] ใช้กับไอคอนเท่านั้น ตัวหนังสือใช้สีเทาของระบบ
 
   ต้องมีสองค่า เพราะเฉดเข้มที่อ่านชัดบนพื้นขาว จมหายไปบนพื้นมืด
   (เขียวเข้มของ IPD กับเทาเข้มของหมวดตั้งค่ามองแทบไม่เห็นตอนลองในโหมดมืด)
@@ -46,47 +45,6 @@ const SECTION_COLOR: Record<string, [light: string, dark: string]> = {
 };
 const DEFAULT_COLOR: [string, string] = ['#006b5f', '#2dd4bf'];
 
-/** ตัวแปรสีให้คลาส text-(--c) / dark:text-(--cd) อ่าน สีพื้นใต้ไอคอนเป็นสีเดียวกันแบบโปร่ง */
-const colorVars = ([light, dark]: [string, string]) => ({
-  '--c': light, '--cd': dark, '--cb': `${light}1a`, '--cbd': `${dark}24`,
-}) as React.CSSProperties;
-
-interface CardGroup {
-  key: string;
-  heading: string;
-  icon: IconType;
-  items: MenuItem[];
-}
-
-function MenuCard({ item, color }: { item: MenuItem; color: [string, string] }) {
-  const Icon = item.icon;
-  return (
-    /*
-      มือถือ: การ์ดเป็นแถวแนวนอน (ไอคอนซ้าย ชื่อขวา) เตี้ยลงเกือบครึ่ง เห็นเมนูได้มากขึ้นในหนึ่งหน้าจอ
-      จอกว้าง: การ์ดแนวตั้งแบบเดิม แต่ระยะในการ์ดกระชับขึ้น
-      ชื่อเมนูใช้ text-balance ให้ตัดบรรทัดสองบรรทัดยาวพอ ๆ กัน ไม่เหลือคำเดียวค้างบรรทัดล่าง
-    */
-    <Link
-      href={item.href}
-      className="group bg-white border border-gray-200 rounded-xl px-3 py-2 sm:p-3 flex flex-row sm:flex-col items-center gap-3 sm:gap-2
-        text-left sm:text-center min-h-12
-        transition-all hover:shadow-md hover:-translate-y-0.5 hover:border-(--brand-text)
-        focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--brand-text)"
-    >
-      <span
-        className="text-lg sm:text-2xl p-1.5 sm:p-2.5 rounded-lg shrink-0 text-(--c) bg-(--cb) dark:text-(--cd) dark:bg-(--cbd)"
-        style={colorVars(color)}
-        aria-hidden
-      >
-        <Icon />
-      </span>
-      <span className="text-[13px] font-semibold text-gray-700 leading-snug text-balance group-hover:text-(--brand-text)">
-        {item.label}
-      </span>
-    </Link>
-  );
-}
-
 const Main = () => {
   const access = useMenuAccess();
   /*
@@ -100,78 +58,101 @@ const Main = () => {
     () => '',
   );
 
+  /* วันเวลาบนส่วนหัว — เริ่มที่ null ให้รอบเซิร์ฟเวอร์กับเบราว์เซอร์ได้ HTML เดียวกัน แล้วเดินทุกนาที */
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const first = setTimeout(tick, 0);
+    const timer = setInterval(tick, 60_000);
+    return () => { clearTimeout(first); clearInterval(timer); };
+  }, []);
+  const hour = now?.getHours();
+  const greeting = hour === undefined ? 'สวัสดี' : hour < 12 ? 'สวัสดีตอนเช้า' : hour < 17 ? 'สวัสดีตอนบ่าย' : 'สวัสดีตอนเย็น';
+
+  /* "ใครเห็นหมวดนี้" จากกลุ่มเริ่มต้นของหมวด — ข้อยกเว้นรายคนดูที่หน้าสิทธิ์การมองเห็นเมนู */
+  const groupLabel = (keys: string[]) => keys
+    .filter(k => k !== 'admin')
+    .map(k => GROUPS.find(g => g.key === k)?.label ?? k)
+    .join(' · ');
+
   /*
     หมวดของบริษัทผู้รับจ้างไม่ขึ้นที่นี่ แม้แอดมินจะตั้งให้กลุ่มอื่นเห็นก็ตาม
     หน้าพวกนั้นใช้บัญชีบริษัทซึ่งเป็นคนละคุกกี้กับเจ้าหน้าที่ กดจากตรงนี้ไปจะเปิดไม่ได้
   */
-  const groups: CardGroup[] = [
+  const groups: HomeGroup[] = [
     ...access.sections
       .filter(({ section }) => section.key !== 'vendor')
-      .map(({ section, items }) => ({ key: section.key, heading: section.heading, icon: section.icon, items })),
-    { key: 'base', heading: 'ทั่วไป', icon: PiSquaresFourBold, items: access.baseLinks },
+      .map(({ section, items }) => ({
+        key: section.key,
+        title: section.heading,
+        hint: groupLabel(section.groups) ? `สำหรับ ${groupLabel(section.groups)}` : '',
+        icon: section.icon,
+        color: SECTION_COLOR[section.key] ?? DEFAULT_COLOR,
+        items,
+      })),
+    { key: 'base', title: 'ทั่วไป', hint: 'ใช้ได้ทุกคน', icon: PiSquaresFourBold, color: SECTION_COLOR.base, items: access.baseLinks },
     ...(access.isAdmin
-      ? [{ key: 'admin', heading: 'ผู้ดูแลระบบ', icon: PiShieldCheckBold, items: [MENU_ACCESS_ITEM, RX_RETENTION_ITEM, RX_MISSING_HN_ITEM, RX_OCR_ITEM, RX_FILE_VIEW_ITEM, RX_CHEMO_ITEM, LOGIN_OTP_ITEM, SERVER_MONITOR_ITEM] }]
+      ? [{
+        key: 'admin', title: 'ผู้ดูแลระบบ', hint: 'เฉพาะแอดมิน', icon: PiShieldCheckBold, color: SECTION_COLOR.admin,
+        items: [MENU_ACCESS_ITEM, RX_RETENTION_ITEM, RX_MISSING_HN_ITEM, RX_OCR_ITEM, RX_FILE_VIEW_ITEM, RX_CHEMO_ITEM, LOGIN_OTP_ITEM, SERVER_MONITOR_ITEM],
+      }]
       : []),
-  ];
+  ].filter(g => g.items.length > 0);
+
+  const meta = !access.ready
+    ? 'กำลังโหลดเมนูของคุณ...'
+    : access.groupLabels.length > 0
+      ? `กลุ่มผู้ใช้: ${access.groupLabels.join(' · ')}${access.majorName ? ` · ${access.majorName}` : ''}`
+      : access.majorName || 'ยังไม่ได้จัดกลุ่มผู้ใช้';
 
   return (
     <div className="bg-slate-50 min-h-screen font-sans">
       <Navbar />
 
-      {/*
-        สีตัวหนังสือบนแถบเป็นค่าคงที่ แถบนี้เป็นเขียวตายตัวทั้งสองโหมด
-        ถ้าใช้ text-teal-200 โหมดมืดจะพลิกเป็นเฉดเข้มแล้วจมหายไปกับพื้น (ดู globals.css)
-      */}
-      <div className="bg-linear-to-r from-[#004d45] via-[#006b5f] to-[#00796b] px-4 sm:px-6 py-5 shadow-md">
-        <div className="max-w-7xl mx-auto flex items-center gap-4">
-          <div className="bg-white/20 p-2.5 rounded-xl backdrop-blur-sm shrink-0">
-            <PiHandWavingBold className="w-6 h-6 text-white" />
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-2xl sm:text-3xl font-bold text-white m-0 leading-tight truncate">
-              {name ? `สวัสดี ${name}` : 'ยินดีต้อนรับ'}
-            </h1>
-            <p className="text-[#ccfbf1] text-sm m-0 mt-1">
-              {!access.ready
-                ? 'กำลังโหลดเมนูของคุณ...'
-                : access.groupLabels.length > 0
-                  ? `กลุ่มผู้ใช้: ${access.groupLabels.join(' · ')}`
-                  : access.majorName || 'ยังไม่ได้จัดกลุ่มผู้ใช้'}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col gap-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-5 pt-6 pb-12 flex flex-col gap-7">
         {/*
-          ยังไม่รู้กลุ่มของผู้ใช้ ให้วาดโครงไว้ก่อน ไม่วาดการ์ดทุกใบแล้วค่อยซ่อน
-          เพราะการ์ดที่โผล่มาครึ่งวินาทีก่อนหายไปก็ถูกกดได้ แล้วผู้ใช้จะงงว่ามันหายไปไหน
+          ส่วนหัว: ทักทาย + ผู้ใช้ + วันเวลา
+          สีบนการ์ดเป็นค่าคงที่ การ์ดเป็นเขียวตายตัวทั้งสองโหมด
+          ถ้าใช้คลาสสีของ Tailwind โหมดมืดจะพลิกเป็นเฉดเข้มแล้วจมหายไปกับพื้น (ดู globals.css)
+        */}
+        <section
+          aria-label="ข้อมูลผู้ใช้งาน"
+          className="relative overflow-hidden rounded-[18px] px-[18px] py-5 sm:px-7 sm:py-6 text-white
+            bg-[linear-gradient(135deg,#053a33_0%,#006a5a_60%,#0b7d6b_100%)]
+            after:content-[''] after:absolute after:-right-15 after:-top-15 after:w-60 after:h-60 after:rounded-full after:bg-white/5 after:pointer-events-none"
+        >
+          <div className="relative z-1 flex items-center gap-4">
+            <span
+              className="w-12 h-12 sm:w-[58px] sm:h-[58px] shrink-0 grid place-items-center rounded-full text-[22px] bg-white/18 border-2 border-white/40"
+              aria-hidden
+            >
+              <PiUserBold />
+            </span>
+            <div className="min-w-0">
+              <div className="text-sm text-white/80">{greeting}</div>
+              <h1 className="m-0 text-xl sm:text-2xl font-bold leading-tight text-white truncate">{name || 'ยินดีต้อนรับ'}</h1>
+              <div className="text-[13px] text-white/80">{meta}</div>
+            </div>
+            <div className="hidden sm:block ml-auto text-right text-[13px] leading-relaxed text-white/85 whitespace-nowrap">
+              {now ? (
+                <>
+                  {now.toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                  <br />
+                  {now.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })} น.
+                </>
+              ) : '\u00a0'}
+            </div>
+          </div>
+        </section>
+
+        {/*
+          ยังไม่รู้กลุ่มของผู้ใช้ ให้วาดโครงไว้ก่อน ไม่วาดเมนูทุกอันแล้วค่อยซ่อน
+          เพราะเมนูที่โผล่มาครึ่งวินาทีก่อนหายไปก็ถูกกดได้ แล้วผู้ใช้จะงงว่ามันหายไปไหน
         */}
         {!access.ready ? (
-          <Skeleton active paragraph={{ rows: 4 }} />
+          <Skeleton active paragraph={{ rows: 6 }} />
         ) : (
-          groups.map(g => {
-            const color = SECTION_COLOR[g.key] ?? DEFAULT_COLOR;
-            const Icon = g.icon;
-            return (
-              <section key={g.key} aria-labelledby={`sec-${g.key}`}>
-                <h2
-                  id={`sec-${g.key}`}
-                  className="flex items-center gap-2 text-sm font-bold text-gray-600 mb-3"
-                >
-                  <span className="text-(--c) dark:text-(--cd)" style={colorVars(color)} aria-hidden>
-                    <Icon className="w-4.5 h-4.5" />
-                  </span>
-                  {g.heading}
-                  <span className="text-xs font-normal text-gray-500">({g.items.length})</span>
-                </h2>
-                {/* จอใหญ่ 7 คอลัมน์ หมวด IPD (7 เมนู) จะอยู่แถวเดียว ไม่เหลือการ์ดใบเดียวค้างแถวล่าง */}
-                <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7 gap-2.5 sm:gap-3">
-                  {g.items.map(item => <MenuCard key={item.key} item={item} color={color} />)}
-                </div>
-              </section>
-            );
-          })
+          <HomeMenu groups={groups} />
         )}
 
         {/*
