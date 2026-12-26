@@ -31,6 +31,8 @@ const PIN_EVENT = 'nurse-home-pins-change';
 const MAX_PINS = 8;
 /** ยังไม่เคยปักหมุด = แสดงเมนูแรก ๆ ที่ผู้ใช้เห็น จะได้ไม่เป็นช่องว่างตอนเข้าครั้งแรก */
 const DEFAULT_COUNT = 4;
+/** เมนูที่ต้องอยู่ใน "ทำบ่อย" ตั้งแต่แรกเสมอถ้าผู้ใช้เห็นเมนูนั้น แม้ไม่ได้อยู่ใน 4 ลำดับแรก */
+const DEFAULT_ALWAYS = ['ipd.rx-order'];
 
 const subscribe = (cb: () => void) => {
   window.addEventListener('storage', cb);
@@ -62,8 +64,10 @@ const colorVars = ([light, dark]: [string, string]) => ({
 const iconBox = 'grid place-items-center shrink-0 text-(--c) bg-(--cb) dark:text-(--cd) dark:bg-(--cbd)';
 const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006a5a]';
 
-export default function HomeMenu({ groups }: { groups: HomeGroup[] }) {
-  const saved = parsePins(useSyncExternalStore(subscribe, snapshot, serverSnapshot));
+/** preview = แอดมินกำลังดูมุมมองของกลุ่มอื่น: แสดง "ทำบ่อย" ค่าเริ่มต้นของกลุ่มนั้น และไม่แตะที่ปักไว้ของแอดมินเอง */
+export default function HomeMenu({ groups, preview = false }: { groups: HomeGroup[]; preview?: boolean }) {
+  const own = parsePins(useSyncExternalStore(subscribe, snapshot, serverSnapshot));
+  const saved = preview ? null : own;
   const [tab, setTab] = useState<string | null>(null);
 
   /* เมนูเดียวกันอาจอยู่หลายหมวด ใช้ของหมวดแรกที่พบ (สีไอคอนตามหมวดนั้น) */
@@ -71,7 +75,8 @@ export default function HomeMenu({ groups }: { groups: HomeGroup[] }) {
   for (const g of groups) for (const item of g.items) if (!all.has(item.key)) all.set(item.key, { item, color: g.color });
 
   /* เมนูที่ปักไว้แต่ตอนนี้ไม่เห็นแล้ว (สิทธิ์เปลี่ยน/เมนูถูกซ่อน) ข้ามไป ไม่ลบทิ้ง เผื่อได้สิทธิ์คืน */
-  const pins = (saved ?? [...all.keys()].slice(0, DEFAULT_COUNT)).filter(k => all.has(k)).slice(-MAX_PINS);
+  const defaults = [...new Set([...[...all.keys()].slice(0, DEFAULT_COUNT), ...DEFAULT_ALWAYS])];
+  const pins = (saved ?? defaults).filter(k => all.has(k)).slice(-MAX_PINS);
   const quick = pins.map(k => all.get(k)!);
   const active = groups.find(g => g.key === tab) ?? groups[0];
 
@@ -89,10 +94,13 @@ export default function HomeMenu({ groups }: { groups: HomeGroup[] }) {
       <section aria-labelledby="home-quick">
         <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 mb-3">
           <h2 id="home-quick" className="m-0 text-[17px] font-bold text-gray-800">ทำบ่อย</h2>
-          <span className="text-[13px] text-gray-500">กด ☆ ที่เมนูด้านล่างเพื่อปักหมุดไว้ตรงนี้ (สูงสุด {MAX_PINS} เมนู)</span>
+          <span className="text-[13px] text-gray-500">
+            {preview ? 'ค่าเริ่มต้นที่กลุ่มนี้เห็นก่อนปักหมุดเอง' : `กด ☆ ที่เมนูด้านล่างเพื่อปักหมุดไว้ตรงนี้ (สูงสุด ${MAX_PINS} เมนู)`}
+          </span>
         </div>
         {quick.length > 0 ? (
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          /* 5 เมนูเรียงแถวเดียวพอดี ไม่เหลือใบเดียวตกบรรทัด */
+          <div className={`grid grid-cols-2 gap-3 ${quick.length === 5 ? 'sm:grid-cols-3 xl:grid-cols-5' : 'lg:grid-cols-4'}`}>
             {quick.map(({ item, color }) => {
               const Icon = item.icon;
               return (
@@ -173,7 +181,7 @@ export default function HomeMenu({ groups }: { groups: HomeGroup[] }) {
                   <span className={`${iconBox} w-[38px] h-[38px] rounded-[10px] text-lg`} aria-hidden><Icon /></span>
                   <span className="min-w-0 text-gray-800 text-[14.5px] font-semibold leading-snug group-hover:text-(--brand-text)">{item.label}</span>
                 </Link>
-                <button
+                {!preview && <button
                   type="button"
                   aria-pressed={pinned}
                   aria-label={pinned ? `เลิกปักหมุด ${item.label}` : `ปักหมุด ${item.label} ไว้ที่ทำบ่อย`}
@@ -185,7 +193,7 @@ export default function HomeMenu({ groups }: { groups: HomeGroup[] }) {
                       : 'text-gray-500 border-gray-300 bg-transparent hover:text-[#d97706] hover:border-[#d97706] hover:bg-[#f59e0b24]'}`}
                 >
                   {pinned ? <PiStarFill /> : <PiStarBold />}
-                </button>
+                </button>}
               </div>
             );
           })}

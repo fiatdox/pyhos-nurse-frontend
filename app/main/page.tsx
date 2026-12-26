@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
-import { Skeleton } from 'antd';
-import { PiShieldCheckBold, PiSquaresFourBold, PiUserBold } from 'react-icons/pi';
+import { Alert, Select, Skeleton } from 'antd';
+import { PiEyeBold, PiShieldCheckBold, PiSquaresFourBold, PiUserBold } from 'react-icons/pi';
 import Navbar from '../components/Navbar';
 import { useMenuAccess } from '../lib/useMenuAccess';
 import { MENU_ACCESS_ITEM, RX_RETENTION_ITEM, RX_MISSING_HN_ITEM, RX_OCR_ITEM, RX_FILE_VIEW_ITEM, RX_CHEMO_ITEM, LOGIN_OTP_ITEM, SERVER_MONITOR_ITEM, GROUPS } from '../lib/menu';
 import HomeMenu, { type HomeGroup } from './HomeMenu';
 import { getUserProfile } from '../lib/auth';
+import { setViewAs, viewAsLabel, VIEW_AS_OPTIONS, type ViewAs } from '../lib/viewAs';
 
 /**
  * หน้าหลักหลังเข้าระบบ — ส่วนหัวทักทาย + "ทำบ่อย" (ปักหมุด) + "เมนูทั้งหมด" แยกแท็บตามหมวด (HomeMenu.tsx)
@@ -91,7 +92,7 @@ const Main = () => {
         items,
       })),
     { key: 'base', title: 'ทั่วไป', hint: 'ใช้ได้ทุกคน', icon: PiSquaresFourBold, color: SECTION_COLOR.base, items: access.baseLinks },
-    ...(access.isAdmin
+    ...(access.showAdmin
       ? [{
         key: 'admin', title: 'ผู้ดูแลระบบ', hint: 'เฉพาะแอดมิน', icon: PiShieldCheckBold, color: SECTION_COLOR.admin,
         items: [MENU_ACCESS_ITEM, RX_RETENTION_ITEM, RX_MISSING_HN_ITEM, RX_OCR_ITEM, RX_FILE_VIEW_ITEM, RX_CHEMO_ITEM, LOGIN_OTP_ITEM, SERVER_MONITOR_ITEM],
@@ -130,7 +131,7 @@ const Main = () => {
             </span>
             <div className="min-w-0">
               <div className="text-sm text-white/80">{greeting}</div>
-              <h1 className="m-0 text-xl sm:text-2xl font-bold leading-tight text-white truncate">{name || 'ยินดีต้อนรับ'}</h1>
+              <h1 className="m-0 text-xl sm:text-2xl font-bold leading-normal text-white truncate">{name || 'ยินดีต้อนรับ'}</h1>
               <div className="text-[13px] text-white/80">{meta}</div>
             </div>
             <div className="hidden sm:block ml-auto text-right text-[13px] leading-relaxed text-white/85 whitespace-nowrap">
@@ -145,6 +146,31 @@ const Main = () => {
           </div>
         </section>
 
+        {/* แอดมินเท่านั้น: ดูว่าผู้ใช้แต่ละกลุ่มเห็นเมนูอะไร — เปลี่ยนแค่เมนู ไม่ได้เปลี่ยนสิทธิ์ของบัญชี */}
+        {access.isAdmin && (
+          <section aria-label="ดูเมนูในมุมมองของผู้ใช้" className="flex flex-col gap-2 -mb-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <label htmlFor="view-as" className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-700">
+                <PiEyeBold aria-hidden /> ดูเมนูในมุมมองของ
+              </label>
+              <Select<ViewAs | 'me'>
+                id="view-as" className="w-full sm:w-64"
+                value={access.viewAs ?? 'me'}
+                onChange={v => setViewAs(v === 'me' ? null : v)}
+                options={[{ value: 'me', label: 'ตัวเอง (แอดมิน)' }, ...VIEW_AS_OPTIONS]}
+              />
+              {access.viewAs && (
+                <span className="text-[13px] text-gray-500">
+                  เมนูตามที่กลุ่ม{viewAsLabel(access.viewAs)}เห็น · สิทธิ์ของบัญชีคุณยังเป็นแอดมินเหมือนเดิม
+                </span>
+              )}
+            </div>
+            {access.viewAsFailed && (
+              <Alert type="warning" showIcon title="อ่านตารางสิทธิ์เมนูไม่ได้ จึงยังแสดงเมนูของคุณเอง ลองโหลดหน้าใหม่อีกครั้ง" />
+            )}
+          </section>
+        )}
+
         {/*
           ยังไม่รู้กลุ่มของผู้ใช้ ให้วาดโครงไว้ก่อน ไม่วาดเมนูทุกอันแล้วค่อยซ่อน
           เพราะเมนูที่โผล่มาครึ่งวินาทีก่อนหายไปก็ถูกกดได้ แล้วผู้ใช้จะงงว่ามันหายไปไหน
@@ -152,14 +178,15 @@ const Main = () => {
         {!access.ready ? (
           <Skeleton active paragraph={{ rows: 6 }} />
         ) : (
-          <HomeMenu groups={groups} />
+          /* key: สลับมุมมองแล้วเริ่มที่แท็บแรกของกลุ่มนั้น */
+          <HomeMenu key={access.viewAs ?? 'me'} groups={groups} preview={access.viewAs !== null} />
         )}
 
         {/*
           คนที่ไม่อยู่กลุ่มไหนเลย (แพทย์ การเงิน พัสดุ ฯลฯ) ยังมีหมวดทั่วไปให้ใช้
           จึงบอกไว้ตรงนี้ว่าทำไมเห็นน้อย จะได้รู้ว่าต้องติดต่อใคร ไม่ใช่คิดว่าระบบพัง
         */}
-        {access.ready && access.groupLabels.length === 0 && (
+        {access.ready && (access.viewAs === 'other' || (access.viewAs === null && access.groupLabels.length === 0)) && (
           <p className="text-sm text-gray-500 m-0">
             บัญชีนี้ยังไม่อยู่ในกลุ่มงานที่ระบบรู้จัก จึงเห็นเฉพาะเมนูทั่วไป
             ถ้าต้องใช้เมนูอื่น ติดต่อผู้ดูแลระบบ

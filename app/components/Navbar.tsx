@@ -6,7 +6,7 @@ import { Drawer, Menu, ConfigProvider, Checkbox, Alert, Spin, Typography, Segmen
 import type { IconType } from 'react-icons';
 import {
     PiSparkleBold, PiListChecksBold, PiMoonBold, PiUserCircleBold, PiSignOutBold,
-    PiMoneyWavyBold, PiCalendarXBold, PiBuildingsBold, PiHouseBold, PiSquaresFourBold,
+    PiMoneyWavyBold, PiCalendarXBold, PiBuildingsBold, PiHouseBold, PiSquaresFourBold, PiEyeBold, PiXBold,
 } from 'react-icons/pi';
 import { useThemeMode, type ThemeMode } from '../lib/theme';
 import Link from 'next/link';
@@ -14,6 +14,7 @@ import { MENU, BASE_LINKS, MENU_ACCESS_ITEM, RX_RETENTION_ITEM, RX_MISSING_HN_IT
 import { useMenuAccess } from '../lib/useMenuAccess';
 import { FormSkeleton } from './Skeletons';
 import { getUserProfile } from '../lib/auth';
+import { setViewAs, viewAsLabel } from '../lib/viewAs';
 import { NavbarExtra, useWideNavbar } from './NavbarExtra';
 
 interface AiSetting {
@@ -343,6 +344,18 @@ const NavbarBar = () => {
                     </div>
                     {extra && wide && <div className="ml-4 flex shrink-0 items-center">{extra}</div>}
                     <div className="absolute inset-y-0 right-0 flex items-center pr-2 sm:static sm:inset-auto sm:ml-6 sm:pr-0">
+                        {/* แอดมินกำลังดูมุมมองของกลุ่มอื่น — เห็นทุกหน้าว่าอยู่มุมมองไหน กดเพื่อกลับ (มือถืออยู่ในลิ้นชักซ้าย) */}
+                        {access.viewAs && (
+                            <button
+                                type="button"
+                                onClick={() => setViewAs(null)}
+                                title="กลับไปมุมมองของตัวเอง"
+                                aria-label={`กำลังดูมุมมองของ ${viewAsLabel(access.viewAs)} กดเพื่อกลับไปมุมมองของตัวเอง`}
+                                className="mr-2 hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#fde68a] px-3 py-1.5 text-xs font-semibold text-[#713f12] whitespace-nowrap cursor-pointer border-0 hover:bg-[#fcd34d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                            >
+                                <PiEyeBold aria-hidden /> มุมมอง: {viewAsLabel(access.viewAs)} <PiXBold aria-hidden />
+                            </button>
+                        )}
                         {/*
                           ปุ่มบัญชีผู้ใช้ — เดิมเป็นไอคอนคนเปล่า ๆ ไม่รู้ว่ากดแล้วได้อะไร
                           จอกว้างแสดงชื่อด้วย จะได้เห็นว่าเข้าระบบในชื่อใคร (เครื่องของหอใช้ร่วมกันหลายคน)
@@ -386,6 +399,16 @@ const NavbarBar = () => {
             >
                 <div className="flex flex-col min-h-full p-3 text-white" style={LEFT_PANEL_STYLE}>
                     <div className="flex-1">
+                        {access.viewAs && (
+                            <button
+                                type="button"
+                                onClick={() => setViewAs(null)}
+                                className="mb-3 flex w-full items-center gap-2 rounded-lg bg-[#fde68a] px-3 py-2 text-left text-xs font-semibold text-[#713f12] cursor-pointer border-0"
+                            >
+                                <PiEyeBold className="shrink-0" aria-hidden />
+                                <span className="flex-1">กำลังดูมุมมอง: {viewAsLabel(access.viewAs)} · กดเพื่อกลับเป็นของตัวเอง</span>
+                            </button>
+                        )}
                         {/*
                           หน้าหลักกับลิงก์ทั่วไปอยู่บนแถบบนเฉพาะจอกว้าง บนมือถือไม่มีทางไปอื่นนอกจากลิ้นชักนี้
                           จึงใส่ไว้บนสุดของลิ้นชักด้วย
@@ -546,7 +569,7 @@ const NavbarBar = () => {
                         {/* งานออกแบบเนื้อหาวิชาการ คนละเรื่องกับการดูแลระบบ จึงแยกหมวดกัน
                             สิทธิ์เข้าถึงยังผูกกับ can_manage เหมือนเดิม (ADMIN ใน core_kon)
                             การเปิดให้หัวหน้าพยาบาลเข้าได้ต้องแก้ที่ฝั่งเซิร์ฟเวอร์ ไม่ใช่ที่เมนู */}
-                        {aiSetting?.can_manage && (
+                        {aiSetting?.can_manage && access.viewAs === null && (
                             <>
                                 <DrawerSection label="งานวิชาการการพยาบาล" />
                                 <DrawerLink href="/ipd/care-plan-templates" icon={PiListChecksBold} label="ออกแบบแม่แบบแผนการพยาบาล" onClick={onCloseRight} />
