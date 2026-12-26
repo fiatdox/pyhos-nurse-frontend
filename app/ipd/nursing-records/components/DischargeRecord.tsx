@@ -398,7 +398,7 @@ export default function DischargeRecord({ an }: { an: string }) {
 
               {/* ── ความพร้อม + บันทึก (ติดอยู่ด้านขวาขณะเลื่อน) ── */}
               <Col xs={24} xl={8}>
-                <div className="flex flex-col gap-4 xl:sticky xl:top-20">
+                <div className="flex flex-col gap-4 xl:sticky xl:top-[calc(5rem+var(--nav-extra,0px))]">
                   <Card size="small" className="rounded-xl shadow-sm"
                     title={cardTitle(<PiCheckCircleBold />, 'ความพร้อมก่อนจำหน่าย')}
                     extra={<span className="text-xs font-semibold tabular-nums" style={{ color: doneCount === CHECKLIST.length ? BRAND : undefined }}>{doneCount}/{CHECKLIST.length}</span>}>

@@ -268,7 +268,7 @@ export default function PatientList() {
   const [editDrawer, setEditDrawer] = useState<{ seq: number; patient: PatientRecord; initial: AdmissionValues } | null>(null);
   const [isEditDrawerOpen, setIsEditDrawerOpen] = useState(false);
   /* Workspace แบบประเมิน (แยกจากแรกรับ) — seq เปลี่ยนทุกครั้งที่เปิด เริ่มที่แบบที่เลือกจากเมนู */
-  const [assess, setAssess] = useState<{ seq: number; patient: PatientRecord; key: string } | null>(null);
+  const [assess, setAssess] = useState<{ seq: number; patient: PatientRecord; key: string; wardName?: string } | null>(null);
   const [isAssessOpen, setIsAssessOpen] = useState(false);
   /* แบบบันทึกเปิดในลิ้นชัก (เดิมเปิดแท็บใหม่) */
   const [recordView, setRecordView] = useState<{ seq: number; patient: PatientRecord; key: string } | null>(null);
@@ -933,6 +933,7 @@ export default function PatientList() {
             moduleKey={recordView.key}
             patient={{ an: recordView.patient.an, hn: recordView.patient.hn, name: nameOf(recordView.patient), bed: bedOf(recordView.patient) }}
             onClose={() => setIsRecordOpen(false)}
+            onSwitch={row => setRecordView(v => v && { ...v, patient: row as unknown as PatientRecord })}
           />
         )}
 
@@ -947,10 +948,11 @@ export default function PatientList() {
               hn: assess.patient.hn,
               name: nameOf(assess.patient),
               bed: bedOf(assess.patient),
-              wardName: currentWardName,
+              wardName: assess.wardName || currentWardName,
               admit: admitOf(assess.patient),
             }}
             onClose={() => setIsAssessOpen(false)}
+            onSwitch={(row, wardName) => setAssess(v => v && { ...v, patient: row as unknown as PatientRecord, wardName })}
           />
         )}
 

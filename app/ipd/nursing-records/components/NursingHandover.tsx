@@ -1,17 +1,21 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Alert, App, Card, Form, Input, DatePicker, Button, Row, Col, Tag, Table, Popconfirm, Segmented, Flex, Empty, Tooltip } from 'antd';
+import { Alert, App, Card, Checkbox, Form, Input, DatePicker, Button, Modal, Row, Col, Tag, Table, Popconfirm, Segmented, Flex, Empty, Tooltip } from 'antd';
 import { FormSkeleton } from '@/app/components/Skeletons';
 import type { ColumnsType } from 'antd/es/table';
 import axios from 'axios';
 import dayjs from 'dayjs';
+import dynamic from 'next/dynamic';
 import Navbar from '../../../components/Navbar';
 import Swal from 'sweetalert2';
 import { getUserProfile } from '../../../lib/auth';
 import { SignatureLine, withAmendReason, deleteWithReason, serverMessage, type SignatureMeta } from '../../../lib/recordSign';
 import { VscSave, VscTrash, VscEdit } from 'react-icons/vsc';
-import { PiArrowsLeftRightBold, PiListBulletsBold, PiCardsBold, PiClockCounterClockwiseBold, PiArrowRightBold, PiPlusBold, PiHeartbeatBold, PiCopyBold, PiUserBold } from 'react-icons/pi';
+import { PiArrowsLeftRightBold, PiListBulletsBold, PiCardsBold, PiClockCounterClockwiseBold, PiArrowRightBold, PiPlusBold, PiHeartbeatBold, PiCopyBold, PiUserBold, PiListChecksBold, PiPrinterBold } from 'react-icons/pi';
+const HandoverPrintModal = dynamic(() => import('./HandoverPrintModal'), { ssr: false });
+import type { PatientRow } from '@/app/lib/pdfFormHeader';
+import { buildHandoverDraft, type ChartSection, type DraftField, type HandoverDraft } from './handoverDraft';
 
 const { TextArea } = Input;
 
@@ -138,6 +142,15 @@ interface HandoverRecord extends SignatureMeta {
 }
 
 
+/** ลำดับกลุ่มในหน้าต่างสรุป — ช่องปลายทางเดียวกับฟอร์ม */
+const DRAFT_GROUPS: { field: DraftField; title: string; letter?: string; tag?: string }[] = [
+  { field: 'situation', title: 'Situation', letter: 'S', tag: 'red' },
+  { field: 'assessment', title: 'Assessment', letter: 'A', tag: 'blue' },
+  { field: 'recommendation', title: 'Recommendation', letter: 'R', tag: 'green' },
+  { field: 'safety_concerns', title: 'ความปลอดภัย' },
+  { field: 'pending_orders', title: 'คำสั่งที่ค้างอยู่' },
+];
+
 const shiftColor: Record<string, string> = { 'ดึก': 'purple', 'เช้า': 'blue', 'บ่าย': 'orange' };
 
 export default function NursingHandover({ an }: { an: string }) {
@@ -149,6 +162,12 @@ export default function NursingHandover({ an }: { an: string }) {
   const [editingRecord, setEditingRecord] = useState<HandoverRecord | null>(null);
   const [rightTab, setRightTab] = useState('cards');
   const [latestVital, setLatestVital] = useState<LatestVital | null>(null);
+  /** ร่างสรุปจากบันทึกในเวร — เปิดเป็นหน้าต่างให้ติ๊กเลือกก่อนเติม */
+  const [draft, setDraft] = useState<HandoverDraft | null>(null);
+  const [draftPick, setDraftPick] = useState<Set<number>>(new Set());
+  const [draftLoading, setDraftLoading] = useState(false);
+  /** ใบที่กำลังพิมพ์ — ใบเดียวหรือทุกใบ */
+  const [printing, setPrinting] = useState<HandoverRecord[] | null>(null);
   const { message } = App.useApp();
 
   const getHeaders = useCallback(() => {
@@ -298,6 +317,41 @@ export default function NursingHandover({ an }: { an: string }) {
     form.setFieldValue(field, cur ? `${cur}, ${text}` : text);
   };
   const lastRecord = sortedRecords.find(r => r.id !== editingRecord?.id) ?? null;
+
+  /** ดึงทุกแบบบันทึกของ AN แล้วสรุปเฉพาะเวรที่ส่ง (ตามเวรและเวลาที่เลือกในฟอร์ม) */
+  const openDraft = async () => {
+    const shift = String(form.getFieldValue('shift_from') ?? '');
+    const at = form.getFieldValue('handover_datetime') ? dayjs(form.getFieldValue('handover_datetime')) : dayjs();
+    setDraftLoading(true);
+    try {
+      const res = await axios.get(`/api/v1/nursing-records/chart/${an}`, { headers: getHeaders() });
+      const sections: ChartSection[] = res.data?.success ? (res.data.data?.sections ?? []) : [];
+      const d = buildHandoverDraft(sections, { shift, at });
+      if (d.lines.length === 0) {
+        message.info(`ไม่พบบันทึกในเวร${shift} (${d.start.format('DD/MM HH:mm')}–${d.end.format('HH:mm')} น.)`);
+        return;
+      }
+      setDraft(d);
+      setDraftPick(new Set(d.lines.map((_, i) => i)));
+    } catch (error) {
+      message.error(serverMessage(error, 'ดึงบันทึกในเวรไม่สำเร็จ'));
+    } finally {
+      setDraftLoading(false);
+    }
+  };
+  const applyDraft = () => {
+    if (!draft) return;
+    draft.lines.forEach((l, i) => {
+      if (!draftPick.has(i)) return;
+      if (l.field === 'safety_concerns' || l.field === 'pending_orders') {
+        /* ข้อความสรุปมีจุลภาคในตัวได้ appendInline เทียบทีละท่อนจึงจับซ้ำไม่ได้ */
+        if (!String(form.getFieldValue(l.field) ?? '').includes(l.text)) appendInline(l.field, l.text);
+      }
+      else appendLine(l.field, l.text);
+    });
+    message.success(`เติม ${draftPick.size} บรรทัดแล้ว — ตรวจทานก่อนบันทึก`);
+    setDraft(null);
+  };
   const copyFromLast = () => {
     if (!lastRecord) return;
     const vals: Record<string, string> = {};
@@ -426,7 +480,14 @@ export default function NursingHandover({ an }: { an: string }) {
                   </Card>
 
                   {/* SBAR — 2×2 เมื่อจอกว้างพอ */}
-                  <Card size="small" title="SBAR">
+                  <Card size="small" title="SBAR"
+                    extra={
+                      <Tooltip title="ดึงสัญญาณชีพ ความปวด แบบประเมิน I/O ยา Focus และบันทึกทางการพยาบาลที่บันทึกในเวรที่ส่ง มาให้เลือกเติมลงช่อง">
+                        <Button size="small" type="primary" ghost data-view-only icon={<PiListChecksBold />} loading={draftLoading} onClick={openDraft}>
+                          สรุปจากบันทึกเวรนี้
+                        </Button>
+                      </Tooltip>
+                    }>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '4px 16px' }}>
                       {SBAR.map(f => (
                         <Form.Item key={f.key} name={f.key}
@@ -476,15 +537,22 @@ export default function NursingHandover({ an }: { an: string }) {
 
             {/* ── ประวัติ — ค้างอยู่ในจอขณะเลื่อนฟอร์ม ── */}
             <Col xs={24} xl={10}>
-              <div className="xl:sticky xl:top-20">
+              <div className="xl:sticky xl:top-[calc(5rem+var(--nav-extra,0px))]">
                 <Card size="small"
                   title={<Flex align="center" gap={6}><PiClockCounterClockwiseBold style={{ color: '#6366f1' }} />ประวัติการส่งเวร ({sortedRecords.length})</Flex>}
                   extra={
-                    <Segmented size="small" value={rightTab} onChange={v => setRightTab(String(v))}
+                    <Flex gap={6} align="center">
+                    {sortedRecords.length > 0 && (
+                      <Tooltip title="พิมพ์ทุกใบของผู้ป่วยรายนี้ (แบบฟอร์มเดียวกับสรุปเวชระเบียน)">
+                        <Button size="small" icon={<PiPrinterBold />} onClick={() => setPrinting(sortedRecords)}>พิมพ์ทั้งหมด</Button>
+                      </Tooltip>
+                    )}
+                    <Segmented data-view-only size="small" value={rightTab} onChange={v => setRightTab(String(v))}
                       options={[
                         { value: 'cards', label: <Flex align="center" gap={4}><PiCardsBold />การ์ด</Flex> },
                         { value: 'table', label: <Flex align="center" gap={4}><PiListBulletsBold />ตาราง</Flex> },
                       ]} />
+                    </Flex>
                   }
                   styles={{ body: { padding: 12, maxHeight: 'calc(100vh - 170px)', overflowY: 'auto' } }}>
                   {sortedRecords.length === 0 ? (
@@ -509,6 +577,7 @@ export default function NursingHandover({ an }: { an: string }) {
                               {(rec.ward_name || rec.ward_code) && <Tag style={{ margin: 0 }}>{rec.ward_name || `หอ ${rec.ward_code}`}</Tag>}
                               <span style={{ fontSize: 12, opacity: 0.7 }}>{rec.nurse_from} → {rec.nurse_to || '…'}</span>
                               <Flex gap={0} style={{ marginLeft: 'auto' }}>
+                                <Tooltip title="พิมพ์ใบนี้"><Button type="text" size="small" icon={<PiPrinterBold />} aria-label="พิมพ์ใบนี้" onClick={() => setPrinting([rec])} /></Tooltip>
                                 <Tooltip title="แก้ไข"><Button type="text" size="small" icon={<VscEdit />} onClick={() => handleEdit(rec)} /></Tooltip>
                                 <Popconfirm title="ยืนยันลบ?" onConfirm={() => handleDelete(rec.id)} okText="ลบ" cancelText="ยกเลิก" okButtonProps={{ danger: true }}>
                                   <Tooltip title="ลบ"><Button type="text" danger size="small" icon={<VscTrash />} /></Tooltip>
@@ -550,6 +619,44 @@ export default function NursingHandover({ an }: { an: string }) {
           </Row>
         )}
       </div>
+      {printing && (
+        <HandoverPrintModal open onClose={() => setPrinting(null)} records={printing} an={an}
+          patient={patient as unknown as PatientRow | null} printedBy={me || '-'} />
+      )}
+      <Modal open={!!draft} onCancel={() => setDraft(null)} onOk={applyDraft} width={720}
+        okText={`เติมลงช่อง (${draftPick.size})`} cancelText="ยกเลิก" okButtonProps={{ disabled: draftPick.size === 0 }}
+        title={draft && <Flex align="center" gap={8}><PiListChecksBold style={{ color: BRAND }} />สรุปจากบันทึกเวร{form.getFieldValue('shift_from')} {draft.start.format('DD/MM HH:mm')}–{draft.end.format('HH:mm')} น.</Flex>}>
+        {draft && (
+          <Flex vertical gap={12}>
+            <div style={{ fontSize: 12, opacity: 0.75 }}>
+              สรุปจาก {draft.counts.map(c => `${c.title} ${c.n}`).join(' · ')} · ติ๊กออกบรรทัดที่ไม่ต้องการ ระบบเติมต่อท้ายข้อความเดิม ไม่ลบของที่พิมพ์ไว้ และยังไม่บันทึกจนกว่าจะกดบันทึกการส่งเวร
+            </div>
+            {DRAFT_GROUPS.map(g => {
+              const items = draft.lines.map((l, i) => ({ l, i })).filter(x => x.l.field === g.field);
+              if (items.length === 0) return null;
+              const all = items.every(x => draftPick.has(x.i));
+              return (
+                <div key={g.field}>
+                  <Flex align="center" gap={6} style={{ marginBottom: 4 }}>
+                    <Checkbox checked={all} indeterminate={!all && items.some(x => draftPick.has(x.i))}
+                      onChange={e => setDraftPick(prev => { const n = new Set(prev); items.forEach(x => (e.target.checked ? n.add(x.i) : n.delete(x.i))); return n; })} />
+                    {g.letter && <Tag color={g.tag} style={{ margin: 0, fontWeight: 700 }}>{g.letter}</Tag>}
+                    <b style={{ fontSize: 13 }}>{g.title}</b>
+                  </Flex>
+                  <Flex vertical gap={2} style={{ paddingLeft: 22 }}>
+                    {items.map(({ l, i }) => (
+                      <Checkbox key={i} checked={draftPick.has(i)}
+                        onChange={e => setDraftPick(prev => { const n = new Set(prev); if (e.target.checked) n.add(i); else n.delete(i); return n; })}>
+                        <span style={{ fontSize: 13 }}>{l.text}</span> <span style={{ fontSize: 11, opacity: 0.5 }}>· {l.source}</span>
+                      </Checkbox>
+                    ))}
+                  </Flex>
+                </div>
+              );
+            })}
+          </Flex>
+        )}
+      </Modal>
     </div>
   );
 }

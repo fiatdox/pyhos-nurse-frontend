@@ -15,6 +15,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Drawer, Skeleton, Tag } from 'antd';
 import axios from 'axios';
+import PatientNav, { useUnsavedWatch } from '../nursing-records/components/PatientNav';
 import dayjs from 'dayjs';
 import {
   PiBrainBold, PiLinkBold, PiPersonSimpleBold, PiScissorsBold, PiShieldWarningBold, PiSmileyNervousBold, PiThermometerBold,
@@ -152,16 +153,25 @@ export interface AssessmentPatient {
   admit?: dayjs.Dayjs | null;
 }
 
-export default function AssessmentWorkspace({ open, patient, initialKey, onClose }: {
+export default function AssessmentWorkspace({ open, patient, initialKey, onClose, onSwitch }: {
   open: boolean;
   patient: AssessmentPatient;
   /** แบบประเมินที่เปิดก่อน (จากเมนูในแถว) */
   initialKey?: string;
   onClose: () => void;
+  /** กด ◀ ▶ หรือเลือกจากรายชื่อเตียง — เปลี่ยนผู้ป่วยในลิ้นชักเดิม ค้างที่แบบประเมินเดิม */
+  onSwitch?: (row: Record<string, unknown>, wardName: string) => void;
 }) {
+  useUnsavedWatch(patient.an, open);
   const [active, setActive] = useState(ASSESSMENT_MODULES.some(m => m.key === initialKey) ? initialKey! : ASSESSMENT_MODULES[0].key);
   const [states, setStates] = useState<Record<string, ModuleState>>({});
   const chipsRef = useRef<HTMLDivElement>(null);
+  /* เปลี่ยนผู้ป่วย — ล้างผลล่าสุดของคนก่อนทันที ไม่ให้ค้างอยู่ใต้ชื่อคนใหม่ระหว่างโหลด */
+  const [statesAn, setStatesAn] = useState(patient.an);
+  if (statesAn !== patient.an) {
+    setStatesAn(patient.an);
+    setStates({});
+  }
 
   /* มือถือ: เลื่อนแถบชิปให้เห็นแบบที่เลือก (เปิดจากเมนูแบบท้าย ๆ จะไม่ตกขอบ) */
   useEffect(() => {
@@ -209,6 +219,7 @@ export default function AssessmentWorkspace({ open, patient, initialKey, onClose
   };
 
   const title = (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
     <div className="flex min-w-0 items-center gap-3">
       <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-white/15 leading-none text-white">
         <span className="text-[10px] opacity-80">เตียง</span>
@@ -224,6 +235,9 @@ export default function AssessmentWorkspace({ open, patient, initialKey, onClose
           {patient.admit && <span>Admit {beShort(patient.admit)}</span>}
         </div>
       </div>
+    </div>
+      {/* เฉพาะตอนเปิด: ลิ้นชักนี้ไม่ถูกถอดเมื่อปิด ไม่งั้นลูกศรบนแป้นยังเปลี่ยนผู้ป่วยอยู่เบื้องหลัง */}
+      {open && onSwitch && <div className="ml-auto font-normal"><PatientNav an={patient.an} onSelect={onSwitch} /></div>}
     </div>
   );
 
@@ -268,7 +282,7 @@ export default function AssessmentWorkspace({ open, patient, initialKey, onClose
 
       <div className="min-w-0 flex-1 overflow-y-auto">
         {/* มือถือ/แท็บเล็ต: แถบชิปเลื่อนแนวนอน */}
-        <div ref={chipsRef} className="sticky top-0 z-20 flex gap-1.5 overflow-x-auto border-b border-gray-200 bg-white px-3 py-2 lg:hidden" aria-label="แบบประเมิน">
+        <div ref={chipsRef} data-view-only className="sticky top-0 z-20 flex gap-1.5 overflow-x-auto border-b border-gray-200 bg-white px-3 py-2 lg:hidden" aria-label="แบบประเมิน">
           {ASSESSMENT_MODULES.map(m => (
             <button key={m.key} type="button" data-chip={m.key} onClick={() => setActive(m.key)}
               className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${m.key === active ? 'border-teal-600 bg-teal-50 font-semibold text-teal-800' : 'border-gray-200 text-gray-600'}`}>

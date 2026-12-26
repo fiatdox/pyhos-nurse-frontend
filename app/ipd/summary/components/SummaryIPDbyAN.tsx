@@ -28,6 +28,7 @@ import { GCSPage, type GCSPrintRecord } from '../../nursing-records/components/G
 import { RestraintPage, type RestraintPrintRecord } from '../../nursing-records/components/RestraintPDF';
 import { WoundCarePage, woundOverview, type WoundPrintRecord } from '../../nursing-records/components/WoundCarePDF';
 import { EducationPage as EducationPDFPage, type EducationPrintRecord } from '../../nursing-records/components/EducationPDF';
+import { HandoverPage as HandoverPDFPage, type HandoverPrintRecord } from '../../nursing-records/components/HandoverPDF';
 import { renderWoundMapPngs, type WoundMapPng } from '../../nursing-records/components/woundMapImage';
 import SummaryLoading from './SummaryLoading';
 import buddhistEra from 'dayjs/plugin/buddhistEra';
@@ -1165,119 +1166,8 @@ const SpecialCarePage = ({ patientData }: { patientData: PatientData }) => (
 /* บันทึกการให้ความรู้: EducationPage ใน nursing-records/components/EducationPDF (ข้อมูลจริงจาก /education/:an) */
 
 // ===================== Page 9 =====================
-/** บันทึกส่งเวรจาก /api/v1/nursing-records/handover/:an */
-interface HandoverRow {
-  id: number;
-  handover_datetime: string;
-  shift_from: string;
-  shift_to: string;
-  nurse_from?: string | null;
-  nurse_to?: string | null;
-  situation?: string | null;
-  background?: string | null;
-  assessment?: string | null;
-  recommendation?: string | null;
-  iv_fluid_status?: string | null;
-  diet?: string | null;
-  activity?: string | null;
-  safety_concerns?: string | null;
-  pending_orders?: string | null;
-  family_issues?: string | null;
-  ward_code?: string | null;
-  ward_name?: string | null;
-}
-
-/* สีตัวอักษร SBAR ชุดเดียวกับหน้าจอส่งเวร */
-const HO_SBAR = [
-  { key: 'situation', letter: 'S', label: 'Situation', color: '#dc2626' },
-  { key: 'background', letter: 'B', label: 'Background', color: '#ea580c' },
-  { key: 'assessment', letter: 'A', label: 'Assessment', color: '#2563eb' },
-  { key: 'recommendation', letter: 'R', label: 'Recommendation', color: '#16a34a' },
-] as const;
-const HO_EXTRA = [
-  { key: 'iv_fluid_status', label: 'IV' },
-  { key: 'diet', label: 'อาหาร' },
-  { key: 'activity', label: 'กิจกรรม' },
-  { key: 'safety_concerns', label: 'ความปลอดภัย' },
-  { key: 'pending_orders', label: 'คำสั่งค้าง' },
-  { key: 'family_issues', label: 'ญาติ' },
-] as const;
-
-/**
- * บันทึกการส่งเวร — ใบละหนึ่งบล็อก เรียงเก่าไปใหม่เหมือนหน้าอื่น
- * แถบหัวแบบเดียวกับแผนการพยาบาล: เวลา·เวรส่ง→เวรรับ ซ้าย, พว.ผู้ส่ง → พว.ผู้รับ ขวา
- */
-/* แถวตารางส่งเวรชิดกว่าตารางทั่วไป — ข้อความสั้นบรรทัดเดียวเป็นส่วนใหญ่ */
-const HO_CELL = { paddingVertical: 2, paddingHorizontal: 4 };
-
-const HandoverPage = ({ patientData, handovers }: { patientData: PatientData; handovers: HandoverRow[] }) => {
-  const rows = [...handovers].sort(
-    (a, b) => dayjs(a.handover_datetime).unix() - dayjs(b.handover_datetime).unix()
-  );
-  return (
-    <Page size="A4" style={styles.page} wrap>
-      <FormHeader patient={patientData} title="9. บันทึกการส่งเวร (Nursing Handover / SBAR)" />
-      <FormFooter />
-
-      {rows.length === 0 ? (
-        <Text style={{ marginTop: 12, color: '#8a8a8a' }}>ยังไม่มีบันทึกการส่งเวรของ AN นี้</Text>
-      ) : rows.map((r, idx) => {
-        /* ค่าที่เป็นแค่ "-" ไม่มีข้อมูล ไม่ต้องพิมพ์ */
-        const extras = HO_EXTRA.filter(f => !['', '-'].includes(String(r[f.key] ?? '').trim()));
-        const sbar = HO_SBAR.filter(f => String(r[f.key] ?? '').trim());
-        return (
-          /* ใบส่งเวรสั้น — ทั้งใบขึ้นหน้าใหม่ด้วยกัน ไม่ให้หัวค้างท้ายหน้า */
-          <View key={r.id} wrap={false}>
-            {/* ไม่เว้นช่วงระหว่างใบ — แถบหัวใบถัดไปต่อจากตารางใบก่อนทันที · ใบแรกห่างจากชื่อฟอร์มเพียงช่องของหัวกระดาษ */}
-            <View style={[styles.subHeader, { flexDirection: 'row', alignItems: 'center', marginTop: 0, marginBottom: 2 }]}>
-              <Text style={{ flexGrow: 1, flexShrink: 1 }}>
-                {idx + 1}. {dayjs(r.handover_datetime).format('D MMM BBBB HH:mm น.')} · เวร{r.shift_from} → เวร{r.shift_to}
-                {r.ward_name || r.ward_code ? ` · ${r.ward_name || `หอ ${r.ward_code}`}` : ''}
-              </Text>
-              <Text style={{ fontSize: 8.5, marginLeft: 8 }}>
-                {nurseSign(r.nurse_from)} → {r.nurse_to ? nurseSign(r.nurse_to) : BLANK}
-              </Text>
-            </View>
-            <View style={[styles.table, { marginBottom: 0 }]}>
-              {sbar.length === 0 ? (
-                <View style={styles.tableRow}>
-                  <View style={[styles.tableCol, HO_CELL, styles.flex1]}><Text style={{ color: '#8a8a8a' }}>{BLANK}</Text></View>
-                </View>
-              ) : sbar.map(f => (
-                <View key={f.key} style={styles.tableRow}>
-                  <View style={[styles.tableCol, HO_CELL, { width: 90, backgroundColor: '#f8faf9' }]}>
-                    <Text style={[styles.bold, { color: f.color }]}>{f.letter}<Text style={{ color: '#475467', fontWeight: 'normal' }}> : {f.label}</Text></Text>
-                  </View>
-                  <View style={[styles.tableCol, HO_CELL, styles.flex1]}>
-                    <Text>{String(r[f.key])}</Text>
-                  </View>
-                </View>
-              ))}
-              {extras.length > 0 && (
-                <View style={styles.tableRow}>
-                  <View style={[styles.tableCol, HO_CELL, { width: 90, backgroundColor: '#f8faf9' }]}>
-                    <Text style={{ color: '#475467' }}>ข้อมูลเพิ่มเติม</Text>
-                  </View>
-                  <View style={[styles.tableCol, HO_CELL, styles.flex1]}>
-                    <Text>
-                      {extras.map((f, i) => (
-                        <Text key={f.key}>
-                          <Text style={{ color: f.key === 'safety_concerns' ? '#b42318' : '#475467' }}>{f.label}: </Text>
-                          <Text style={styles.bold}>{String(r[f.key])}</Text>
-                          {i < extras.length - 1 ? '    ' : ''}
-                        </Text>
-                      ))}
-                    </Text>
-                  </View>
-                </View>
-              )}
-            </View>
-          </View>
-        );
-      })}
-    </Page>
-  );
-};
+/* บันทึกการส่งเวร: HandoverPage ใน nursing-records/components/HandoverPDF (ข้อมูลจาก /handover/:an) */
+type HandoverRow = HandoverPrintRecord;
 
 // ===================== Page 10 =====================
 /** บันทึกการจำหน่ายของพยาบาล (ใบเดียวต่อ AN) — ค่ารหัสตรงกับ DischargeRecord / recordFormsController */
@@ -1477,7 +1367,7 @@ const FullMedicalReport = ({ patientData, admit, vitals, vitalMeta, plans, sheet
     <MARPage patientData={patientData} />
     <SpecialCarePage patientData={patientData} />
     <EducationPDFPage section="8" records={assessments.education} patient={patientData} />
-    <HandoverPage patientData={patientData} handovers={handovers} />
+    <HandoverPDFPage section="9" records={handovers} patient={patientData} />
     <DischargePage patientData={patientData} discharge={discharge} />
     <AssessmentPages patientData={patientData} assessments={assessments} />
   </Document>

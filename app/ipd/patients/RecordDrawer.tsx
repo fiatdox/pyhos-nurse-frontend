@@ -11,19 +11,24 @@ import { Button, Drawer, Tooltip } from 'antd';
 import { PiArrowSquareOutBold } from 'react-icons/pi';
 import { NavbarHiddenContext } from '../../components/Navbar';
 import { moduleComponents, moduleNames } from '../nursing-records/recordModules';
+import PatientNav, { useUnsavedWatch } from '../nursing-records/components/PatientNav';
 
 export interface RecordPatient { an: string; hn: string; name: string; bed?: string }
 
-export default function RecordDrawer({ open, moduleKey, patient, onClose }: {
+export default function RecordDrawer({ open, moduleKey, patient, onClose, onSwitch }: {
   open: boolean;
   moduleKey: string;
   patient: RecordPatient;
   onClose: () => void;
+  /** กด ◀ ▶ หรือเลือกจากรายชื่อเตียง — หน้าทะเบียนเปลี่ยนผู้ป่วยในลิ้นชักเดิม */
+  onSwitch?: (row: Record<string, unknown>, wardName: string) => void;
 }) {
+  useUnsavedWatch(patient.an, open && moduleKey !== 'chart');
   const Comp = moduleComponents[moduleKey];
   const href = `/ipd/nursing-records/${moduleKey}/${encodeURIComponent(patient.an)}`;
 
   const title = (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
     <div className="flex min-w-0 items-center gap-3">
       <div className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-white/15 leading-none text-white">
         <span className="text-[10px] opacity-80">เตียง</span>
@@ -37,6 +42,9 @@ export default function RecordDrawer({ open, moduleKey, patient, onClose }: {
           <span>AN {patient.an}</span>
         </div>
       </div>
+    </div>
+      {/* อยู่ในหัวลิ้นชัก ไม่ลอยทับแบบบันทึก · จอแคบตัดลงบรรทัดใหม่ */}
+      {open && onSwitch && <div className="ml-auto font-normal"><PatientNav an={patient.an} onSelect={onSwitch} /></div>}
     </div>
   );
 

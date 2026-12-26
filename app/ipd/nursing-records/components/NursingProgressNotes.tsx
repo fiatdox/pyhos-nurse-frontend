@@ -1062,7 +1062,7 @@ function ProgressNotesInner({ an }: { an: string }) {
 
           {/* ── ไทม์ไลน์ ── */}
           <Col xs={24} xl={10}>
-            <div className="xl:sticky xl:top-20">
+            <div className="xl:sticky xl:top-[calc(5rem+var(--nav-extra,0px))]">
             <SectionCard
               icon={<PiClockCounterClockwiseBold />}
               title={`ประวัติการบันทึก (${notes.length})`}

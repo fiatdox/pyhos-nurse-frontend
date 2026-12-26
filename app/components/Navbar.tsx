@@ -14,6 +14,7 @@ import { MENU, BASE_LINKS, MENU_ACCESS_ITEM, RX_RETENTION_ITEM, RX_MISSING_HN_IT
 import { useMenuAccess } from '../lib/useMenuAccess';
 import { FormSkeleton } from './Skeletons';
 import { getUserProfile } from '../lib/auth';
+import { NavbarExtra, useWideNavbar } from './NavbarExtra';
 
 interface AiSetting {
     enabled: boolean;
@@ -211,6 +212,16 @@ const NavbarBar = () => {
         router.push("/");
     };
 
+    const extra = useContext(NavbarExtra);
+    const wide = useWideNavbar();
+    const secondRow = !!extra && !wide;
+    /* แถวที่สองทำให้หัวสูงขึ้น — แผงที่ตรึง (sticky) ในหน้าใช้ค่านี้เลื่อนลงตาม จะได้ไม่มุดใต้หัว */
+    useEffect(() => {
+        if (!secondRow) return;
+        document.documentElement.style.setProperty('--nav-extra', '48px');
+        return () => { document.documentElement.style.removeProperty('--nav-extra'); };
+    }, [secondRow]);
+
     return (
         <nav className="bg-[#006b5f] shadow-lg sticky top-0 z-50">
             <div className="max-w-full mx-auto px-2 sm:px-6 lg:px-8">
@@ -245,19 +256,16 @@ const NavbarBar = () => {
 
                         <div className="shrink-0 flex items-center">
 
-                            <span className="ml-2 text-xl font-bold text-white" title="SAPA⁷ — System for Admission, Progress & Assessment (ระบบสารสนเทศทางการพยาบาล)">PYHOS x SAPA⁷</span>
+                            {/* ชื่อระบบ = ทางกลับหน้าหลัก */}
+                            <Link href="/main" aria-label="หน้าหลัก" aria-current={pathname === '/main' ? 'page' : undefined}
+                                title="หน้าหลัก · SAPA⁷ — System for Admission, Progress & Assessment (ระบบสารสนเทศทางการพยาบาล)"
+                                className="ml-2 rounded-md px-1 py-1 text-xl font-bold text-white! transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white">
+                                PYHOS x SAPA⁷
+                            </Link>
 
                         </div>
                         <div className="hidden sm:block sm:ml-6">
                             <div className="flex space-x-4">
-                                <Link
-                                    href="/main"
-                                    aria-current={pathname === '/main' ? 'page' : undefined}
-                                    className={topLinkClass(pathname === '/main')}
-                                >
-                                    หน้าหลัก
-                                </Link>
-
                                 {/* เมนูย่อยแบบเดิม เปลี่ยนแค่รายการข้างในให้เป็นหน้าที่มีจริง */}
                                 <div className="group">
                                     {/* อยู่หน้าใดหน้าหนึ่งในเมนูย่อย = ไฮไลต์ "ระบบงาน" ให้รู้ว่าอยู่ในหมวดนี้ */}
@@ -333,6 +341,7 @@ const NavbarBar = () => {
                             </div>
                         </div>
                     </div>
+                    {extra && wide && <div className="ml-4 flex shrink-0 items-center">{extra}</div>}
                     <div className="absolute inset-y-0 right-0 flex items-center pr-2 sm:static sm:inset-auto sm:ml-6 sm:pr-0">
                         {/*
                           ปุ่มบัญชีผู้ใช้ — เดิมเป็นไอคอนคนเปล่า ๆ ไม่รู้ว่ากดแล้วได้อะไร
@@ -353,6 +362,7 @@ const NavbarBar = () => {
                         </button>
                     </div>
                 </div>
+                {secondRow && <div className="flex h-12 items-center justify-center border-t border-white/15">{extra}</div>}
             </div>
 
             {/* Left Drawer (Menu) */}

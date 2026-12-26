@@ -649,7 +649,7 @@ export default function BradenScale({ an, embedded = false, onSaved, initialAt }
             </Card>
 
             {/* ขวา: แนวโน้ม (กราฟเส้นคะแนนรวม + กราฟรายข้อ) และประวัติ (ตาราง แก้/ลบ/ดูลงนาม) */}
-            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 self-start ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2 lg:sticky lg:top-20'}`}
+            <Card size="small" className={`shadow-sm rounded-xl border border-gray-100 self-start ${embedded ? '@3xl:col-span-2' : 'lg:col-span-2 lg:sticky lg:top-[calc(5rem+var(--nav-extra,0px))]'}`}
               title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiChartLineUpBold aria-hidden /> แนวโน้ม Braden Scale <span className="font-normal text-gray-500">({records.length} ครั้ง)</span></span>}>
               <ScoreTrendCharts points={trendPoints} zones={BRADEN_ZONES} min={MIN_SCORE} max={MAX_SCORE} totalTitle="คะแนนรวม" note="คะแนนต่ำ = เสี่ยงสูง"
                 items={BRADEN_KEYS.map(k => ({ key: k, label: bradenItems[k].short, min: 1, max: bradenItems[k].options.length }))}

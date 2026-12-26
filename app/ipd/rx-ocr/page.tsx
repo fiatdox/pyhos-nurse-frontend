@@ -18,10 +18,12 @@ const { Text, Title } = Typography;
  * เซิร์ฟเวอร์ตรวจสิทธิ์แอดมินเอง หน้านี้ซ่อนปุ่มให้แค่ความสะดวก
  */
 
-type Engine = 'tesseract' | 'paddle';
+type Engine = 'tesseract' | 'paddle' | 'paddle_small' | 'paddle_medium';
 
 interface OcrSetting {
     engine: Engine;
+    /** ตัวไหนพร้อมใช้บนเซิร์ฟเวอร์ (มีไฟล์โมเดลครบ) — เซิร์ฟเวอร์รุ่นเก่าไม่ส่งมา */
+    available?: Partial<Record<Engine, { ok: boolean; reason?: string }>>;
     updated_at: string | null;
     updated_by: string | null;
     can_manage: boolean;
@@ -44,6 +46,24 @@ const ENGINES: { value: Engine; title: string; detail: string[] }[] = [
             'อ่านข้อความทั้งภาพก่อน แล้วค่อยคัดเฉพาะเลข · ภาพทดสอบได้เลขปนน้อยกว่า Tesseract (ยังไม่ได้วัดกับใบจริง)',
             'ครั้งแรกหลังเปิดเซิร์ฟเวอร์ใช้เวลาโหลดราว 1 วินาที ครั้งต่อไปเร็ว',
             'ถ้าใช้ไม่ได้ระบบจะถอยไปใช้ Tesseract เองในคำขอเดียวกัน พยาบาลไม่ต้องทำอะไร',
+        ],
+    },
+    {
+        value: 'paddle_small',
+        title: 'PaddleOCR (PP-OCRv6 small + หมุนภาพ)',
+        detail: [
+            'โมเดลใหญ่กว่า tiny (≈ 31 MB) อ่านเลขตัวเล็กหรือภาพไม่คมได้แม่นกว่า',
+            'ถ้าอ่านทั้งหน้าแล้วไม่เจอเลขที่เป็นรูป HN จะลองหมุนภาพ 180° / 90° / 270° ให้เอง (ใบที่สแกนกลับหัวหรือแนวนอน)',
+            'ช้ากว่า tiny เล็กน้อย ใบที่ต้องหมุนจะช้าขึ้นอีก · ใช้ไม่ได้จะถอยไปใช้ Tesseract เอง',
+        ],
+    },
+    {
+        value: 'paddle_medium',
+        title: 'PaddleOCR (PP-OCRv6 medium + หมุนภาพ)',
+        detail: [
+            'โมเดลใหญ่สุด (≈ 139 MB) แม่นกว่า small · หมุนภาพให้เองเหมือน small',
+            'ช้ากว่า small ราว 3 เท่า (ภาพทดสอบ ≈ 8 วินาทีต่อหน้า ใบที่ต้องหมุน ≈ 20 วินาที) และอ่านทีละใบ ช่วงที่ส่งพร้อมกันหลายหอจะรอคิวนาน',
+            'ไฟล์โมเดลไม่มากับ git ต้องดาวน์โหลดลงเซิร์ฟเวอร์ก่อนจึงเลือกได้ (INSTALL.md) · ใช้ไม่ได้จะถอยไปใช้ Tesseract เอง',
         ],
     },
 ];
@@ -130,22 +150,31 @@ export default function RxOcrPage() {
                 <Card size="small" title="เลือกเครื่องมือ OCR">
                     <Radio.Group value={draft} onChange={e => setDraft(e.target.value)} className="w-full">
                         <div className="flex flex-col gap-3">
-                            {ENGINES.map(e => (
-                                <label
-                                    key={e.value}
-                                    className={`rounded border p-3 cursor-pointer transition-colors ${draft === e.value
-                                        ? 'border-emerald-500 bg-emerald-50 dark:bg-[#162312]'
-                                        : 'border-gray-200 dark:border-gray-700'}`}
-                                >
-                                    <Radio value={e.value} id={`ocr-${e.value}`}>
-                                        <span className="font-semibold">{e.title}</span>
-                                        {setting.engine === e.value && <Tag className="m-0! ml-2!">ใช้อยู่</Tag>}
-                                    </Radio>
-                                    <ul className="m-0 mt-1 pl-10 text-xs text-gray-500 list-disc">
-                                        {e.detail.map(d => <li key={d}>{d}</li>)}
-                                    </ul>
-                                </label>
-                            ))}
+                            {ENGINES.map(e => {
+                                /* ตัวที่ยังไม่พร้อม (ไม่มีไฟล์โมเดล) เลือกไม่ได้ ยกเว้นตัวที่ใช้อยู่ */
+                                const avail = setting.available?.[e.value];
+                                const off = avail?.ok === false && setting.engine !== e.value;
+                                return (
+                                    <label
+                                        key={e.value}
+                                        className={`rounded border p-3 transition-colors ${off ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'} ${draft === e.value
+                                            ? 'border-emerald-500 bg-emerald-50 dark:bg-[#162312]'
+                                            : 'border-gray-200 dark:border-gray-700'}`}
+                                    >
+                                        <Radio value={e.value} id={`ocr-${e.value}`} disabled={off}>
+                                            <span className="font-semibold">{e.title}</span>
+                                            {setting.engine === e.value && <Tag className="m-0! ml-2!">ใช้อยู่</Tag>}
+                                            {avail?.ok === false && <Tag color="orange" className="m-0! ml-2!">ยังไม่พร้อม</Tag>}
+                                        </Radio>
+                                        <ul className="m-0 mt-1 pl-10 text-xs text-gray-500 list-disc">
+                                            {e.detail.map(d => <li key={d}>{d}</li>)}
+                                            {avail?.ok === false && avail.reason && (
+                                                <li className="text-[#c2410c]">{avail.reason}</li>
+                                            )}
+                                        </ul>
+                                    </label>
+                                );
+                            })}
                         </div>
                     </Radio.Group>
                     <div className="flex items-center gap-3 mt-4">

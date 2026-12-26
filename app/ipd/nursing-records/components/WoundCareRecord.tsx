@@ -594,7 +594,7 @@ export default function WoundCareRecord({ an, embedded = false, onSaved, initial
           </div>
         ) : (
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
-              <div className="lg:sticky lg:top-20"><Card size="small" className="shadow-sm rounded-xl border border-gray-100"
+              <div className="lg:sticky lg:top-[calc(5rem+var(--nav-extra,0px))]"><Card size="small" className="shadow-sm rounded-xl border border-gray-100"
                 title={<span className="flex items-center gap-1.5 text-sm font-bold"><PiMapPinBold aria-hidden /> ตำแหน่งแผลปัจจุบัน</span>}>
                 {overview.marks.length ? (
                   <>
